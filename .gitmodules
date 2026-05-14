@@ -1,0 +1,3 @@
+[submodule "third_party/hollow-java"]
+	path = third_party/hollow-java
+	url = https://github.com/Netflix/hollow.git

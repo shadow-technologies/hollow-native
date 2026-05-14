@@ -1,0 +1,12 @@
+.DS_Store
+# Go
+go/bin/
+go/pkg/
+*.test
+# Rust
+target/
+Cargo.lock
+# IDE
+.cursor/
+.idea/
+.vscode/
