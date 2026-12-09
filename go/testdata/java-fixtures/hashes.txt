@@ -1,0 +1,8 @@
+HashBytes(Movie)=1703479209
+HashString(Movie)=1703479209
+HashString(e-acute)=1162466540
+HashInt(12345)=1521615624
+HashLong(1234567890123)=-1187240199
+HashTableSize(0)=1
+HashTableSize(3)=4
+HashTableSize(100)=256

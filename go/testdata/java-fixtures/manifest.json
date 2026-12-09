@@ -1,0 +1,13 @@
+{
+  "generator": "HollowFixtureGenerator",
+  "fixtures": [
+    {"type": "schema", "name": "Movie", "file": "schemas/Movie.schema.bin"},
+    {"type": "schema", "name": "MovieList", "file": "schemas/MovieList.schema.bin"},
+    {"type": "schema", "name": "MovieSet", "file": "schemas/MovieSet.schema.bin"},
+    {"type": "schema", "name": "MovieMap", "file": "schemas/MovieMap.schema.bin"},
+    {"type": "snapshot", "version": 1, "file": "blobs/snapshot-1.bin"},
+    {"type": "snapshot", "version": 2, "file": "blobs/snapshot-2.bin"},
+    {"type": "delta", "from": 1, "to": 2, "file": "blobs/delta-1-2.bin"},
+    {"type": "reverse-delta", "from": 2, "to": 1, "file": "blobs/reverse-delta-2-1.bin"}
+  ]
+}

@@ -1,0 +1,55 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - run: go build ./...
+      - run: go test ./...
+      - run: go vet ./...
+
+  public-fakedata:
+    runs-on: ubuntu-latest
+    needs:
+      - go
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - run: tools/java-fixtures/download-fakedata.sh /tmp/hollow-fakedata
+      - run: go test ./read -run TestApplyPublicS3FakeDataChainRoundTrip
+        working-directory: go
+        env:
+          HOLLOW_FAKEDATA_DIR: /tmp/hollow-fakedata
+
+  java-fixtures:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: tools/java-fixtures/generate.sh
