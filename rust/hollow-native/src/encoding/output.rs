@@ -92,6 +92,19 @@ impl<W: Write> BlobOutput<W> {
         Ok(())
     }
 
+    /// Writes 64-bit words held as little-endian bytes (a multiple of 8),
+    /// each big-endian.
+    pub(crate) fn write_le_words(&mut self, bytes: &[u8]) -> io::Result<()> {
+        debug_assert!(bytes.len() % 8 == 0);
+        for chunk in bytes.chunks(BUFFER_SIZE) {
+            let start = self.buf.len();
+            self.buf.extend_from_slice(chunk);
+            swap_words(&mut self.buf[start..]);
+            self.spill()?;
+        }
+        Ok(())
+    }
+
     /// Writes a string in Java's modified UTF-8 with its `u16` length prefix
     /// (Java's `writeUTF`). A string longer than Java can write is an error
     /// of kind [`InvalidInput`](io::ErrorKind::InvalidInput), and nothing is
@@ -107,6 +120,16 @@ impl<W: Write> BlobOutput<W> {
         self.inner.write_all(&self.buf)?;
         self.inner.flush()?;
         Ok(self.inner)
+    }
+}
+
+/// Reverses the bytes of every 8-byte word of `bytes` (a multiple of 8),
+/// turning big-endian words into little-endian ones and back.
+pub(crate) fn swap_words(bytes: &mut [u8]) {
+    for chunk in bytes.chunks_exact_mut(8) {
+        let mut word = [0; 8];
+        word.copy_from_slice(chunk);
+        chunk.copy_from_slice(&u64::from_be_bytes(word).to_le_bytes());
     }
 }
 
@@ -129,6 +152,8 @@ mod tests {
             .map(|i| i.wrapping_mul(0x9e37_79b9_7f4a_7c15))
             .collect();
         out.write_words(&words).unwrap();
+        let le: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        out.write_le_words(&le).unwrap();
         out.write_bytes(&vec![0x5a; 70_000]).unwrap();
         let bytes = out.finish().unwrap();
 
@@ -143,6 +168,9 @@ mod tests {
         let mut read = Vec::new();
         input.read_words(words.len(), &mut read).unwrap();
         assert_eq!(read, words);
+        let mut read_le = Vec::new();
+        input.read_le_words(words.len(), &mut read_le).unwrap();
+        assert_eq!(read_le, le);
         assert_eq!(input.read_bytes(70_000).unwrap(), vec![0x5a; 70_000]);
         assert!(input.at_end().unwrap());
     }

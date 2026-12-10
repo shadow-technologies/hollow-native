@@ -224,6 +224,26 @@ impl<R: Read> BlobInput<R> {
         Ok(())
     }
 
+    /// Appends the next `n` big-endian 64-bit words to `out` as
+    /// little-endian bytes, 8 per word. Memory beyond [`EAGER_ALLOC_LIMIT`]
+    /// is allocated only as the data arrives.
+    pub(crate) fn read_le_words(&mut self, n: usize, out: &mut Vec<u8>) -> Result<(), DecodeError> {
+        out.reserve(n.saturating_mul(8).min(EAGER_ALLOC_LIMIT));
+        let mut remaining = n;
+        while remaining > 0 {
+            if self.buffered() < 8 {
+                self.peek(8)?;
+            }
+            let words = (self.buffered() / 8).min(remaining);
+            let start = out.len();
+            out.extend_from_slice(&self.buf[self.pos..self.pos + words * 8]);
+            super::output::swap_words(&mut out[start..]);
+            self.pos += words * 8;
+            remaining -= words;
+        }
+        Ok(())
+    }
+
     /// Reads a string in Java's modified UTF-8 with its `u16` length prefix
     /// (Java's `readUTF`).
     pub(crate) fn read_utf(&mut self) -> Result<String, DecodeError> {
@@ -314,8 +334,11 @@ mod tests {
         let bytes = input.read_bytes(32)?;
         assert_eq!(bytes[0], 8u8.wrapping_mul(37));
         let mut words = vec![7];
-        input.read_words(3, &mut words)?;
-        assert_eq!(words, [7, 1, u64::MAX, 0x0102_0304_0506_0708]);
+        input.read_words(2, &mut words)?;
+        assert_eq!(words, [7, 1, u64::MAX]);
+        let mut le = vec![9];
+        input.read_le_words(1, &mut le)?;
+        assert_eq!(le, [9, 8, 7, 6, 5, 4, 3, 2, 1]);
         assert_eq!(input.read_utf()?, "héllo");
         assert_eq!(input.read_utf()?, "x".repeat(40));
         assert!(input.at_end()?);
@@ -359,6 +382,12 @@ mod tests {
         let mut words = Vec::new();
         assert!(matches!(
             input.read_words(usize::MAX / 16, &mut words),
+            Err(DecodeError::UnexpectedEof)
+        ));
+        let mut input = BlobInput::new(&data[..]);
+        let mut bytes = Vec::new();
+        assert!(matches!(
+            input.read_le_words(usize::MAX / 16, &mut bytes),
             Err(DecodeError::UnexpectedEof)
         ));
         let mut input = BlobInput::new(&data[..]);
