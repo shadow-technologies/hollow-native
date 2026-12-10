@@ -10,6 +10,7 @@ use std::io::Read;
 use std::sync::Arc;
 
 use super::{Error, ListState, MapState, ObjectState, Ordinal, OrdinalSet, SetState, TypeFilter};
+use crate::blob::BlobHeader;
 use crate::schema::{Schema, SchemaKind};
 
 /// A Hollow data set at one version: Java's `HollowReadStateEngine`, as an
@@ -41,14 +42,17 @@ use crate::schema::{Schema, SchemaKind};
 /// `ReadState` is `Send + Sync`; every read through it, and through the type
 /// states it holds, is lock-free and may run on any number of threads.
 ///
-/// ```no_run
+/// ```
 /// use hollow_native::read::ReadState;
 ///
-/// let snapshot = std::fs::read("blobs/snapshot-1")?;
+/// # let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/edge-dedup-snapshot-1.blob");
+/// let snapshot = std::fs::read(path)?;
 /// let state = ReadState::read_snapshot(&snapshot[..])?;
+/// let mut counts = Vec::new();
 /// for t in state.types() {
-///     println!("{}: {} records", t.name(), t.populated_ordinals().len());
+///     counts.push(format!("{}: {} records", t.name(), t.populated_ordinals().len()));
 /// }
+/// assert_eq!(counts, ["ListOfString: 2 records", "Movie: 4 records", "String: 4 records"]);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Clone)]
@@ -58,9 +62,16 @@ pub struct ReadState {
 }
 
 /// What a [`ReadState`] holds: its type states sorted by name, the header
-/// of its last blob, the options it was read with, and its place in its
-/// delta chain. Designed by the implementation.
-struct StateInner {}
+/// tags and randomized tag of its last blob, and the options it was read
+/// with.
+#[derive(Default)]
+struct StateInner {
+    /// Sorted by name.
+    types: Box<[TypeState]>,
+    tags: BTreeMap<String, String>,
+    randomized_tag: i64,
+    options: ReadOptions,
+}
 
 impl ReadState {
     /// Reads a snapshot blob into a new state, with the default
@@ -80,10 +91,28 @@ impl ReadState {
         ReadOptions::new().read_snapshot(reader)
     }
 
+    /// A state of `types`, sorted by name, read from a blob with `header`
+    /// and `options`.
+    pub(crate) fn new(header: BlobHeader, types: Box<[TypeState]>, options: ReadOptions) -> Self {
+        debug_assert!(types.is_sorted_by(|a, b| a.name() < b.name()));
+        ReadState {
+            inner: Arc::new(StateInner {
+                types,
+                tags: header.tags,
+                randomized_tag: header.destination_randomized_tag,
+                options,
+            }),
+        }
+    }
+
     /// The state of no types, which a consumer holds before it loads
-    /// anything. It is also [`ReadState::default`].
+    /// anything. It is also [`ReadState::default`]. Its
+    /// [randomized tag](ReadState::randomized_tag) is 0, as Java's empty
+    /// state engine's is.
     pub fn empty() -> ReadState {
-        todo!()
+        ReadState {
+            inner: Arc::new(StateInner::default()),
+        }
     }
 
     /// Applies a delta or reverse delta blob and returns the state it leads
@@ -109,17 +138,22 @@ impl ReadState {
     /// Either way `self` is unchanged, as it always is, and nothing of the
     /// partial work is visible anywhere.
     pub fn apply_delta<R: Read>(&self, reader: R) -> Result<ReadState, Error> {
-        todo!()
+        let _ = reader;
+        todo!("applying deltas is not implemented yet")
     }
 
     /// The state of the type named `name`, or `None` when the state holds no
     /// such type (it is not in the data model, or a filter left it out).
     /// Java's `getTypeState`.
     ///
-    /// The lookup hashes the name; code that reads a type in a loop looks it
-    /// up once.
+    /// The lookup is a binary search over the names; code that reads a
+    /// type in a loop looks it up once.
     pub fn type_state(&self, name: &str) -> Option<&TypeState> {
-        todo!()
+        let types = &self.inner.types;
+        types
+            .binary_search_by(|t| t.name().cmp(name))
+            .ok()
+            .map(|i| &types[i])
     }
 
     /// The state of the object type named `name`, or `None` when the state
@@ -152,21 +186,28 @@ impl ReadState {
     /// Hollow's checksum folds types in, and the order of the parity
     /// suite's dumps.
     pub fn types(&self) -> &[TypeState] {
-        todo!()
+        &self.inner.types
     }
 
     /// The header tags of the last blob read or applied (Java's
     /// `getHeaderTags`): metadata the producer recorded, such as
     /// `hollow.blob.to.version` or `hollow.schema.hash`.
     pub fn header_tags(&self) -> &BTreeMap<String, String> {
-        todo!()
+        &self.inner.tags
     }
 
     /// The randomized tag that identifies this state (Java's
     /// `getCurrentRandomizedTag`): a delta applies to this state only if its
     /// header names this tag as its origin.
     pub fn randomized_tag(&self) -> i64 {
-        todo!()
+        self.inner.randomized_tag
+    }
+
+    /// The options the state was read with, which the states derived from
+    /// it by deltas keep.
+    #[allow(dead_code, reason = "delta application keeps the options")]
+    pub(crate) fn options(&self) -> &ReadOptions {
+        &self.inner.options
     }
 
     /// Hollow's checksum of the state: Java's
@@ -176,8 +217,17 @@ impl ReadState {
     /// same records at the same ordinals.
     ///
     /// Computing it reads every record: O(size of the state).
+    ///
+    /// ```
+    /// # use hollow_native::read::ReadState;
+    /// # let blob = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/edge-dedup-snapshot-1.blob"))?;
+    /// let state = ReadState::read_snapshot(&blob[..])?;
+    /// // What Java's HollowChecksum says of the same snapshot.
+    /// assert_eq!(state.checksum(), -1_941_499_162);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn checksum(&self) -> i32 {
-        todo!()
+        super::checksum::checksum(self, self)
     }
 
     /// Hollow's checksum of the types and fields this state has in common
@@ -185,8 +235,13 @@ impl ReadState {
     /// `HollowChecksum.forStateEngineWithCommonSchemas(this, other)`. It is
     /// what a producer's integrity check compares when the data model
     /// changed between the two states.
+    ///
+    /// A field is common when both states have a field of that name and
+    /// type (a reference, whatever it refers to). Java throws for a type of
+    /// another kind in each state, or a field of another type in each; here
+    /// such a type, or field, is left out of the checksum.
     pub fn checksum_with_common_schemas(&self, other: &ReadState) -> i32 {
-        todo!()
+        super::checksum::checksum(self, other)
     }
 
     /// The records removed and added between `ancestor` and this state,
@@ -205,7 +260,8 @@ impl ReadState {
     /// after it for as long as it is alive (see [`ReadState`]): the cost is
     /// O(changed records), not O(size of the state).
     pub fn changes_since(&self, ancestor: &ReadState) -> Option<StateChanges> {
-        todo!()
+        let _ = ancestor;
+        todo!("applying deltas is not implemented yet")
     }
 }
 
@@ -220,7 +276,10 @@ impl fmt::Debug for ReadState {
     /// A summary: the randomized tag and each type's name, kind and record
     /// count. Records are not printed.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        f.debug_struct("ReadState")
+            .field("randomized_tag", &self.inner.randomized_tag)
+            .field("types", &self.inner.types)
+            .finish()
     }
 }
 
@@ -233,14 +292,21 @@ impl fmt::Debug for ReadState {
 /// [`ConsumerBuilder::read_options`](crate::consumer::ConsumerBuilder::read_options)
 /// (Java's `withTypeFilter` and `withFilterConfig`).
 ///
-/// ```no_run
+/// ```
 /// use hollow_native::read::{ReadOptions, TypeFilter};
 ///
 /// let options = ReadOptions::new()
-///     .filter(TypeFilter::new().exclude_field_recursive("Movie", "actors"))
+///     .filter(TypeFilter::new().exclude_field_recursive("Movie", "tags"))
 ///     .max_threads(2);
-/// let snapshot = std::fs::read("blobs/snapshot-1")?;
+/// # let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/edge-dedup-snapshot-1.blob");
+/// let snapshot = std::fs::read(path)?;
 /// let state = options.read_snapshot(&snapshot[..])?;
+/// // Movie.tags leads to ListOfString and String, which Movie.title needs
+/// // too: excluded recursively, they are gone.
+/// assert!(state.list_type("ListOfString").is_none());
+/// assert!(state.object_type("String").is_none());
+/// let movies = state.object_type("Movie").ok_or("no Movie type")?;
+/// assert!(movies.field_index("tags").is_some(), "excluded fields stay in the schema");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Clone, Debug, Default)]
@@ -263,11 +329,12 @@ impl ReadOptions {
         self
     }
 
-    /// Spreads the work of reading a snapshot and applying a delta (types
-    /// and shards are independent) over at most `n` threads, the calling
-    /// thread included. `0` and `1` do all the work on the calling thread.
-    /// Threads are scoped to the call: none outlives it, and no pool is
-    /// kept.
+    /// Spreads the work of applying a delta (types and shards are
+    /// independent) over at most `n` threads, the calling thread included.
+    /// `0` and `1` do all the work on the calling thread. Threads are
+    /// scoped to the call: none outlives it, and no pool is kept. A
+    /// snapshot is read on the calling thread: its data arrives as one
+    /// stream, and reading it is bound by that stream.
     pub fn max_threads(mut self, n: usize) -> ReadOptions {
         self.max_threads = Some(n);
         self
@@ -280,7 +347,12 @@ impl ReadOptions {
     ///
     /// As [`ReadState::read_snapshot`].
     pub fn read_snapshot<R: Read>(&self, reader: R) -> Result<ReadState, Error> {
-        todo!()
+        Ok(super::load::read_snapshot(reader, self)?)
+    }
+
+    /// The type filter.
+    pub(crate) fn type_filter(&self) -> &TypeFilter {
+        &self.filter
     }
 }
 
@@ -307,38 +379,63 @@ pub enum TypeState {
 impl TypeState {
     /// The type's name.
     pub fn name(&self) -> &str {
-        todo!()
+        self.schema().name()
     }
 
     /// The type's kind.
     pub fn kind(&self) -> SchemaKind {
-        todo!()
+        match self {
+            TypeState::Object(_) => SchemaKind::Object,
+            TypeState::List(_) => SchemaKind::List,
+            TypeState::Set(_) => SchemaKind::Set,
+            TypeState::Map(_) => SchemaKind::Map,
+        }
     }
 
     /// The type's schema, without the fields a filter excluded (see
     /// [`TypeFilter`]). Java's `getSchema`.
     pub fn schema(&self) -> &Schema {
-        todo!()
+        match self {
+            TypeState::Object(s) => s.any_schema(),
+            TypeState::List(s) => s.coll().schema(),
+            TypeState::Set(s) => s.coll().schema(),
+            TypeState::Map(s) => s.coll().schema(),
+        }
     }
 
     /// The ordinals that hold a record in this state (Java's
     /// `getPopulatedOrdinals`), in ascending order when iterated.
     pub fn populated_ordinals(&self) -> &OrdinalSet {
-        todo!()
+        match self {
+            TypeState::Object(s) => s.populated_ordinals(),
+            TypeState::List(s) => s.populated_ordinals(),
+            TypeState::Set(s) => s.populated_ordinals(),
+            TypeState::Map(s) => s.populated_ordinals(),
+        }
     }
 
     /// The highest ordinal the type has room for (Java's `maxOrdinal`), or
     /// `None` when it has none. It may exceed the highest populated ordinal
     /// ([`OrdinalSet::last`]), never the reverse.
     pub fn max_ordinal(&self) -> Option<Ordinal> {
-        todo!()
+        match self {
+            TypeState::Object(s) => s.max_ordinal(),
+            TypeState::List(s) => s.max_ordinal(),
+            TypeState::Set(s) => s.max_ordinal(),
+            TypeState::Map(s) => s.max_ordinal(),
+        }
     }
 
     /// The number of shards the type's records are split into (Java's
     /// `numShards`): a power of two. Shards are invisible when reading by
     /// ordinal; they bound the memory of applying a delta.
     pub fn shard_count(&self) -> u32 {
-        todo!()
+        match self {
+            TypeState::Object(s) => s.shard_count(),
+            TypeState::List(s) => s.shard_count(),
+            TypeState::Set(s) => s.shard_count(),
+            TypeState::Map(s) => s.shard_count(),
+        }
     }
 
     /// Whether `self` and `other` are the same type state: the same

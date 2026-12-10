@@ -14,13 +14,15 @@
 //! - [`blob`]: the header every blob starts with, blob kinds and file names,
 //!   compression hooks, the announcement file, and [`blob::DecodeError`],
 //!   the error every decoder of blob data returns.
+//! - [`read`]: immutable read states loaded from snapshots, records read
+//!   in place, type filters and the state checksum. Applying deltas and
+//!   hash-key lookups are declared, documented and not built yet: they
+//!   panic with `todo!()`.
 //!
-//! The consumer side is designed but not built yet: its API is declared and
-//! documented, for review, and the functions that do the work panic with
-//! `todo!()`.
+//! The rest of the consumer side is designed but not built yet: its API is
+//! declared and documented, for review, and the functions that do the work
+//! panic with `todo!()`.
 //!
-//! - [`read`]: immutable read states loaded from snapshots and moved by
-//!   deltas, records read in place, hash-key lookups, type filters.
 //! - [`index`]: unique key and hash indexes, as immutable values that
 //!   follow a state.
 //! - [`consumer`]: refreshing from a blob store, and publishing each version
@@ -59,15 +61,6 @@ mod encoding;
     allow(dead_code, reason = "foundation for the read and write engines")
 )]
 mod packed;
-
-mod spike;
-
-/// The read path spike (`spike`), for the parity driver's measurements.
-/// Not part of the API: it moves under the `read` module.
-#[doc(hidden)]
-pub mod __spike {
-    pub use crate::spike::*;
-}
 
 #[cfg(test)]
 mod test_util;

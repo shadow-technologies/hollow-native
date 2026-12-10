@@ -10,10 +10,10 @@ use std::fs::File;
 use std::path::Path;
 use std::time::Instant;
 
-use hollow_native::__spike::{ReadState, digest};
+use hollow_native::read::ReadState;
 
-use crate::alloc;
 use crate::args::Args;
+use crate::{alloc, digest};
 
 /// One timed phase: operations per iteration and nanoseconds per iteration.
 struct Phase {
@@ -88,6 +88,18 @@ fn heap_bytes() -> i64 {
 }
 
 pub(crate) fn run(args: &Args) -> Result<(), Box<dyn Error>> {
+    args.allow_only(&[
+        "workload",
+        "out",
+        "iterations",
+        "blobs",
+        "snapshot",
+        "deltas",
+        "type",
+        "field",
+        "scenario",
+        "workers",
+    ])?;
     let workload = args.require("workload")?;
     let out = args.require("out")?;
     let iterations = usize::try_from(args.int("iterations", 5)?)
