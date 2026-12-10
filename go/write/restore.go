@@ -1,134 +1,226 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package write
 
 import (
+	"cmp"
+	"encoding/binary"
 	"fmt"
+	"maps"
+	"math"
+	"math/bits"
+	"slices"
 
 	"github.com/shadow-technologies/hollow-native/go/read"
 	"github.com/shadow-technologies/hollow-native/go/schema"
 )
 
-func RestoreFromRead(engine read.Engine) (*Engine, error) {
-	out := New()
-	for _, typ := range engine.Types {
-		if err := out.AddTypeWithShards(typ.Schema, typ.NumShards); err != nil {
-			return nil, err
+// RestoreFromRead returns an engine holding the state of a read engine as
+// its previous state, with every type the read state has, so that the next
+// cycle continues its delta chain.
+func RestoreFromRead(state read.Engine) (*Engine, error) {
+	e := New()
+	for _, t := range state.Types {
+		var err error
+		if t.NumShards > 0 {
+			err = e.AddTypeWithShards(t.Schema, t.NumShards)
+		} else {
+			err = e.AddType(t.Schema)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("restore type %s: %w", t.Schema.Name, err)
 		}
 	}
-	for _, typ := range engine.Types {
-		switch {
-		case typ.Object != nil:
-			if err := restoreObject(out, typ); err != nil {
-				return nil, err
-			}
-		case typ.List != nil:
-			out.lists[typ.Schema.Name].Restored = typ.List
-			for ordinal := int32(0); ordinal < int32(len(typ.List.Populated)*64); ordinal++ {
-				if !isPopulated(typ.List.Populated, ordinal) {
-					continue
-				}
-				elements := typ.List.Elements(ordinal)
-				refs := make([]Ref, len(elements))
-				for i, element := range elements {
-					refs[i] = Ref(element)
-				}
-				if _, err := out.AddList(typ.Schema.Name, refs); err != nil {
-					return nil, err
-				}
-			}
-		case typ.Set != nil:
-			out.sets[typ.Schema.Name].Restored = typ.Set
-			for ordinal := int32(0); ordinal < int32(len(typ.Set.Populated)*64); ordinal++ {
-				if !isPopulated(typ.Set.Populated, ordinal) {
-					continue
-				}
-				elements := typ.Set.Elements(ordinal)
-				refs := make([]Ref, len(elements))
-				for i, element := range elements {
-					refs[i] = Ref(element)
-				}
-				if _, err := out.AddSet(typ.Schema.Name, refs); err != nil {
-					return nil, err
-				}
-			}
-		case typ.Map != nil:
-			out.maps[typ.Schema.Name].Restored = typ.Map
-			for ordinal := int32(0); ordinal < int32(len(typ.Map.Populated)*64); ordinal++ {
-				if !isPopulated(typ.Map.Populated, ordinal) {
-					continue
-				}
-				entries := typ.Map.Entries(ordinal)
-				outEntries := make([]MapEntry, len(entries))
-				for i, entry := range entries {
-					outEntries[i] = MapEntry{Key: Ref(entry.KeyOrdinal), Value: Ref(entry.ValueOrdinal)}
-				}
-				if _, err := out.AddMap(typ.Schema.Name, outEntries); err != nil {
-					return nil, err
-				}
-			}
-		}
+	if err := e.RestoreFrom(state); err != nil {
+		return nil, err
 	}
-	return out, nil
+	return e, nil
 }
 
-func restoreObject(out *Engine, typ read.TypeState) error {
-	for ordinal := int32(0); ordinal <= typ.Object.MaxOrdinal; ordinal++ {
-		if !isPopulated(typ.Object.Populated, ordinal) {
-			return fmt.Errorf("restore currently requires compact populated ordinals for %s", typ.Schema.Name)
+// RestoreFrom seeds an empty engine with a read state as its previous state
+// (HollowWriteStateEngine.restoreFrom), so the next cycle produces a delta
+// from it. Every record keeps its ordinal, holes included: a record added
+// again in the next cycle gets the ordinal it had, records not added again
+// are removed by the delta, and new records fill the holes first.
+//
+// Only registered types are restored; types of the read state the engine
+// does not have are ignored. A registered object type whose schema differs
+// from the read state's is restored field by field, by name. A type with a
+// fixed shard count must match the read state's.
+func (e *Engine) RestoreFrom(state read.Engine) error {
+	if e.isWriting() {
+		return fmt.Errorf("restore requires an engine that has not written a blob")
+	}
+	for _, t := range state.Types {
+		ts := e.typeState(t.Schema.Name)
+		if ts == nil {
+			continue
 		}
-		record := Record{}
-		for _, field := range typ.Schema.Fields {
-			switch field.Type {
-			case schema.Reference:
-				value, ok := typ.Object.ReadOrdinal(ordinal, field.Name)
-				if ok {
-					record[field.Name] = value
-				}
-			case schema.Int:
-				value, ok := typ.Object.ReadInt(ordinal, field.Name)
-				if ok {
-					record[field.Name] = value
-				}
-			case schema.Long:
-				value, ok := typ.Object.ReadLong(ordinal, field.Name)
-				if ok {
-					record[field.Name] = value
-				}
-			case schema.Boolean:
-				value, ok := typ.Object.ReadBool(ordinal, field.Name)
-				if ok {
-					record[field.Name] = value
-				}
-			case schema.Float:
-				value, ok := typ.Object.ReadFloat(ordinal, field.Name)
-				if ok {
-					record[field.Name] = value
-				}
-			case schema.Double:
-				value, ok := typ.Object.ReadDouble(ordinal, field.Name)
-				if ok {
-					record[field.Name] = value
-				}
-			case schema.String:
-				value, ok := typ.Object.ReadString(ordinal, field.Name)
-				if ok {
-					record[field.Name] = value
-				}
-			case schema.Bytes:
-				value, ok := typ.Object.ReadBytes(ordinal, field.Name)
-				if ok {
-					record[field.Name] = value
-				}
+		if ts.current.length() != 0 || ts.previous.length() != 0 {
+			return fmt.Errorf("restore type %s: the engine already holds records", t.Schema.Name)
+		}
+		if ts.numShards != 0 && t.NumShards != 0 && ts.numShards != t.NumShards {
+			return fmt.Errorf("restore type %s: the read state has %d shards, the engine %d", t.Schema.Name, t.NumShards, ts.numShards)
+		}
+	}
+	for _, t := range state.Types {
+		ts := e.typeState(t.Schema.Name)
+		if ts == nil {
+			continue
+		}
+		if err := ts.restore(t); err != nil {
+			return fmt.Errorf("restore type %s: %w", t.Schema.Name, err)
+		}
+	}
+	e.previousTag = state.Header.DestRandomizedTag
+	e.nextTag = e.mintTag()
+	e.previousHeaderTags = maps.Clone(state.Header.HeaderTags)
+	if e.previousHeaderTags == nil {
+		e.previousHeaderTags = map[string]string{}
+	}
+	return nil
+}
+
+func (ts *typeState) restore(t read.TypeState) error {
+	if ts.schema.Kind != t.Schema.Kind {
+		return fmt.Errorf("kind %v in the engine, %v in the read state", ts.schema.Kind, t.Schema.Kind)
+	}
+	if ts.numShards == 0 && t.NumShards > 0 {
+		ts.numShards, ts.resetNumShards = t.NumShards, t.NumShards
+	}
+	var err error
+	switch {
+	case t.Object != nil:
+		err = ts.restoreObjects(t.Object)
+	case t.List != nil:
+		err = restoreRecords(ts, t.List.Populated, t.List.IsPopulated, func(ordinal int32, b []byte) []byte {
+			elements := t.List.Elements(ordinal)
+			b = appendVarInt(b, int32(len(elements)))
+			for _, el := range elements {
+				b = appendVarInt(b, el)
 			}
-		}
-		if _, err := out.Add(typ.Schema.Name, record); err != nil {
-			return err
+			return b
+		})
+	case t.Set != nil:
+		err = restoreRecords(ts, t.Set.Populated, t.Set.IsPopulated, func(ordinal int32, b []byte) []byte {
+			elements := slices.Clone(t.Set.Elements(ordinal))
+			slices.Sort(elements)
+			b = appendVarInt(b, int32(len(elements)))
+			previous := int32(0)
+			for _, el := range elements {
+				b = appendVarInt(b, el-previous)
+				previous = el
+			}
+			return b
+		})
+	case t.Map != nil:
+		err = restoreRecords(ts, t.Map.Populated, t.Map.IsPopulated, func(ordinal int32, b []byte) []byte {
+			entries := slices.Clone(t.Map.Entries(ordinal))
+			slices.SortFunc(entries, func(a, b read.MapEntry) int {
+				if c := cmp.Compare(a.KeyOrdinal, b.KeyOrdinal); c != 0 {
+					return c
+				}
+				return cmp.Compare(a.ValueOrdinal, b.ValueOrdinal)
+			})
+			b = appendVarInt(b, int32(len(entries)))
+			previous := int32(0)
+			for _, en := range entries {
+				b = appendVarInt(b, en.KeyOrdinal-previous)
+				b = appendVarInt(b, en.ValueOrdinal)
+				previous = en.KeyOrdinal
+			}
+			return b
+		})
+	default:
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	ts.ords.reserve()
+	return nil
+}
+
+// restoreRecords stores the serialized record of every populated ordinal
+// under that ordinal and marks it populated in the previous cycle.
+func restoreRecords(ts *typeState, populated []uint64, isPopulated func(int32) bool, encode func(int32, []byte) []byte) error {
+	var buf []byte
+	for wi, w := range populated {
+		for ; w != 0; w &= w - 1 {
+			ordinal := int32(wi*64) + int32(bits.TrailingZeros64(w))
+			if !isPopulated(ordinal) {
+				continue
+			}
+			if ordinal > maxOrdinal {
+				return fmt.Errorf("ordinal %d exceeds the maximum of %d", ordinal, maxOrdinal)
+			}
+			buf = encode(ordinal, buf[:0])
+			ts.ords.put(ordinal, buf)
+			ts.previous.set(ordinal)
 		}
 	}
 	return nil
 }
 
-func isPopulated(words []uint64, ordinal int32) bool {
-	word := int(ordinal / 64)
-	bit := uint(ordinal % 64)
-	return word >= 0 && word < len(words) && words[word]&(uint64(1)<<bit) != 0
+// restoreObjects copies object records field by field, by name: fields the
+// read state lacks, or holds with a different type, are null.
+func (ts *typeState) restoreObjects(state *read.ObjectState) error {
+	fields := ts.layout.schema.Fields
+	source := make([]int, len(fields))
+	for i, f := range fields {
+		source[i] = -1
+		if j := state.FieldIndex(f.Name); j >= 0 && sameField(state.Schema.Fields[j], f) {
+			source[i] = j
+		}
+	}
+	r := newObjectRecord(ts.layout)
+	return restoreRecords(ts, state.Populated, state.IsPopulated, func(ordinal int32, b []byte) []byte {
+		r.Reset()
+		for i, f := range fields {
+			j := source[i]
+			if j < 0 {
+				continue
+			}
+			switch f.Type {
+			case schema.Int:
+				if v, ok := state.ReadIntByIndex(ordinal, j); ok {
+					r.setInt(i, v)
+				}
+			case schema.Long:
+				if v, ok := state.ReadLongByIndex(ordinal, j); ok {
+					r.setLong(i, v)
+				}
+			case schema.Reference:
+				if v, ok := state.ReadOrdinalByIndex(ordinal, j); ok {
+					r.setReference(i, v)
+				}
+			case schema.Boolean:
+				if v, ok := state.ReadBoolByIndex(ordinal, j); ok {
+					r.setBoolean(i, v)
+				}
+			case schema.Float:
+				// The null sentinel is a NaN; never store it as a value.
+				if v, ok := state.ReadFloatByIndex(ordinal, j); ok && math.Float32bits(v) != NullFloatBits {
+					r.values[i] = binary.BigEndian.AppendUint32(r.value(i), math.Float32bits(v))
+				}
+			case schema.Double:
+				if v, ok := state.ReadDoubleByIndex(ordinal, j); ok && math.Float64bits(v) != NullDoubleBits {
+					r.values[i] = binary.BigEndian.AppendUint64(r.value(i), math.Float64bits(v))
+				}
+			case schema.String:
+				if v, ok := state.ReadStringByIndex(ordinal, j); ok {
+					r.setString(i, v)
+				}
+			case schema.Bytes:
+				if v, ok := state.ReadBytesByIndex(ordinal, j); ok {
+					r.setBytes(i, append([]byte{}, v...))
+				}
+			}
+		}
+		return append(b, r.serialize()...)
+	})
+}
+
+func sameField(a, b schema.Field) bool {
+	return a.Type == b.Type && a.ReferencedType == b.ReferencedType
 }

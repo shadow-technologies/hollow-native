@@ -1,0 +1,34 @@
+Movie @PrimaryKey(id) {
+    long id;
+    String title;
+    int releaseYear;
+    boolean adult;
+    float rating;
+    double revenue;
+    bytes poster;
+    string tagline;
+    Actor lead;
+    ListOfActor cast;
+    SetOfTag tags;
+    SetOfActor crew;
+    MapOfStringToAward awards;
+    SetOfAward honors;
+}
+
+String { string value; }
+
+Actor @PrimaryKey(id) { int id; String name; }
+
+Tag { String name; int weight; }
+
+Award @PrimaryKey(year, category) { int year; String category; }
+
+ListOfActor List<Actor>;
+
+SetOfTag Set<Tag> @HashKey(name);
+
+SetOfActor Set<Actor>;
+
+MapOfStringToAward Map<String, Award> @HashKey(value);
+
+SetOfAward Set<Award> @HashKey(year, category);

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package diff
 
 import (
@@ -5,34 +7,36 @@ import (
 	"github.com/shadow-technologies/hollow-native/go/read"
 )
 
+// Result is the difference between two states, by object type.
 type Result struct {
+	// TypeChanges lists the object types that differ: the before state's
+	// types in its order, then the types only the after state has.
 	TypeChanges []history.TypeChange
 }
 
+// Objects compares every object type of two states, as Java's HollowDiff
+// does: records are matched by primary key, so the states may belong to
+// different delta chains (see history.TypeChange, which also describes how
+// a type without a primary key is compared). Collection types are not
+// listed; a changed collection shows as a modified field of the records
+// that reference it. Types that did not change are left out, and so is a
+// type that cannot be compared.
 func Objects(before, after read.Engine) Result {
-	result := Result{}
-	for _, beforeType := range before.Types {
-		if beforeType.Object == nil {
-			continue
-		}
-		change, err := history.DiffObjects(before, after, beforeType.Schema.Name)
-		if err != nil {
-			continue
-		}
-		if len(change.Added) != 0 || len(change.Removed) != 0 || len(change.Modified) != 0 {
+	var result Result
+	add := func(name string) {
+		change, err := history.DiffObjects(before, after, name)
+		if err == nil && change.Changed() {
 			result.TypeChanges = append(result.TypeChanges, change)
 		}
 	}
-	for _, afterType := range after.Types {
-		if afterType.Object == nil {
-			continue
+	for _, t := range before.Types {
+		if t.Object != nil {
+			add(t.Schema.Name)
 		}
-		if _, ok := before.Type(afterType.Schema.Name); ok {
-			continue
-		}
-		change, err := history.DiffObjects(read.Engine{Types: []read.TypeState{{Schema: afterType.Schema, Object: &read.ObjectState{Schema: afterType.Schema}}}}, after, afterType.Schema.Name)
-		if err == nil {
-			result.TypeChanges = append(result.TypeChanges, change)
+	}
+	for _, t := range after.Types {
+		if _, ok := before.Type(t.Schema.Name); !ok && t.Object != nil {
+			add(t.Schema.Name)
 		}
 	}
 	return result

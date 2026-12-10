@@ -1,10 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package index
 
 import (
 	"bytes"
 	"context"
-	"fmt"
-	"io"
 	"testing"
 
 	"github.com/shadow-technologies/hollow-native/go/consumer"
@@ -120,121 +120,51 @@ func TestHashIndexListenForDeltaUpdates(t *testing.T) {
 	}
 }
 
-type lifecycleFixtureRetriever struct {
-	snapshots map[int64][]byte
-	deltas    map[[2]int64][]byte
-}
-
-func (r *lifecycleFixtureRetriever) RetrieveSnapshot(_ context.Context, version int64) (io.ReadCloser, error) {
-	data, ok := r.snapshots[version]
-	if !ok {
-		return nil, fmt.Errorf("snapshot %d not found", version)
-	}
-	return io.NopCloser(bytes.NewReader(data)), nil
-}
-
-func (r *lifecycleFixtureRetriever) RetrieveDelta(_ context.Context, fromVersion, toVersion int64) (io.ReadCloser, error) {
-	data, ok := r.deltas[[2]int64{fromVersion, toVersion}]
-	if !ok {
-		return nil, fmt.Errorf("delta %d->%d not found", fromVersion, toVersion)
-	}
-	return io.NopCloser(bytes.NewReader(data)), nil
-}
-
-func newLifecycleFixtureRetriever(t *testing.T) *lifecycleFixtureRetriever {
+func newLifecycleFixtureRetriever(t *testing.T) *chainRetriever {
 	t.Helper()
 	movieSchema := mustLifecycleSchema(schema.Object("Movie", []schema.Field{
 		{Name: "id", Type: schema.Long},
 		{Name: "title", Type: schema.Reference, ReferencedType: "String"},
 		{Name: "rating", Type: schema.Int},
 	}, "id"))
-	v1 := write.New()
-	if err := v1.AddType(movieSchema); err != nil {
-		t.Fatalf("v1 AddType() error = %v", err)
+	e := write.New()
+	if err := e.AddType(movieSchema); err != nil {
+		t.Fatalf("AddType() error = %v", err)
 	}
-	v1Title0, err := v1.AddString("first")
-	if err != nil {
-		t.Fatalf("v1 AddString() error = %v", err)
+	// Version v holds the first v movies.
+	movies := []struct {
+		id     int64
+		title  string
+		rating int32
+	}{{7, "first", 42}, {8, "second", 84}, {9, "third", 126}}
+	r := &chainRetriever{snapshots: map[int64][]byte{}, deltas: map[[2]int64][]byte{}}
+	for v := int64(1); v <= 3; v++ {
+		if v > 1 {
+			e.PrepareForNextCycle()
+		}
+		for _, m := range movies[:v] {
+			title, err := e.AddString(m.title)
+			if err != nil {
+				t.Fatalf("v%d AddString(%s) error = %v", v, m.title, err)
+			}
+			if _, err := e.Add("Movie", write.Record{"id": m.id, "title": write.Ref(title), "rating": m.rating}); err != nil {
+				t.Fatalf("v%d Add(%d) error = %v", v, m.id, err)
+			}
+		}
+		var snapshot bytes.Buffer
+		if err := e.WriteSnapshot(&snapshot); err != nil {
+			t.Fatalf("v%d WriteSnapshot() error = %v", v, err)
+		}
+		r.snapshots[v] = snapshot.Bytes()
+		if v > 1 {
+			var delta bytes.Buffer
+			if err := e.WriteDelta(&delta); err != nil {
+				t.Fatalf("v%d WriteDelta() error = %v", v, err)
+			}
+			r.deltas[[2]int64{v - 1, v}] = delta.Bytes()
+		}
 	}
-	if _, err := v1.Add("Movie", write.Record{"id": int64(7), "title": write.Ref(v1Title0), "rating": int32(42)}); err != nil {
-		t.Fatalf("v1 Add() error = %v", err)
-	}
-	v2 := write.New()
-	if err := v2.AddType(movieSchema); err != nil {
-		t.Fatalf("v2 AddType() error = %v", err)
-	}
-	v2Title0, err := v2.AddString("first")
-	if err != nil {
-		t.Fatalf("v2 AddString(first) error = %v", err)
-	}
-	v2Title1, err := v2.AddString("second")
-	if err != nil {
-		t.Fatalf("v2 AddString(second) error = %v", err)
-	}
-	if _, err := v2.Add("Movie", write.Record{"id": int64(7), "title": write.Ref(v2Title0), "rating": int32(42)}); err != nil {
-		t.Fatalf("v2 Add(first) error = %v", err)
-	}
-	if _, err := v2.Add("Movie", write.Record{"id": int64(8), "title": write.Ref(v2Title1), "rating": int32(84)}); err != nil {
-		t.Fatalf("v2 Add(second) error = %v", err)
-	}
-	v3 := write.New()
-	if err := v3.AddType(movieSchema); err != nil {
-		t.Fatalf("v3 AddType() error = %v", err)
-	}
-	v3Title0, err := v3.AddString("first")
-	if err != nil {
-		t.Fatalf("v3 AddString(first) error = %v", err)
-	}
-	v3Title1, err := v3.AddString("second")
-	if err != nil {
-		t.Fatalf("v3 AddString(second) error = %v", err)
-	}
-	v3Title2, err := v3.AddString("third")
-	if err != nil {
-		t.Fatalf("v3 AddString(third) error = %v", err)
-	}
-	if _, err := v3.Add("Movie", write.Record{"id": int64(7), "title": write.Ref(v3Title0), "rating": int32(42)}); err != nil {
-		t.Fatalf("v3 Add(first) error = %v", err)
-	}
-	if _, err := v3.Add("Movie", write.Record{"id": int64(8), "title": write.Ref(v3Title1), "rating": int32(84)}); err != nil {
-		t.Fatalf("v3 Add(second) error = %v", err)
-	}
-	if _, err := v3.Add("Movie", write.Record{"id": int64(9), "title": write.Ref(v3Title2), "rating": int32(126)}); err != nil {
-		t.Fatalf("v3 Add(third) error = %v", err)
-	}
-	var (
-		snapshot1 bytes.Buffer
-		snapshot2 bytes.Buffer
-		snapshot3 bytes.Buffer
-		delta12   bytes.Buffer
-		delta23   bytes.Buffer
-	)
-	if err := v1.WriteSnapshot(&snapshot1); err != nil {
-		t.Fatalf("v1 WriteSnapshot() error = %v", err)
-	}
-	if err := v2.WriteSnapshot(&snapshot2); err != nil {
-		t.Fatalf("v2 WriteSnapshot() error = %v", err)
-	}
-	if err := v3.WriteSnapshot(&snapshot3); err != nil {
-		t.Fatalf("v3 WriteSnapshot() error = %v", err)
-	}
-	if err := v2.WriteDeltaFrom(v1, &delta12); err != nil {
-		t.Fatalf("v2 WriteDeltaFrom(v1) error = %v", err)
-	}
-	if err := v3.WriteDeltaFrom(v2, &delta23); err != nil {
-		t.Fatalf("v3 WriteDeltaFrom(v2) error = %v", err)
-	}
-	return &lifecycleFixtureRetriever{
-		snapshots: map[int64][]byte{
-			1: snapshot1.Bytes(),
-			2: snapshot2.Bytes(),
-			3: snapshot3.Bytes(),
-		},
-		deltas: map[[2]int64][]byte{
-			{1, 2}: delta12.Bytes(),
-			{2, 3}: delta23.Bytes(),
-		},
-	}
+	return r
 }
 
 func mustLifecycleSchema(s schema.Schema, err error) schema.Schema {

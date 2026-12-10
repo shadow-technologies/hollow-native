@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package schema
 
 import (
@@ -11,13 +13,16 @@ import (
 	"github.com/shadow-technologies/hollow-native/go/internal/javadata"
 )
 
+// Kind is the kind of a Hollow type: object, list, set or map.
 type Kind uint8
 
+// The kinds of Hollow types. Their values are the type ids Hollow writes in
+// blobs for a schema without a primary key or hash key.
 const (
-	ObjectKind Kind = 0
-	SetKind    Kind = 1
-	ListKind   Kind = 2
-	MapKind    Kind = 3
+	ObjectKind Kind = 0 // records with named fields
+	SetKind    Kind = 1 // unordered collections of distinct records
+	ListKind   Kind = 2 // ordered collections of records
+	MapKind    Kind = 3 // collections of key and value records
 )
 
 const (
@@ -26,8 +31,14 @@ const (
 	objectWithPrimaryID = 6
 )
 
+// FieldType is the type of an object field, named as in Java's
+// HollowObjectSchema.FieldType.
 type FieldType string
 
+// The types of object fields. Every type but Reference is a scalar stored in
+// the record; a Reference field holds the ordinal of a record of the field's
+// ReferencedType. The values are the names Java uses, which are also the
+// names written in blobs.
 const (
 	Reference FieldType = "REFERENCE"
 	Int       FieldType = "INT"
@@ -39,9 +50,14 @@ const (
 	Bytes     FieldType = "BYTES"
 )
 
+// Field is one field of an object schema.
 type Field struct {
-	Name           string
-	Type           FieldType
+	// Name is the field's name, unique within its schema.
+	Name string
+	// Type is the field's type.
+	Type FieldType
+	// ReferencedType names the type a Reference field refers to. It is empty
+	// for every other field type.
 	ReferencedType string
 }
 
@@ -50,37 +66,73 @@ type byteReader interface {
 	io.ByteReader
 }
 
+// Schema describes one Hollow type. Which of its fields apply depends on
+// Kind: Fields and PrimaryKey apply to objects, Element to lists and sets, Key
+// and Value to maps, and HashKey to sets and maps; the others are empty.
+//
+// The zero Schema is not valid: it is an object schema without a name. Build
+// schemas with [Object], [List], [Set] and [Map], or with [Parse], which
+// validate them, or check one built by hand with [Schema.Validate].
 type Schema struct {
-	Kind       Kind
-	Name       string
+	// Kind is the kind of the type.
+	Kind Kind
+	// Name is the type's name, unique within a data model.
+	Name string
+	// PrimaryKey lists the field paths that identify a record of an object
+	// type, in key order. It is empty for a type without a primary key.
 	PrimaryKey []string
-	Fields     []Field
-	Element    string
-	Key        string
-	Value      string
-	HashKey    []string
+	// Fields lists the fields of an object type, in record order.
+	Fields []Field
+	// Element names the element type of a list or set.
+	Element string
+	// Key names the key type of a map.
+	Key string
+	// Value names the value type of a map.
+	Value string
+	// HashKey lists the field paths, from the element type of a set or the
+	// key type of a map, by which elements or keys are hashed and looked
+	// up. It is empty for a set or map hashed by element (key) ordinal.
+	HashKey []string
 }
 
+// Object returns an object schema with the given fields and primary key
+// field paths. It returns an error, and the invalid schema, if
+// [Schema.Validate] does.
 func Object(name string, fields []Field, primaryKey ...string) (Schema, error) {
 	s := Schema{Kind: ObjectKind, Name: name, Fields: append([]Field(nil), fields...), PrimaryKey: append([]string(nil), primaryKey...)}
 	return s, s.Validate()
 }
 
+// List returns a schema for a list type whose elements are of type element.
+// It returns an error if name or element is empty.
 func List(name, element string) (Schema, error) {
 	s := Schema{Kind: ListKind, Name: name, Element: element}
 	return s, s.Validate()
 }
 
+// Set returns a schema for a set type whose elements are of type element,
+// hashed by the given field paths of the element type, or by element ordinal
+// when there are none. It returns an error if name or element is empty.
 func Set(name, element string, hashKey ...string) (Schema, error) {
 	s := Schema{Kind: SetKind, Name: name, Element: element, HashKey: append([]string(nil), hashKey...)}
 	return s, s.Validate()
 }
 
+// Map returns a schema for a map type from key records to value records,
+// with keys hashed by the given field paths of the key type, or by key
+// ordinal when there are none. It returns an error if name, key or value is
+// empty.
 func Map(name, key, value string, hashKey ...string) (Schema, error) {
 	s := Schema{Kind: MapKind, Name: name, Key: key, Value: value, HashKey: append([]string(nil), hashKey...)}
 	return s, s.Validate()
 }
 
+// Validate returns an error if the schema is not well formed: if it has no
+// name or an unknown kind; for an object, if a field has no name, a duplicate
+// name or an unknown type, or if a Reference field has no referenced type or
+// another field has one; for a list or set, if it has no element type; for a
+// map, if it lacks a key or value type. It does not check that referenced
+// types exist, nor the key field paths.
 func (s Schema) Validate() error {
 	if s.Name == "" {
 		return fmt.Errorf("hollow schema type name is required")
@@ -120,6 +172,8 @@ func (s Schema) Validate() error {
 	return nil
 }
 
+// String renders the schema in Hollow's schema DSL, exactly as Java's
+// HollowSchema.toString does.
 func (s Schema) String() string {
 	switch s.Kind {
 	case ObjectKind:
@@ -163,6 +217,15 @@ func (s Schema) String() string {
 	}
 }
 
+// ReadBinary decodes a schema in Hollow's blob encoding, as found in the type
+// sections of snapshot and delta blobs (Java's HollowSchema.readFrom). It
+// returns the reader's error (io.EOF or io.ErrUnexpectedEOF for a truncated
+// schema), an error for an unknown schema type id, or the error of
+// [Schema.Validate] for a decoded schema that is not well formed.
+//
+// If r does not implement [io.ByteReader], ReadBinary reads it through a
+// buffer and may consume bytes past the end of the schema; give it an
+// [io.ByteReader] (such as a [bufio.Reader]) to read further data after it.
 func ReadBinary(r io.Reader) (Schema, error) {
 	br := ensureByteReader(r)
 	id, err := br.ReadByte()
@@ -236,6 +299,9 @@ func ReadBinary(r io.Reader) (Schema, error) {
 	return s, s.Validate()
 }
 
+// WriteBinary encodes a schema in Hollow's blob encoding (Java's
+// HollowSchema.writeTo). It returns an error, writing nothing, if
+// [Schema.Validate] does, and otherwise the writer's error.
 func WriteBinary(w io.Writer, s Schema) error {
 	if err := s.Validate(); err != nil {
 		return err
@@ -407,6 +473,8 @@ func (w byteWriter) WriteByte(b byte) error {
 	return err
 }
 
+// String returns the lower-case name of the kind ("object", "set", "list" or
+// "map"), or "kind(N)" for an unknown kind.
 func (k Kind) String() string {
 	switch k {
 	case ObjectKind:

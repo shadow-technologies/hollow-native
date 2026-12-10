@@ -1,0 +1,38 @@
+name: Feature request
+description: Propose new API, a port of a Java Hollow feature, or a change of behaviour.
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please discuss a feature here before writing much code (see CONTRIBUTING.md).
+  - type: dropdown
+    id: implementation
+    attributes:
+      label: Implementation
+      options:
+        - Go
+        - Documentation
+        - Parity suite or tooling
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do, and why the current API does not do it.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The API or behaviour you propose. If Java Hollow has the feature, name the Java classes and say whether the Go version should follow them.
+    validations:
+      required: true
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Compatibility
+      description: Does it change existing API or behaviour, or the data format? (The data format must stay compatible with Java Hollow.)

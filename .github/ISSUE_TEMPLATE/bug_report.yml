@@ -1,0 +1,53 @@
+name: Bug report
+description: Something does not work, or differs from Java Hollow.
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug. Do not report security vulnerabilities here: see SECURITY.md.
+  - type: dropdown
+    id: implementation
+    attributes:
+      label: Implementation
+      options:
+        - Go
+        - Documentation
+        - Parity suite or tooling
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release (for example go/v0.1.0) or commit, and the Go version (`go version`).
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead, with any error message.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: How to reproduce
+      description: |
+        The smallest program, schema or blob that shows the problem. If the problem involves data produced or consumed by Java Hollow, say which Java Hollow version.
+      render: go
+    validations:
+      required: true
+  - type: dropdown
+    id: java
+    attributes:
+      label: Does Java Hollow behave differently?
+      description: Compatibility with Java Hollow is what the parity suite checks; a difference it misses is a bug in the suite too.
+      options:
+        - "Yes: Java Hollow behaves differently (say how above)"
+        - "No: Java Hollow behaves the same"
+        - Not checked / not applicable
+    validations:
+      required: true

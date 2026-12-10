@@ -1,77 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package index
 
 import (
-	"fmt"
+	"strings"
 
 	"github.com/shadow-technologies/hollow-native/go/read"
 	"github.com/shadow-technologies/hollow-native/go/schema"
 )
 
-type FieldIndex struct {
-	engine         read.Engine
-	typ            read.TypeState
-	fields         []string
-	fieldPathParts [][]string
-	matches        map[string][]int32
-}
-
-func NewFieldIndex(engine read.Engine, typeName string, fields ...string) (*FieldIndex, error) {
-	typ, ok := engine.Type(typeName)
-	if !ok || typ.Object == nil {
-		return nil, fmt.Errorf("object type %s not found", typeName)
-	}
-	idx := &FieldIndex{
-		engine:         engine,
-		typ:            typ,
-		fields:         append([]string(nil), fields...),
-		fieldPathParts: make([][]string, len(fields)),
-		matches:        make(map[string][]int32, int(typ.Object.MaxOrdinal)+1),
-	}
-	if typ.Object.MaxOrdinal < 0 {
-		idx.matches = make(map[string][]int32)
-	}
-	for idxField, field := range fields {
-		idx.fieldPathParts[idxField] = splitPath(field)
-	}
-	for ordinal := int32(0); ordinal <= typ.Object.MaxOrdinal; ordinal++ {
-		if !typ.Object.IsPopulated(ordinal) {
-			continue
-		}
-		key, ok := fieldKeyFromPaths(engine, typ, ordinal, idx.fieldPathParts)
-		if ok {
-			idx.matches[key] = append(idx.matches[key], ordinal)
-		}
-	}
-	return idx, nil
-}
-
-func (i *FieldIndex) Find(values ...any) []int32 {
-	if len(values) != len(i.fields) {
-		return nil
-	}
-	return append([]int32(nil), i.matches[keyFromValues(values)]...)
-}
-
-func fieldKey(engine read.Engine, typ read.TypeState, ordinal int32, fields []string) (string, bool) {
-	fieldPaths := make([][]string, len(fields))
-	for idx, field := range fields {
-		fieldPaths[idx] = splitPath(field)
-	}
-	return fieldKeyFromPaths(engine, typ, ordinal, fieldPaths)
-}
-
-func fieldKeyFromPaths(engine read.Engine, typ read.TypeState, ordinal int32, fieldPaths [][]string) (string, bool) {
-	parts := make([]string, len(fieldPaths))
-	for idx, path := range fieldPaths {
-		values, ok := resolveFieldPathValues(engine, typ, ordinal, path)
-		if !ok || len(values) != 1 {
-			return "", false
-		}
-		parts[idx] = keyPart(values[0])
-	}
-	return keyFromParts(parts), true
-}
-
+// ResolveFieldPath returns the value a dotted field path reaches from the
+// record at ordinal of typ, when it reaches exactly one. Paths follow
+// references and traverse collections ("element", "key", "value"); a path
+// that ends at a reference yields the referenced ordinal.
 func ResolveFieldPath(engine read.Engine, typ read.TypeState, ordinal int32, fieldPath string) (any, bool) {
 	values, ok := ResolveFieldPathAll(engine, typ, ordinal, fieldPath)
 	if !ok || len(values) != 1 {
@@ -80,8 +21,10 @@ func ResolveFieldPath(engine read.Engine, typ read.TypeState, ordinal int32, fie
 	return values[0], true
 }
 
+// ResolveFieldPathAll returns every value a dotted field path reaches from
+// the record at ordinal of typ, as ResolveFieldPath does.
 func ResolveFieldPathAll(engine read.Engine, typ read.TypeState, ordinal int32, fieldPath string) ([]any, bool) {
-	return resolveFieldPathValues(engine, typ, ordinal, splitPath(fieldPath))
+	return resolveFieldPathValues(engine, typ, ordinal, strings.Split(fieldPath, "."))
 }
 
 func resolveFieldPathValues(engine read.Engine, typ read.TypeState, ordinal int32, path []string) ([]any, bool) {

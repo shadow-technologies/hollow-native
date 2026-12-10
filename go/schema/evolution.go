@@ -1,7 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package schema
 
 import "fmt"
 
+// CommonObject returns the object schema of the fields a and b have in
+// common, in a's order (Java's HollowObjectSchema.findCommonSchema). Its
+// primary key is a's if b has the same one, and empty otherwise. It returns
+// an error if a or b is not an object schema, if their names differ, or if a
+// field they share has different types in each.
 func CommonObject(a, b Schema) (Schema, error) {
 	if a.Kind != ObjectKind || b.Kind != ObjectKind {
 		return Schema{}, fmt.Errorf("common schema requires object schemas")
@@ -32,6 +39,10 @@ func CommonObject(a, b Schema) (Schema, error) {
 	return Object(a.Name, fields, pk...)
 }
 
+// UnionObject returns the object schema with a's fields followed by the
+// fields only b has (Java's HollowObjectSchema.findUnionSchema). Its primary
+// key is a's if b has the same one, and empty otherwise. It returns an error
+// in the cases [CommonObject] does.
 func UnionObject(a, b Schema) (Schema, error) {
 	if a.Kind != ObjectKind || b.Kind != ObjectKind {
 		return Schema{}, fmt.Errorf("union schema requires object schemas")

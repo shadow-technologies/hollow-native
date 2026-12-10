@@ -1,6 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package checksum
 
 import (
+	"slices"
 	"sort"
 
 	hollowenc "github.com/shadow-technologies/hollow-native/go/internal/encoding"
@@ -8,188 +11,179 @@ import (
 	"github.com/shadow-technologies/hollow-native/go/schema"
 )
 
+// Checksum accumulates values the way Java's HollowChecksum does: each value
+// is hashed and folded into the running value, so the result depends on the
+// order of the values. The zero Checksum is ready to use.
 type Checksum struct {
 	value int32
 }
 
-func ForEngine(engine read.Engine) int32 {
-	typeSums := make([]struct {
-		name string
-		sum  int32
-	}, 0, len(engine.Types))
-	for _, typ := range engine.Types {
-		typeSums = append(typeSums, struct {
-			name string
-			sum  int32
-		}{name: typ.Schema.Name, sum: forType(typ)})
-	}
-	sort.Slice(typeSums, func(i, j int) bool { return typeSums[i].name < typeSums[j].name })
-	var total Checksum
-	for _, typ := range typeSums {
-		total.ApplyInt(typ.sum)
-	}
-	return total.value
-}
-
+// ApplyInt folds an int into the checksum.
 func (c *Checksum) ApplyInt(value int32) {
 	c.value ^= hollowenc.HashInt(value)
 	c.value = hollowenc.HashInt(c.value)
 }
 
+// ApplyLong folds a long into the checksum.
 func (c *Checksum) ApplyLong(value int64) {
 	c.value ^= hollowenc.HashLong(value)
 	c.value = hollowenc.HashInt(c.value)
 }
 
-func forType(typ read.TypeState) int32 {
+// Value returns the checksum so far.
+func (c *Checksum) Value() int32 { return c.value }
+
+// ForEngine returns the checksum of every type of the engine: each type's
+// checksum, folded in type name order. It equals Java's
+// HollowChecksum.forStateEngineWithCommonSchemas(engine, engine).
+func ForEngine(engine read.Engine) int32 {
+	types := slices.Clone(engine.Types)
+	sort.Slice(types, func(i, j int) bool { return types[i].Schema.Name < types[j].Schema.Name })
+	var total Checksum
+	for _, typ := range types {
+		total.ApplyInt(ForType(typ))
+	}
+	return total.value
+}
+
+// ForType returns the checksum of one type against its own schema
+// (HollowTypeReadState.getChecksum). Shards are folded in order, each over
+// its populated ordinals in ascending order.
+func ForType(typ read.TypeState) int32 {
 	var c Checksum
 	switch {
 	case typ.Object != nil:
 		applyObject(&c, typ.Object)
 	case typ.List != nil:
-		applyList(&c, typ.List)
+		l := typ.List
+		for s := range l.Shards {
+			forShardOrdinals(l.Populated, len(l.Shards), s, func(ordinal int32) {
+				c.ApplyInt(ordinal)
+				for e := range l.Values(ordinal) {
+					c.ApplyInt(e)
+				}
+			})
+		}
 	case typ.Set != nil:
-		applySet(&c, typ.Set)
+		st := typ.Set
+		for s := range st.Shards {
+			sh := &st.Shards[s]
+			forShardOrdinals(st.Populated, len(st.Shards), s, func(ordinal int32) {
+				start, end, size := bucketRange(&sh.SetPointerAndSizeData, uint64(ordinal)>>st.ShardShift,
+					sh.BitsPerFixedLengthSetPortion, sh.BitsPerSetPointer, sh.BitsPerSetSizeValue)
+				c.ApplyInt(ordinal)
+				eb := uint64(sh.BitsPerElement)
+				for i := uint64(0); i < hashTableSize(size, end-start); i++ {
+					if v := sh.ElementData.Get((start+i)*eb, eb); v != sh.EmptyBucketValue {
+						c.ApplyInt(int32(i))
+						c.ApplyInt(int32(v))
+					}
+				}
+			})
+		}
 	case typ.Map != nil:
-		applyMap(&c, typ.Map)
+		m := typ.Map
+		for s := range m.Shards {
+			sh := &m.Shards[s]
+			forShardOrdinals(m.Populated, len(m.Shards), s, func(ordinal int32) {
+				start, end, size := bucketRange(&sh.MapPointerAndSizeData, uint64(ordinal)>>m.ShardShift,
+					sh.BitsPerFixedLengthMapPortion, sh.BitsPerMapPointer, sh.BitsPerMapSizeValue)
+				c.ApplyInt(ordinal)
+				eb, kb, vb := uint64(sh.BitsPerMapEntry), uint64(sh.BitsPerKeyElement), uint64(sh.BitsPerValueElement)
+				for i := uint64(0); i < hashTableSize(size, end-start); i++ {
+					off := (start + i) * eb
+					if k := sh.EntryData.Get(off, kb); k != sh.EmptyBucketKeyValue {
+						c.ApplyInt(int32(i))
+						c.ApplyInt(int32(k))
+						c.ApplyInt(int32(sh.EntryData.Get(off+kb, vb)))
+					}
+				}
+			})
+		}
 	}
 	return c.value
 }
 
+// forShardOrdinals calls fn for the populated ordinals of shard s, in
+// ascending order.
+func forShardOrdinals(populated []uint64, numShards, s int, fn func(int32)) {
+	mask := int32(numShards - 1)
+	for ordinal := range read.PopulatedOrdinals(populated) {
+		if ordinal&mask == int32(s) {
+			fn(ordinal)
+		}
+	}
+}
+
+// bucketRange returns the bucket range and stored size of a set or map
+// shard ordinal.
+func bucketRange(data *read.PackedArray, so uint64, stride, ptrBits, sizeBits int) (start, end, size uint64) {
+	if so > 0 {
+		start = data.Get((so-1)*uint64(stride), uint64(ptrBits))
+	}
+	end = data.Get(so*uint64(stride), uint64(ptrBits))
+	size = data.Get(so*uint64(stride)+uint64(ptrBits), uint64(sizeBits))
+	return start, end, size
+}
+
+// hashTableSize is Java's HashCodes.hashTableSize(size), the number of
+// buckets the checksum visits, bounded by the buckets the record has.
+func hashTableSize(size, buckets uint64) uint64 {
+	n, err := hollowenc.HashTableSize(int(min(size, 1<<30)))
+	if err != nil {
+		return buckets
+	}
+	return min(uint64(n), buckets)
+}
+
+// applyObject folds an object type: per shard and ordinal, the ordinal, then
+// every field in field-name order. A fixed-length field contributes its raw
+// value, or Integer.MAX_VALUE when all ones; a variable-length field the
+// hash of its bytes, or -1 when null.
 func applyObject(c *Checksum, obj *read.ObjectState) {
-	fieldIndexes := make([]int, len(obj.Schema.Fields))
-	for i := range obj.Schema.Fields {
-		fieldIndexes[i] = i
+	fields := make([]int, len(obj.Schema.Fields))
+	for i := range fields {
+		fields[i] = i
 	}
-	sort.Slice(fieldIndexes, func(i, j int) bool {
-		return obj.Schema.Fields[fieldIndexes[i]].Name < obj.Schema.Fields[fieldIndexes[j]].Name
+	sort.Slice(fields, func(i, j int) bool {
+		return obj.Schema.Fields[fields[i]].Name < obj.Schema.Fields[fields[j]].Name
 	})
-	for ordinal := int32(0); ordinal <= obj.MaxOrdinal; ordinal++ {
-		if !populated(obj.Populated, ordinal) {
-			continue
-		}
-		shard, shardOrdinal := objectShard(obj, ordinal)
-		c.ApplyInt(ordinal)
-		for _, fieldIdx := range fieldIndexes {
-			field := obj.Schema.Fields[fieldIdx]
-			bits := shard.BitsPerField[fieldIdx]
-			offset := uint64(shardOrdinal)*shard.BitsPerRecord + shard.BitOffsetByField[fieldIdx]
-			if field.Type != schema.String && field.Type != schema.Bytes {
-				value := shard.Fixed.Get(offset, uint64(bits))
-				if value == shard.NullValueByField[fieldIdx] {
-					c.ApplyInt(2147483647)
-				} else {
-					c.ApplyLong(int64(value))
+	for s := range obj.Shards {
+		sh := &obj.Shards[s]
+		forShardOrdinals(obj.Populated, len(obj.Shards), s, func(ordinal int32) {
+			so := uint64(uint32(ordinal) >> obj.ShardShift)
+			c.ApplyInt(ordinal)
+			for _, f := range fields {
+				bits := uint64(sh.BitsPerField[f])
+				off := so*sh.BitsPerRecord + sh.BitOffsetByField[f]
+				switch obj.Schema.Fields[f].Type {
+				case schema.String, schema.Bytes:
+					c.ApplyInt(varHash(sh, so, off, bits, f))
+				default:
+					if v := sh.Fixed.Get(off, bits); v == sh.NullValueByField[f] {
+						c.ApplyInt(1<<31 - 1)
+					} else {
+						c.ApplyLong(int64(v))
+					}
 				}
-				continue
 			}
-			c.ApplyInt(varHash(shard, shardOrdinal, fieldIdx))
-		}
+		})
 	}
 }
 
-func applyList(c *Checksum, list *read.ListState) {
-	for ordinal := int32(0); ordinal < int32(len(list.Populated)*64); ordinal++ {
-		if !populated(list.Populated, ordinal) {
-			continue
-		}
-		c.ApplyInt(ordinal)
-		for _, element := range list.Elements(ordinal) {
-			c.ApplyInt(element)
-		}
-	}
-}
-
-func applySet(c *Checksum, set *read.SetState) {
-	for ordinal := int32(0); ordinal < int32(len(set.Populated)*64); ordinal++ {
-		if !populated(set.Populated, ordinal) {
-			continue
-		}
-		shard, shardOrdinal := setShard(set, ordinal)
-		start := uint64(0)
-		if shardOrdinal != 0 {
-			start = shard.SetPointerAndSizeData.Get(uint64(shardOrdinal-1)*uint64(shard.BitsPerFixedLengthSetPortion), uint64(shard.BitsPerSetPointer))
-		}
-		size := shard.SetPointerAndSizeData.Get(uint64(shardOrdinal)*uint64(shard.BitsPerFixedLengthSetPortion)+uint64(shard.BitsPerSetPointer), uint64(shard.BitsPerSetSizeValue))
-		numBuckets, _ := hollowenc.HashTableSize(int(size))
-		c.ApplyInt(ordinal)
-		for i := 0; i < numBuckets; i++ {
-			value := shard.ElementData.Get((start+uint64(i))*uint64(shard.BitsPerElement), uint64(shard.BitsPerElement))
-			if value != shard.EmptyBucketValue {
-				c.ApplyInt(int32(i))
-				c.ApplyInt(int32(value))
-			}
-		}
-	}
-}
-
-func applyMap(c *Checksum, m *read.MapState) {
-	for ordinal := int32(0); ordinal < int32(len(m.Populated)*64); ordinal++ {
-		if !populated(m.Populated, ordinal) {
-			continue
-		}
-		shard, shardOrdinal := mapShard(m, ordinal)
-		start := uint64(0)
-		if shardOrdinal != 0 {
-			start = shard.MapPointerAndSizeData.Get(uint64(shardOrdinal-1)*uint64(shard.BitsPerFixedLengthMapPortion), uint64(shard.BitsPerMapPointer))
-		}
-		size := shard.MapPointerAndSizeData.Get(uint64(shardOrdinal)*uint64(shard.BitsPerFixedLengthMapPortion)+uint64(shard.BitsPerMapPointer), uint64(shard.BitsPerMapSizeValue))
-		numBuckets, _ := hollowenc.HashTableSize(int(size))
-		c.ApplyInt(ordinal)
-		for i := 0; i < numBuckets; i++ {
-			offset := (start + uint64(i)) * uint64(shard.BitsPerMapEntry)
-			key := shard.EntryData.Get(offset, uint64(shard.BitsPerKeyElement))
-			if key != shard.EmptyBucketKeyValue {
-				c.ApplyInt(int32(i))
-				c.ApplyInt(int32(key))
-				c.ApplyInt(int32(shard.EntryData.Get(offset+uint64(shard.BitsPerKeyElement), uint64(shard.BitsPerValueElement))))
-			}
-		}
-	}
-}
-
-func objectShard(obj *read.ObjectState, ordinal int32) (*read.ObjectShard, int32) {
-	if len(obj.Shards) == 1 {
-		return &obj.Shards[0], ordinal
-	}
-	return &obj.Shards[int(ordinal)&obj.ShardMask], int32(uint32(ordinal) >> obj.ShardShift)
-}
-
-func setShard(set *read.SetState, ordinal int32) (*read.SetShard, int32) {
-	if len(set.Shards) == 1 {
-		return &set.Shards[0], ordinal
-	}
-	return &set.Shards[int(ordinal)&set.ShardMask], int32(uint32(ordinal) >> set.ShardShift)
-}
-
-func mapShard(m *read.MapState, ordinal int32) (*read.MapShard, int32) {
-	if len(m.Shards) == 1 {
-		return &m.Shards[0], ordinal
-	}
-	return &m.Shards[int(ordinal)&m.ShardMask], int32(uint32(ordinal) >> m.ShardShift)
-}
-
-func varHash(shard *read.ObjectShard, ordinal int32, fieldIdx int) int32 {
-	bits := shard.BitsPerField[fieldIdx]
-	offset := uint64(ordinal)*shard.BitsPerRecord + shard.BitOffsetByField[fieldIdx]
-	end := shard.Fixed.Get(offset, uint64(bits))
-	nullBit := uint64(1) << (bits - 1)
+func varHash(sh *read.ObjectShard, so, off, bits uint64, f int) int32 {
+	nullBit := uint64(1) << ((bits - 1) & 63)
+	end := sh.Fixed.Get(off, bits)
 	if end&nullBit != 0 {
 		return -1
 	}
-	end &^= nullBit
-	start := uint64(0)
-	if ordinal != 0 {
-		start = shard.Fixed.Get(offset-shard.BitsPerRecord, uint64(bits)) &^ nullBit
+	var start uint64
+	if so != 0 {
+		start = sh.Fixed.Get(off-sh.BitsPerRecord, bits) &^ nullBit
 	}
-	if end < start || int(end) > len(shard.VarData[fieldIdx]) {
+	data := sh.VarData[f]
+	if start > end || end > uint64(len(data)) {
 		return -1
 	}
-	return hollowenc.HashBytes(shard.VarData[fieldIdx][start:end])
-}
-
-func populated(words []uint64, ordinal int32) bool {
-	word := int(ordinal / 64)
-	bit := uint(ordinal % 64)
-	return word >= 0 && word < len(words) && words[word]&(uint64(1)<<bit) != 0
+	return hollowenc.HashBytes(data[start:end])
 }

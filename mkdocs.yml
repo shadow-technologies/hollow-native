@@ -1,0 +1,180 @@
+site_name: hollow-native
+site_description: >-
+  Native implementations of Netflix Hollow, a format and toolset for
+  distributing in-memory datasets: Go today, Rust planned.
+repo_url: https://github.com/shadow-technologies/hollow-native
+repo_name: hollow-native
+edit_uri: edit/main/docs/
+docs_dir: docs
+exclude_docs: |
+  requirements.txt
+
+# The structure is described in docs/project/blueprint.md: shared pages
+# (Concepts, Compatibility, Reference) are written once; each language has a
+# section with the same page set, in the blueprint's order, which
+# go/internal/docsite checks.
+nav:
+  - Home: index.md
+  - Concepts:
+      - concepts/index.md
+      - Data model and schemas: concepts/data-model.md
+      - Records, ordinals and deduplication: concepts/records-and-ordinals.md
+      - States, snapshots and deltas: concepts/states-and-deltas.md
+      - Producers and consumers: concepts/producers-and-consumers.md
+      - Blob store and announcements: concepts/blob-store.md
+      - Indexes and queries: concepts/indexes.md
+      - Memory, sharding and double snapshots: concepts/memory-and-sharding.md
+      - Filtering: concepts/filtering.md
+      - Validation: concepts/validation.md
+      - Evolving a data model: concepts/evolution.md
+  - Go:
+      - go/index.md
+      - Install and first run: go/get-started.md
+      - Walkthrough: go/walkthrough.md
+      - Model your data: go/model-data.md
+      - Produce: go/produce.md
+      - Add records: go/add-records.md
+      - Consume: go/consume.md
+      - Read data: go/read-data.md
+      - Index and query: go/index-and-query.md
+      - Validate: go/validate.md
+      - Run in production: go/production.md
+      - Test: go/testing.md
+      - Tools: go/tools.md
+      - Use the state engines: go/state-engines.md
+      - Migrate from Java: go/from-java.md
+      - API reference: go/api-reference.md
+  - Rust:
+      - rust/index.md
+  - Compatibility:
+      - compatibility/index.md
+      - Status by area: compatibility/status.md
+      - Measured performance: compatibility/performance.md
+      - Deliberate differences: compatibility/differences.md
+      - Not ported: compatibility/not-ported.md
+      - Reference baseline: compatibility/reference-baseline.md
+  - Reference:
+      - Glossary: reference/glossary.md
+      - Schema language: reference/schema-language.md
+      - Blob format: reference/blob-format.md
+      - In-memory layout: reference/in-memory-layout.md
+  - Project:
+      - Documentation blueprint: project/blueprint.md
+      - About these docs: project/about-these-docs.md
+      - Acknowledgements: project/acknowledgements.md
+
+# Built with Zensical (docs/requirements.txt), which reads this file. The
+# classic variant is the Material design that docs/assets/hollow-native.css
+# and overrides/ build on.
+theme:
+  name: material
+  variant: classic
+  custom_dir: overrides
+  # System fonts: nothing is loaded from another host.
+  font: false
+  favicon: assets/favicon.svg
+  features:
+    - content.code.annotate
+    - content.code.copy
+    - content.tabs.link
+    - navigation.footer
+    - navigation.indexes
+    - navigation.sections
+    - navigation.tabs
+    - navigation.top
+    - navigation.tracking
+    - search.highlight
+    - search.suggest
+  palette:
+    - media: "(prefers-color-scheme)"
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-auto
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-4
+        name: Switch to system preference
+
+extra_css:
+  - assets/hollow-native.css
+
+plugins:
+  - search
+  # Pages that moved when the site was reorganised; old links keep working.
+  - redirects:
+      redirect_maps:
+        quick-start.md: go/get-started.md
+        getting-started.md: go/walkthrough.md
+        data-modeling.md: go/model-data.md
+        producer-consumer-apis.md: go/produce.md
+        data-ingestion.md: go/add-records.md
+        interacting-with-a-dataset.md: go/read-data.md
+        indexing-querying.md: go/index-and-query.md
+        validation.md: go/validate.md
+        infrastructure.md: go/production.md
+        diving-deeper.md: go/state-engines.md
+        testing.md: go/testing.md
+        tooling.md: go/tools.md
+        coming-from-java.md: go/from-java.md
+        advanced-topics.md: concepts/memory-and-sharding.md
+        glossary.md: reference/glossary.md
+        format-inventory.md: reference/blob-format.md
+        compatibility-matrix.md: compatibility/status.md
+        reference-baseline.md: compatibility/reference-baseline.md
+        about-these-docs.md: project/about-these-docs.md
+        acknowledgements.md: project/acknowledgements.md
+
+# Every build is strict: any validation warning fails it. Zensical checks
+# links to pages and anchors, and with the settings below footnotes and
+# reference definitions too. unresolved_references stays off: it does not
+# see the API link definitions appended from docs/.includes/api-links.md,
+# which TestDocsAPILinks checks instead. TestDocsEveryPageIsInNavigation
+# (go/internal/docsite) fails on a page missing from nav, which Zensical
+# does not report. See docs/project/about-these-docs.md.
+strict: true
+validation:
+  invalid_links: true
+  invalid_link_anchors: true
+  unresolved_references: false
+  unresolved_footnotes: true
+  unused_definitions: true
+  unused_footnotes: true
+  shadowed_definitions: true
+  shadowed_footnotes: true
+
+markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  # API reference links ([`read.Engine`][read.Engine]) are defined once, in
+  # docs/.includes/api-links.md, and appended to every page.
+  - pymdownx.snippets:
+      base_path: [docs/.includes]
+      auto_append: [api-links.md]
+      check_paths: true

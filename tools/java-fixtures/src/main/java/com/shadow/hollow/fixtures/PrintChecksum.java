@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package com.shadow.hollow.fixtures;
 
 import com.netflix.hollow.core.read.HollowBlobInput;

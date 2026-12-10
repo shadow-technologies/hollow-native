@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package main
 
 import (
@@ -14,8 +16,10 @@ func main() {
 	apiName := fs.String("api-name", "", "generated dataset facade type name (default: HollowAPI)")
 	getterPrefix := fs.String("getter-prefix", "", "prefix for generated accessor methods (example: Get)")
 	booleanIsPrefix := fs.Bool("boolean-is-prefix", false, "generate Is<Field>() accessors for boolean fields when no getter prefix is set")
-	goSourcePath := fs.String("go-source", "", "infer Hollow schemas from a Go source file with struct definitions")
-	goTypeNames := fs.String("go-type", "", "comma-separated Go struct type names to infer (default: all structs in --go-source file)")
+	goSourcePath := fs.String("go-source", "", "derive Hollow schemas from the structs of a Go source file, as write.StructSchemas does")
+	goTypeNames := fs.String("go-type", "", "comma-separated Go struct type names to map (default: all structs of the --go-source file)")
+	license := fs.String("license", "", "SPDX license expression written as the generated file's first line (example: Apache-2.0)")
+	outPath := fs.String("o", "", "write the generated file here instead of standard output")
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		os.Exit(2)
 	}
@@ -54,14 +58,23 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	out, err := codegen.GenerateAccessorsWithOptions(pkgName, schemas, codegen.GenerateOptions{
+	out, err := codegen.Generate(schemas, codegen.Config{
+		Package:         pkgName,
 		APIName:         *apiName,
 		GetterPrefix:    *getterPrefix,
 		BooleanIsPrefix: *booleanIsPrefix,
+		License:         *license,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	fmt.Print(string(out))
+	if *outPath != "" {
+		if err := os.WriteFile(*outPath, out, 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	os.Stdout.Write(out)
 }

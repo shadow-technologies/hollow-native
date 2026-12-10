@@ -1,0 +1,10 @@
+# Acknowledged performance gaps of the Go implementation against Java Hollow,
+# enforced by `go test ./parity -run TestPerformance -parity.perf -parity.perf.enforce`.
+#
+# Format: <workload>/<metric> pattern, then the reason. Metrics are the report's
+# metric names with spaces as dashes and commas dropped; `runs` means the
+# workload could not run at all and `results-match` that it computed different
+# results than Java. Same ratchet as go.txt: delete an entry once it holds.
+#
+# No gaps: at 40,000 top-level records (linux/amd64, 4 CPUs, tolerance 10%)
+# every metric is at or below Java's.

@@ -1,0 +1,3 @@
+# Requirements for building the documentation site (zensical build, from the
+# repository root; see docs/project/about-these-docs.md). Python 3.11 or newer.
+zensical==0.1.6

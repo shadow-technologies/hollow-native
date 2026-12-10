@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package traverse
 
 import (
@@ -7,8 +9,18 @@ import (
 	"github.com/shadow-technologies/hollow-native/go/schema"
 )
 
+// VisitFunc is called for each record a walk reaches, with its type and
+// ordinal. It returns whether the walk should continue into the records this
+// one references; returning false skips them (unless another path reaches
+// them) but does not end the walk.
 type VisitFunc func(typeName string, ordinal int32) bool
 
+// References visits the record at ordinal of typeName and, depth first,
+// every record reachable from it, each once, in the order of its fields and
+// elements: a record shared by several referrers is visited the first time
+// it is reached. Null references are skipped. References does not check that
+// the ordinals it follows hold records, and visits a type the engine does not
+// hold (a type filtered out) without descending into it.
 func References(engine read.Engine, typeName string, ordinal int32, visit VisitFunc) {
 	seen := map[string]struct{}{}
 	walk(engine, typeName, ordinal, visit, seen)

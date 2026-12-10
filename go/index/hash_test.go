@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package index
 
 import (
@@ -25,30 +27,19 @@ func TestHashIndexFindsOrdinalsByField(t *testing.T) {
 	}
 }
 
-func TestHashIndexFindOrdinalsViewByField(t *testing.T) {
-	engine := loadJavaFixtureEngine(t)
-	idx, err := NewHashIndex(engine, "MovieRecord", "", "rating")
-	if err != nil {
-		t.Fatalf("NewHashIndex() error = %v", err)
-	}
-	got := idx.FindOrdinalsView(int32(200))
-	if len(got) != 1 || got[0] != 1 {
-		t.Fatalf("FindOrdinalsView(200) = %v, want [1]", got)
-	}
-	if got := idx.FindOrdinalsView(int32(404)); len(got) != 0 {
-		t.Fatalf("FindOrdinalsView(404) = %v, want []", got)
-	}
-}
-
-func TestHashIndexFindsSelectedNestedValues(t *testing.T) {
+// As in Java, a select path that ends at a value field selects the record
+// holding the field.
+func TestHashIndexSelectsTheRecordHoldingAValueField(t *testing.T) {
 	engine := loadJavaFixtureEngine(t)
 	idx, err := NewHashIndex(engine, "MovieRecord", "title.value", "rating")
 	if err != nil {
 		t.Fatalf("NewHashIndex() error = %v", err)
 	}
+	movies, _ := engine.Type("MovieRecord")
+	title, _ := movies.Object.ReadOrdinal(1, "title")
 	got := idx.Find(int32(200))
-	if len(got) != 1 || got[0] != "Second" {
-		t.Fatalf("Find(200) = %v, want [Second]", got)
+	if len(got) != 1 || got[0] != title {
+		t.Fatalf("Find(200) = %v, want [%d]", got, title)
 	}
 }
 
@@ -59,8 +50,8 @@ func TestHashIndexSupportsCompositeNestedQueryPaths(t *testing.T) {
 		t.Fatalf("NewHashIndex() error = %v", err)
 	}
 	got := idx.Find(int32(200), "Second")
-	if len(got) != 1 || got[0] != int64(2) {
-		t.Fatalf("Find(200, Second) = %v, want [2]", got)
+	if len(got) != 1 || got[0] != int32(1) {
+		t.Fatalf("Find(200, Second) = %v, want [1]", got)
 	}
 	if got := idx.Find(int32(200), "Missing"); len(got) != 0 {
 		t.Fatalf("Find(200, Missing) = %v, want []", got)
@@ -74,16 +65,16 @@ func TestHashIndexSupportsListAndMapFieldPaths(t *testing.T) {
 		t.Fatalf("NewHashIndex(list path) error = %v", err)
 	}
 	got := idx.Find("alice")
-	if len(got) != 1 || got[0] != int64(1) {
-		t.Fatalf("Find(alice) = %v, want [1]", got)
+	if len(got) != 1 || got[0] != int32(0) {
+		t.Fatalf("Find(alice) = %v, want [0]", got)
 	}
 	idx, err = NewHashIndex(engine, "Movie", "id", "aliases.value.value")
 	if err != nil {
 		t.Fatalf("NewHashIndex(map path) error = %v", err)
 	}
 	got = idx.Find("ally")
-	if len(got) != 1 || got[0] != int64(1) {
-		t.Fatalf("Find(ally) = %v, want [1]", got)
+	if len(got) != 1 || got[0] != int32(0) {
+		t.Fatalf("Find(ally) = %v, want [0]", got)
 	}
 }
 

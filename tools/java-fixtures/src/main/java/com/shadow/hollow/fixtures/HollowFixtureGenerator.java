@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package com.shadow.hollow.fixtures;
 
 import com.netflix.hollow.core.memory.encoding.HashCodes;
@@ -39,26 +41,11 @@ public final class HollowFixtureGenerator {
                 new HollowSetSchema("MovieSet", "Movie", "id"),
                 new HollowMapSchema("MovieMap", "String", "Movie", "id"));
 
-        StringBuilder manifest = new StringBuilder();
-        manifest.append("{\n");
-        manifest.append("  \"generator\": \"HollowFixtureGenerator\",\n");
-        manifest.append("  \"fixtures\": [\n");
-        for (int i = 0; i < schemas.size(); i++) {
-            HollowSchema schema = schemas.get(i);
-            String fileName = schema.getName() + ".schema.bin";
-            writeSchema(output.resolve("schemas").resolve(fileName), schema);
-            manifest.append("    {\"type\": \"schema\", \"name\": \"")
-                    .append(schema.getName())
-                    .append("\", \"file\": \"schemas/")
-                    .append(fileName)
-                    .append("\"}");
-            manifest.append(",\n");
+        for (HollowSchema schema : schemas) {
+            writeSchema(output.resolve("schemas").resolve(schema.getName() + ".schema.bin"), schema);
         }
-        writeBlobFixtures(output, manifest);
+        writeBlobFixtures(output);
         writeHashFixtures(output);
-        manifest.append("  ]\n");
-        manifest.append("}\n");
-        Files.write(output.resolve("manifest.json"), manifest.toString().getBytes(StandardCharsets.UTF_8));
     }
 
     private static HollowObjectSchema movieSchema() {
@@ -76,7 +63,7 @@ public final class HollowFixtureGenerator {
         }
     }
 
-    private static void writeBlobFixtures(Path output, StringBuilder manifest) throws IOException {
+    private static void writeBlobFixtures(Path output) throws IOException {
         HollowWriteStateEngine engine = new HollowWriteStateEngine();
         HollowObjectMapper mapper = new HollowObjectMapper(engine);
         mapper.initializeTypeState(MovieRecord.class);
@@ -105,11 +92,6 @@ public final class HollowFixtureGenerator {
         writeBlob(output.resolve("blobs/snapshot-2.bin"), out -> writer.writeSnapshot(out));
         writeBlob(output.resolve("blobs/delta-1-2.bin"), out -> writer.writeDelta(out));
         writeBlob(output.resolve("blobs/reverse-delta-2-1.bin"), out -> writer.writeReverseDelta(out));
-
-        manifest.append("    {\"type\": \"snapshot\", \"version\": 1, \"file\": \"blobs/snapshot-1.bin\"},\n");
-        manifest.append("    {\"type\": \"snapshot\", \"version\": 2, \"file\": \"blobs/snapshot-2.bin\"},\n");
-        manifest.append("    {\"type\": \"delta\", \"from\": 1, \"to\": 2, \"file\": \"blobs/delta-1-2.bin\"},\n");
-        manifest.append("    {\"type\": \"reverse-delta\", \"from\": 2, \"to\": 1, \"file\": \"blobs/reverse-delta-2-1.bin\"}\n");
     }
 
     private static void writeBlob(Path path, BlobWriter writer) throws IOException {

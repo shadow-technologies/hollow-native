@@ -1,11 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package schema
 
 import (
 	"fmt"
-	"strings"
 	"unicode"
 )
 
+// Parse parses one schema in Hollow's schema language, the format
+// [Schema.String] produces and Java's HollowSchemaParser parses. The text
+// must hold exactly one schema; Parse returns an error for a syntax error,
+// for text after the schema, and for a schema [Schema.Validate] refuses.
+//
+// As in Java, only the exact lower-case keywords int, long, float, double,
+// boolean, string and bytes declare primitive fields; any other field type
+// (including "String") is a reference to the type of that name.
 func Parse(text string) (Schema, error) {
 	p := newTextParser(text)
 	s, err := p.parseSchema()
@@ -18,11 +27,22 @@ func Parse(text string) (Schema, error) {
 	return s, nil
 }
 
+// ParseAll parses every schema in a schema-language document, in
+// declaration order. It returns an error, and no schemas, if any schema fails
+// to parse as [Parse] would parse it. It does not check that the types the
+// schemas refer to are declared.
+// Like HollowSchemaParser.parseCollectionOfSchemas, tokens between schema
+// declarations that cannot start one (such as a stray ';' after an object's
+// closing brace) are skipped.
 func ParseAll(text string) ([]Schema, error) {
 	p := newTextParser(text)
 	var schemas []Schema
 	for {
 		tok := p.peek()
+		for tok.kind == tokenSymbol {
+			p.next()
+			tok = p.peek()
+		}
 		if tok.kind == tokenEOF {
 			return schemas, nil
 		}
@@ -231,8 +251,10 @@ func (p *textParser) unread(tok schemaToken) {
 	p.peeked = &tok
 }
 
+// textFieldType maps a DSL field type to a FieldType. The match is
+// case-sensitive, as in HollowSchemaParser: "String" names a referenced type.
 func textFieldType(value string) FieldType {
-	switch strings.ToLower(value) {
+	switch value {
 	case "int":
 		return Int
 	case "long":
@@ -278,7 +300,7 @@ func (l *schemaLexer) next() schemaToken {
 	ch := l.input[l.pos]
 	if isWordRune(ch) {
 		start := l.pos
-		for l.pos < len(l.input) && isWordRune(l.input[l.pos]) {
+		for l.pos < len(l.input) && (isWordRune(l.input[l.pos]) || l.input[l.pos] == '-') {
 			l.pos++
 		}
 		return schemaToken{kind: tokenWord, value: string(l.input[start:l.pos])}

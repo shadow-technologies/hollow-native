@@ -1,0 +1,4 @@
+FAILED com.netflix.hollow.api.producer.validation.DuplicateDataDetectionValidator_Movie - Duplicate keys found for type Movie. Primarykey in schema is [id]. Duplicate IDs are: [3] (count=2) ... (1 distinct keys that each have duplicate records affecting 2 records; showing at most 10 keys)
+FAILED com.netflix.hollow.api.producer.validation.RecordCountVarianceValidator_Movie - Record count validation for type Movie has failed as actual change percent 66.666664 is greater than allowed change percent 50.0.
+FAILED ObjectModificationValidator_Movie - Validation failed for candidate key
+FAILED TitleValidator - movies without a title

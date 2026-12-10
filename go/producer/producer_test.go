@@ -1,870 +1,592 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package producer
 
 import (
-	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"math/bits"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
-	"github.com/shadow-technologies/hollow-native/go/index"
-	"github.com/shadow-technologies/hollow-native/go/read"
-	"github.com/shadow-technologies/hollow-native/go/schema"
+	"github.com/shadow-technologies/hollow-native/go/blob"
+	"github.com/shadow-technologies/hollow-native/go/checksum"
 	"github.com/shadow-technologies/hollow-native/go/write"
 )
 
-type cycleMovie struct {
-	ID    int64  `hollow:"id,key"`
-	Title string `hollow:"title"`
-}
-
-func TestRunCycleAutoVersionAndAddStruct(t *testing.T) {
-	publisher := NewInMemoryPublisher()
-	announcer := &InMemoryAnnouncer{}
-	producer, err := New(publisher, WithAnnouncer(announcer))
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
+func TestFirstCyclePublishesSnapshotAndHeader(t *testing.T) {
+	pub := NewInMemoryPublisher()
+	p := newTestProducer(t, pub)
+	if v := mustCycle(t, p, movies("a", "b")); v != 1 {
+		t.Fatalf("RunCycle() = %d, want 1", v)
 	}
-
-	version, err := producer.RunCycle(context.Background(), func(state *CycleState) error {
-		_, err := state.AddStruct(cycleMovie{ID: 1, Title: "The Matrix"})
-		return err
-	})
-	if err != nil {
-		t.Fatalf("RunCycle() error = %v", err)
+	if got, want := pub.Names(), []string{"header-1", "snapshot-1"}; !slices.Equal(got, want) {
+		t.Fatalf("published %v, want %v", got, want)
 	}
-	if version <= 0 {
-		t.Fatalf("RunCycle() version = %d, want > 0", version)
+	state := snapshotOf(t, pub, 1)
+	if got := logical(state); got != `Movie: (1,("a")) (2,("b"))`+"\nString: (\"a\") (\"b\")" {
+		t.Fatalf("snapshot holds\n%s", got)
 	}
-	if latest, err := announcer.Latest(context.Background()); err != nil || latest != version {
-		t.Fatalf("Latest() = %d/%v, want %d/nil", latest, err, version)
-	}
-	snapshot, ok := publisher.Snapshot(version)
-	if !ok {
-		t.Fatalf("snapshot version %d missing", version)
-	}
-	engine, err := read.ReadSnapshot(bytes.NewReader(snapshot))
-	if err != nil {
-		t.Fatalf("ReadSnapshot() error = %v", err)
-	}
-	typ, ok := engine.Type("cycleMovie")
-	if !ok {
-		t.Fatalf("cycleMovie type missing")
-	}
-	title, ok := typ.Object.ReadString(0, "title")
-	if !ok || title != "The Matrix" {
-		t.Fatalf("cycleMovie[0].title = %q/%v, want The Matrix/true", title, ok)
+	if p.ReadState() == nil || p.ReadState().Version != 1 || p.LastVersion() != 1 {
+		t.Fatalf("producer state = %+v, last version %d", p.ReadState(), p.LastVersion())
 	}
 }
 
-func TestRunCycleVersionAcceptsStateCallback(t *testing.T) {
-	publisher := NewInMemoryPublisher()
-	producer, err := New(publisher)
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-
-	if err := producer.RunCycleVersion(context.Background(), 77, func(state *CycleState) error {
-		_, err := state.AddStruct(cycleMovie{ID: 7, Title: "Seven"})
-		return err
-	}); err != nil {
-		t.Fatalf("RunCycleVersion() error = %v", err)
-	}
-	if _, ok := publisher.Snapshot(77); !ok {
-		t.Fatalf("snapshot 77 missing")
-	}
+func TestDeltaChainSatisfiesIntegrityInvariant(t *testing.T) {
+	pub := NewInMemoryPublisher()
+	p := newTestProducer(t, pub)
+	mustCycle(t, p, movies("a", "b", "c"))
+	mustCycle(t, p, movies("a", "x", "c", "d"))
+	mustCycle(t, p, movies("d"))
+	mustCycle(t, p, movies("e", "f", "g", "h", "i"))
+	requireChain(t, pub, 1, 2, 3, 4)
 }
 
-func TestRunCycleVersionRequiresPopulate(t *testing.T) {
-	publisher := NewInMemoryPublisher()
-	producer, err := New(publisher)
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-	if err := producer.RunCycleVersion(context.Background(), 10, nil); err == nil {
-		t.Fatalf("RunCycleVersion() error = nil, want populate callback error")
-	}
-}
-
-func TestRunCycleAutoVersionMonotonic(t *testing.T) {
-	publisher := NewInMemoryPublisher()
-	producer, err := New(publisher)
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-
-	version1, err := producer.RunCycle(context.Background(), func(state *CycleState) error {
-		_, err := state.AddStruct(cycleMovie{ID: 1, Title: "One"})
-		return err
-	})
-	if err != nil {
-		t.Fatalf("RunCycle(1) error = %v", err)
-	}
-	version2, err := producer.RunCycle(context.Background(), func(state *CycleState) error {
-		_, err := state.AddStruct(cycleMovie{ID: 2, Title: "Two"})
-		return err
-	})
-	if err != nil {
-		t.Fatalf("RunCycle(2) error = %v", err)
-	}
-	if version2 <= version1 {
-		t.Fatalf("versions = %d then %d, want strictly increasing", version1, version2)
-	}
-	if _, ok := publisher.Snapshot(version1); !ok {
-		t.Fatalf("snapshot %d missing", version1)
-	}
-	if _, ok := publisher.Snapshot(version2); !ok {
-		t.Fatalf("snapshot %d missing", version2)
-	}
-}
-
-func TestRunSnapshotCyclePublishesAndAnnounces(t *testing.T) {
-	publisher := NewInMemoryPublisher()
-	announcer := &InMemoryAnnouncer{}
-	producer, err := New(
-		publisher,
-		WithAnnouncer(announcer),
-		WithValidator(ValidatorFunc(func(_ context.Context, version int64, engine read.Engine) error {
-			if version != 42 {
-				t.Fatalf("validator version = %d, want 42", version)
-			}
-			if _, ok := engine.Type("Movie"); !ok {
-				t.Fatalf("validator did not see Movie type")
-			}
-			return nil
-		})),
-	)
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-
-	err = producer.RunSnapshotCycle(context.Background(), 42, func(engine *write.Engine) error {
-		movieSchema := must(schema.Object("Movie", []schema.Field{
-			{Name: "id", Type: schema.Long},
-			{Name: "title", Type: schema.Reference, ReferencedType: "String"},
-		}, "id"))
-		if err := engine.AddType(movieSchema); err != nil {
-			return err
-		}
-		title, err := engine.AddString("Produced")
-		if err != nil {
-			return err
-		}
-		_, err = engine.Add("Movie", write.Record{"id": int64(1), "title": write.Ref(title)})
-		return err
-	})
-	if err != nil {
-		t.Fatalf("RunSnapshotCycle() error = %v", err)
-	}
-	if latest, err := announcer.Latest(context.Background()); err != nil || latest != 42 {
-		t.Fatalf("Latest() = %d/%v, want 42/nil", latest, err)
-	}
-	data, ok := publisher.Snapshot(42)
-	if !ok {
-		t.Fatalf("published snapshot missing")
-	}
-	if _, err := read.ReadSnapshot(bytes.NewReader(data)); err != nil {
-		t.Fatalf("published snapshot is not readable: %v", err)
-	}
-}
-
-func TestRunSnapshotCycleValidationFailureRollsBack(t *testing.T) {
-	publisher := NewInMemoryPublisher()
-	announcer := &InMemoryAnnouncer{}
-	producer, err := New(
-		publisher,
-		WithAnnouncer(announcer),
-		WithValidator(ValidatorFunc(func(context.Context, int64, read.Engine) error {
-			return errors.New("validation failed")
-		})),
-	)
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-	err = producer.RunSnapshotCycle(context.Background(), 43, func(engine *write.Engine) error {
-		movieSchema := must(schema.Object("Movie", []schema.Field{{Name: "id", Type: schema.Long}}, "id"))
-		if err := engine.AddType(movieSchema); err != nil {
-			return err
-		}
-		_, err := engine.Add("Movie", write.Record{"id": int64(1)})
-		return err
-	})
-	if err == nil {
-		t.Fatalf("RunSnapshotCycle() error = nil, want validation error")
-	}
-	if _, ok := publisher.Snapshot(43); ok {
-		t.Fatalf("failed cycle published a snapshot")
-	}
-	if latest, err := announcer.Latest(context.Background()); err != nil || latest != 0 {
-		t.Fatalf("Latest() = %d/%v, want 0/nil", latest, err)
-	}
-}
-
-func TestRunSnapshotCycleNotifiesListener(t *testing.T) {
-	publisher := NewInMemoryPublisher()
-	listener := &recordingCycleListener{}
-	producer, err := New(
-		publisher,
-		WithCycleListener(listener),
-	)
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-	if err := producer.RunSnapshotCycle(context.Background(), 42, func(engine *write.Engine) error {
-		movieSchema := must(schema.Object("Movie", []schema.Field{{Name: "id", Type: schema.Long}}, "id"))
-		if err := engine.AddType(movieSchema); err != nil {
-			return err
-		}
-		_, err := engine.Add("Movie", write.Record{"id": int64(1)})
-		return err
-	}); err != nil {
-		t.Fatalf("RunSnapshotCycle() error = %v", err)
-	}
-	if listener.begin != 42 {
-		t.Fatalf("listener begin = %d, want 42", listener.begin)
-	}
-	if listener.success != 42 {
-		t.Fatalf("listener success = %d, want 42", listener.success)
-	}
-	if listener.failed != nil {
-		t.Fatalf("listener failed err = %v, want nil", listener.failed)
-	}
-}
-
-func TestRunSnapshotCycleRecordsMetricsOnFailure(t *testing.T) {
-	publisher := NewInMemoryPublisher()
-	metrics := &recordingProducerMetrics{}
-	producer, err := New(
-		publisher,
-		WithMetricsCollector(metrics),
-		WithValidator(ValidatorFunc(func(context.Context, int64, read.Engine) error {
-			return errors.New("validation failed")
-		})),
-	)
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-	if err := producer.RunSnapshotCycle(context.Background(), 43, func(engine *write.Engine) error {
-		movieSchema := must(schema.Object("Movie", []schema.Field{{Name: "id", Type: schema.Long}}, "id"))
-		if err := engine.AddType(movieSchema); err != nil {
-			return err
-		}
-		_, err := engine.Add("Movie", write.Record{"id": int64(1)})
-		return err
-	}); err == nil {
-		t.Fatalf("RunSnapshotCycle() error = nil, want validation failure")
-	}
-	if metrics.started != 43 {
-		t.Fatalf("metrics started = %d, want 43", metrics.started)
-	}
-	if metrics.succeeded != 0 {
-		t.Fatalf("metrics succeeded = %d, want 0", metrics.succeeded)
-	}
-	if metrics.failed != 43 {
-		t.Fatalf("metrics failed = %d, want 43", metrics.failed)
-	}
-}
-
-func TestRunSnapshotCyclePublishesDeltaAndReverseDeltaWhenSupported(t *testing.T) {
-	publisher := NewInMemoryPublisher()
-	producer, err := New(publisher)
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-	populate := func(records ...write.Record) func(*write.Engine) error {
-		return func(engine *write.Engine) error {
-			movieSchema := must(schema.Object("Movie", []schema.Field{
-				{Name: "id", Type: schema.Long},
-				{Name: "rating", Type: schema.Int},
-			}, "id"))
-			if err := engine.AddType(movieSchema); err != nil {
+func TestUnchangedCyclePublishesNothing(t *testing.T) {
+	pub := NewInMemoryPublisher()
+	rec := &recorder{}
+	p := newTestProducer(t, pub, WithListener(rec))
+	mustCycle(t, p, movies("a", "b"))
+	// The same records in another order are the same state.
+	v, err := p.RunCycle(context.Background(), func(s *WriteState) error {
+		e := s.Engine()
+		for _, m := range []struct {
+			id    int64
+			title string
+		}{{2, "b"}, {1, "a"}} {
+			ref, err := e.AddString(m.title)
+			if err != nil {
 				return err
 			}
-			for _, record := range records {
-				if _, err := engine.Add("Movie", record); err != nil {
-					return err
-				}
-			}
-			return nil
-		}
-	}
-	if err := producer.RunSnapshotCycle(context.Background(), 1, populate(
-		write.Record{"id": int64(1), "rating": int32(10)},
-	)); err != nil {
-		t.Fatalf("RunSnapshotCycle(1) error = %v", err)
-	}
-	if err := producer.RunSnapshotCycle(context.Background(), 2, populate(
-		write.Record{"id": int64(1), "rating": int32(11)},
-		write.Record{"id": int64(2), "rating": int32(20)},
-	)); err != nil {
-		t.Fatalf("RunSnapshotCycle(2) error = %v", err)
-	}
-
-	delta, ok := publisher.Delta(1, 2)
-	if !ok {
-		t.Fatalf("delta 1->2 missing")
-	}
-	reverseDelta, ok := publisher.ReverseDelta(2, 1)
-	if !ok {
-		t.Fatalf("reverse delta 2->1 missing")
-	}
-	snapshot1, ok := publisher.Snapshot(1)
-	if !ok {
-		t.Fatalf("snapshot 1 missing")
-	}
-	snapshot2, ok := publisher.Snapshot(2)
-	if !ok {
-		t.Fatalf("snapshot 2 missing")
-	}
-
-	engineFromV1, err := read.ReadSnapshot(bytes.NewReader(snapshot1))
-	if err != nil {
-		t.Fatalf("ReadSnapshot(version1) error = %v", err)
-	}
-	if err := engineFromV1.ApplyDelta(bytes.NewReader(delta)); err != nil {
-		t.Fatalf("ApplyDelta(delta 1->2) error = %v", err)
-	}
-	idx, err := index.NewUniqueKey(engineFromV1, "Movie", "id")
-	if err != nil {
-		t.Fatalf("NewUniqueKey() error = %v", err)
-	}
-	ordinal, ok := idx.Find(int64(2))
-	if !ok {
-		t.Fatalf("id=2 missing after applying delta")
-	}
-	typ, _ := engineFromV1.Type("Movie")
-	rating, ok := typ.Object.ReadInt(ordinal, "rating")
-	if !ok || rating != 20 {
-		t.Fatalf("Movie[id=2].rating = %d/%v, want 20/true", rating, ok)
-	}
-
-	engineFromV2, err := read.ReadSnapshot(bytes.NewReader(snapshot2))
-	if err != nil {
-		t.Fatalf("ReadSnapshot(version2) error = %v", err)
-	}
-	if err := engineFromV2.ApplyDelta(bytes.NewReader(reverseDelta)); err != nil {
-		t.Fatalf("ApplyDelta(reverse 2->1) error = %v", err)
-	}
-	idx, err = index.NewUniqueKey(engineFromV2, "Movie", "id")
-	if err != nil {
-		t.Fatalf("NewUniqueKey() after reverse error = %v", err)
-	}
-	if _, ok := idx.Find(int64(2)); ok {
-		t.Fatalf("id=2 should not exist after applying reverse delta")
-	}
-	ordinal, ok = idx.Find(int64(1))
-	if !ok {
-		t.Fatalf("id=1 missing after applying reverse delta")
-	}
-	typ, _ = engineFromV2.Type("Movie")
-	rating, ok = typ.Object.ReadInt(ordinal, "rating")
-	if !ok || rating != 10 {
-		t.Fatalf("Movie[id=1].rating = %d/%v, want 10/true", rating, ok)
-	}
-}
-
-func TestRunSnapshotCycleSupportsSnapshotOnlyPublishers(t *testing.T) {
-	publisher := newSnapshotOnlyPublisher()
-	producer, err := New(publisher)
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-	populate := func(rating int32) func(*write.Engine) error {
-		return func(engine *write.Engine) error {
-			movieSchema := must(schema.Object("Movie", []schema.Field{
-				{Name: "id", Type: schema.Long},
-				{Name: "rating", Type: schema.Int},
-			}, "id"))
-			if err := engine.AddType(movieSchema); err != nil {
+			if _, err := e.Add("Movie", write.Record{"id": m.id, "title": write.Ref(ref)}); err != nil {
 				return err
 			}
-			_, err := engine.Add("Movie", write.Record{"id": int64(1), "rating": rating})
-			return err
-		}
-	}
-	if err := producer.RunSnapshotCycle(context.Background(), 1, populate(10)); err != nil {
-		t.Fatalf("RunSnapshotCycle(1) error = %v", err)
-	}
-	if err := producer.RunSnapshotCycle(context.Background(), 2, populate(11)); err != nil {
-		t.Fatalf("RunSnapshotCycle(2) error = %v", err)
-	}
-	if _, ok := publisher.Snapshot(2); !ok {
-		t.Fatalf("snapshot 2 missing")
-	}
-}
-
-func TestRunSnapshotCycleWithNumStatesBetweenSnapshotsPublishesOnCadence(t *testing.T) {
-	publisher := NewInMemoryPublisher()
-	producer, err := New(publisher, WithNumStatesBetweenSnapshots(1))
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-	populate := func(rating int32) func(*write.Engine) error {
-		return func(engine *write.Engine) error {
-			movieSchema := must(schema.Object("Movie", []schema.Field{
-				{Name: "id", Type: schema.Long},
-				{Name: "rating", Type: schema.Int},
-			}, "id"))
-			if err := engine.AddType(movieSchema); err != nil {
-				return err
-			}
-			_, err := engine.Add("Movie", write.Record{"id": int64(1), "rating": rating})
-			return err
-		}
-	}
-	if err := producer.RunSnapshotCycle(context.Background(), 1, populate(10)); err != nil {
-		t.Fatalf("RunSnapshotCycle(1) error = %v", err)
-	}
-	if err := producer.RunSnapshotCycle(context.Background(), 2, populate(11)); err != nil {
-		t.Fatalf("RunSnapshotCycle(2) error = %v", err)
-	}
-	if err := producer.RunSnapshotCycle(context.Background(), 3, populate(12)); err != nil {
-		t.Fatalf("RunSnapshotCycle(3) error = %v", err)
-	}
-	if _, ok := publisher.Snapshot(1); !ok {
-		t.Fatalf("snapshot 1 missing")
-	}
-	if _, ok := publisher.Snapshot(2); ok {
-		t.Fatalf("snapshot 2 should be skipped by cadence")
-	}
-	if _, ok := publisher.Snapshot(3); !ok {
-		t.Fatalf("snapshot 3 missing")
-	}
-	if _, ok := publisher.Delta(1, 2); !ok {
-		t.Fatalf("delta 1->2 missing")
-	}
-	if _, ok := publisher.Delta(2, 3); !ok {
-		t.Fatalf("delta 2->3 missing")
-	}
-	if _, ok := publisher.ReverseDelta(2, 1); !ok {
-		t.Fatalf("reverse delta 2->1 missing")
-	}
-	if _, ok := publisher.ReverseDelta(3, 2); !ok {
-		t.Fatalf("reverse delta 3->2 missing")
-	}
-}
-
-func TestRunSnapshotCycleSnapshotCadenceFallsBackWithoutDeltaPublisher(t *testing.T) {
-	publisher := newSnapshotOnlyPublisher()
-	producer, err := New(publisher, WithNumStatesBetweenSnapshots(10))
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-	populate := func(version int64) func(*write.Engine) error {
-		return func(engine *write.Engine) error {
-			movieSchema := must(schema.Object("Movie", []schema.Field{
-				{Name: "id", Type: schema.Long},
-				{Name: "rating", Type: schema.Int},
-			}, "id"))
-			if err := engine.AddType(movieSchema); err != nil {
-				return err
-			}
-			_, err := engine.Add("Movie", write.Record{"id": int64(1), "rating": int32(version)})
-			return err
-		}
-	}
-	if err := producer.RunSnapshotCycle(context.Background(), 1, populate(1)); err != nil {
-		t.Fatalf("RunSnapshotCycle(1) error = %v", err)
-	}
-	if err := producer.RunSnapshotCycle(context.Background(), 2, populate(2)); err != nil {
-		t.Fatalf("RunSnapshotCycle(2) error = %v", err)
-	}
-	if _, ok := publisher.Snapshot(1); !ok {
-		t.Fatalf("snapshot 1 missing")
-	}
-	if _, ok := publisher.Snapshot(2); !ok {
-		t.Fatalf("snapshot 2 should still publish without delta publisher")
-	}
-}
-
-func TestRunCompactionCyclePublishesCompactedState(t *testing.T) {
-	publisher := NewInMemoryPublisher()
-	producer, err := New(publisher)
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-	err = producer.RunSnapshotCycle(context.Background(), 1, func(engine *write.Engine) error {
-		movieSchema := must(schema.Object("Movie", []schema.Field{
-			{Name: "id", Type: schema.Long},
-			{Name: "title", Type: schema.Reference, ReferencedType: "String"},
-		}, "id"))
-		if err := engine.AddType(movieSchema); err != nil {
-			return err
-		}
-		if _, err := engine.AddString("a"); err != nil {
-			return err
-		}
-		if _, err := engine.Add("String", nil); err != nil {
-			return err
-		}
-		title, err := engine.AddString("c")
-		if err != nil {
-			return err
-		}
-		if _, err := engine.Add("Movie", write.Record{"id": int64(1), "title": write.Ref(title)}); err != nil {
-			return err
-		}
-		if _, err := engine.Add("Movie", nil); err != nil {
-			return err
-		}
-		_, err = engine.Add("Movie", write.Record{"id": int64(2), "title": write.Ref(title)})
-		return err
-	})
-	if err != nil {
-		t.Fatalf("RunSnapshotCycle() error = %v", err)
-	}
-
-	version, err := producer.RunCompactionCycle(context.Background(), 2, write.CompactionConfig{
-		MinCandidateHoleCostInBytes: 0,
-		MinCandidateHolePercentage:  0,
-	})
-	if err != nil {
-		t.Fatalf("RunCompactionCycle() error = %v", err)
-	}
-	if version != 2 {
-		t.Fatalf("RunCompactionCycle() version = %d, want 2", version)
-	}
-	if producer.LastVersion() != 2 {
-		t.Fatalf("LastVersion() = %d, want 2", producer.LastVersion())
-	}
-	data, ok := publisher.Snapshot(2)
-	if !ok {
-		t.Fatalf("compacted snapshot missing")
-	}
-	engine, err := read.ReadSnapshot(bytes.NewReader(data))
-	if err != nil {
-		t.Fatalf("ReadSnapshot(compacted) error = %v", err)
-	}
-	movieType, _ := engine.Type("Movie")
-	titleOrdinal, ok := movieType.Object.ReadOrdinal(1, "title")
-	if !ok || titleOrdinal != 1 {
-		t.Fatalf("Movie[1].title ordinal = %d/%v, want 1/true", titleOrdinal, ok)
-	}
-	stringType, _ := engine.Type("String")
-	value, ok := stringType.Object.ReadString(titleOrdinal, "value")
-	if !ok || value != "c" {
-		t.Fatalf("String[%d].value = %q/%v, want c/true", titleOrdinal, value, ok)
-	}
-}
-
-func TestRunCompactionCycleNotifiesListener(t *testing.T) {
-	publisher := NewInMemoryPublisher()
-	listener := &recordingCycleListener{}
-	producer, err := New(publisher, WithCycleListener(listener))
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-	err = producer.RunSnapshotCycle(context.Background(), 1, func(engine *write.Engine) error {
-		return populateCompactionCandidate(engine)
-	})
-	if err != nil {
-		t.Fatalf("RunSnapshotCycle() error = %v", err)
-	}
-	if _, err := producer.RunCompactionCycle(context.Background(), 2, write.CompactionConfig{
-		MinCandidateHoleCostInBytes: 0,
-		MinCandidateHolePercentage:  0,
-	}); err != nil {
-		t.Fatalf("RunCompactionCycle() error = %v", err)
-	}
-	if listener.begin != 2 {
-		t.Fatalf("listener begin = %d, want 2", listener.begin)
-	}
-	if listener.success != 2 {
-		t.Fatalf("listener success = %d, want 2", listener.success)
-	}
-	if listener.failed != nil {
-		t.Fatalf("listener failed = %v, want nil", listener.failed)
-	}
-}
-
-func TestRunCompactionCycleRecordsFailureMetrics(t *testing.T) {
-	publisher := &failingPublisher{failVersion: 2}
-	metrics := &recordingProducerMetrics{}
-	producer, err := New(publisher, WithMetricsCollector(metrics))
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-	if err := producer.RunSnapshotCycle(context.Background(), 1, func(engine *write.Engine) error {
-		return populateCompactionCandidate(engine)
-	}); err != nil {
-		t.Fatalf("RunSnapshotCycle() error = %v", err)
-	}
-	if _, err := producer.RunCompactionCycle(context.Background(), 2, write.CompactionConfig{
-		MinCandidateHoleCostInBytes: 0,
-		MinCandidateHolePercentage:  0,
-	}); err == nil {
-		t.Fatalf("RunCompactionCycle() error = nil, want publish error")
-	}
-	if metrics.started != 2 {
-		t.Fatalf("metrics started = %d, want 2", metrics.started)
-	}
-	if metrics.succeeded != 1 {
-		t.Fatalf("metrics succeeded = %d, want 1", metrics.succeeded)
-	}
-	if metrics.failed != 2 {
-		t.Fatalf("metrics failed = %d, want 2", metrics.failed)
-	}
-}
-
-func TestRunCompactionCycleNoopWhenNoCandidates(t *testing.T) {
-	publisher := NewInMemoryPublisher()
-	producer, err := New(publisher)
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-	err = producer.RunSnapshotCycle(context.Background(), 1, func(engine *write.Engine) error {
-		movieSchema := must(schema.Object("Movie", []schema.Field{{Name: "id", Type: schema.Long}}, "id"))
-		if err := engine.AddType(movieSchema); err != nil {
-			return err
-		}
-		_, err := engine.Add("Movie", write.Record{"id": int64(1)})
-		return err
-	})
-	if err != nil {
-		t.Fatalf("RunSnapshotCycle() error = %v", err)
-	}
-	version, err := producer.RunCompactionCycle(context.Background(), 2, write.CompactionConfig{
-		MinCandidateHoleCostInBytes: 1 << 20,
-		MinCandidateHolePercentage:  99,
-	})
-	if err != nil {
-		t.Fatalf("RunCompactionCycle() error = %v", err)
-	}
-	if version != 0 {
-		t.Fatalf("RunCompactionCycle() version = %d, want 0", version)
-	}
-	if producer.LastVersion() != 1 {
-		t.Fatalf("LastVersion() = %d, want 1", producer.LastVersion())
-	}
-	if _, ok := publisher.Snapshot(2); ok {
-		t.Fatalf("unexpected compacted snapshot when no candidates")
-	}
-}
-
-func TestRunCompactionCycleNoopWithoutPriorState(t *testing.T) {
-	publisher := NewInMemoryPublisher()
-	producer, err := New(publisher)
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-	version, err := producer.RunCompactionCycle(context.Background(), 1, write.CompactionConfig{
-		MinCandidateHoleCostInBytes: 0,
-		MinCandidateHolePercentage:  0,
-	})
-	if err != nil {
-		t.Fatalf("RunCompactionCycle() error = %v", err)
-	}
-	if version != 0 {
-		t.Fatalf("RunCompactionCycle() version = %d, want 0", version)
-	}
-}
-
-func TestRestoreFromReadStateSeedsDeltaPublication(t *testing.T) {
-	previous, _ := deltaProducerFixtureEngines(t)
-	var snapshot bytes.Buffer
-	if err := previous.WriteSnapshot(&snapshot); err != nil {
-		t.Fatalf("WriteSnapshot(previous) error = %v", err)
-	}
-	readState, err := read.ReadSnapshot(bytes.NewReader(snapshot.Bytes()))
-	if err != nil {
-		t.Fatalf("ReadSnapshot() error = %v", err)
-	}
-
-	publisher := NewInMemoryPublisher()
-	producer, err := New(publisher)
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-	if err := producer.RestoreFromReadState(1, readState); err != nil {
-		t.Fatalf("RestoreFromReadState() error = %v", err)
-	}
-	if producer.LastVersion() != 1 {
-		t.Fatalf("LastVersion() after restore = %d, want 1", producer.LastVersion())
-	}
-	if err := producer.RunSnapshotCycle(context.Background(), 2, func(engine *write.Engine) error {
-		movieSchema := must(schema.Object("Movie", []schema.Field{
-			{Name: "id", Type: schema.Long},
-			{Name: "title", Type: schema.Reference, ReferencedType: "String"},
-			{Name: "rating", Type: schema.Int},
-		}, "id"))
-		if err := engine.AddType(movieSchema); err != nil {
-			return err
-		}
-		title0, err := engine.AddString("Go title")
-		if err != nil {
-			return err
-		}
-		title1, err := engine.AddString("Delta title")
-		if err != nil {
-			return err
-		}
-		if _, err := engine.Add("Movie", write.Record{"id": int64(7), "title": write.Ref(title0), "rating": int32(42)}); err != nil {
-			return err
-		}
-		if _, err := engine.Add("Movie", write.Record{"id": int64(8), "title": write.Ref(title1), "rating": int32(84)}); err != nil {
-			return err
 		}
 		return nil
-	}); err != nil {
-		t.Fatalf("RunSnapshotCycle() error = %v", err)
+	})
+	if err != nil || v != 1 {
+		t.Fatalf("RunCycle() = %d, %v; want the unchanged version 1", v, err)
+	}
+	if !slices.Contains(rec.events, "noDelta 2") || slices.Contains(rec.events, "publishStart 2") {
+		t.Fatalf("events %v: want a no-delta cycle 2 without publishing", rec.events)
+	}
+	if got := pub.Names(); len(got) != 2 {
+		t.Fatalf("published %v", got)
+	}
+	// The chain continues from version 1.
+	mustCycle(t, p, movies("a", "c"))
+	if _, ok := pub.Delta(1, 3); !ok {
+		t.Fatalf("delta 1-3 missing: %v", pub.Names())
+	}
+}
+
+func TestEmptyFirstCyclePublishesNothing(t *testing.T) {
+	pub := NewInMemoryPublisher()
+	rec := &recorder{}
+	p := newTestProducer(t, pub, WithListener(rec))
+	v, err := p.RunCycle(context.Background(), func(*WriteState) error { return nil })
+	if err != nil || v != VersionNone {
+		t.Fatalf("RunCycle() = %d, %v; want VersionNone", v, err)
+	}
+	if len(pub.Names()) != 0 {
+		t.Fatalf("empty first cycle published %v", pub.Names())
+	}
+	if want := []string{"newDeltaChain 1", "cycleStart 1", "populateStart 1", "populateComplete 1 ok=true", "noDelta 1", "cycleComplete 1 ok=true"}; !slices.Equal(rec.events, want) {
+		t.Fatalf("events\n%v\nwant\n%v", rec.events, want)
+	}
+}
+
+func TestFailedPopulateKeepsPreviousState(t *testing.T) {
+	pub := NewInMemoryPublisher()
+	p := newTestProducer(t, pub)
+	mustCycle(t, p, movies("a"))
+	boom := errors.New("boom")
+	_, err := p.RunCycle(context.Background(), func(s *WriteState) error {
+		if err := movies("x", "y")(s); err != nil {
+			return err
+		}
+		return boom
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("cycle 2 error = %v, want boom", err)
+	}
+	mustCycle(t, p, movies("a", "b"))
+	requireChain(t, pub, 1, 3)
+	if got := logical(snapshotOf(t, pub, 3)); strings.Contains(got, `"x"`) {
+		t.Fatalf("records of the failed cycle leaked into version 3:\n%s", got)
+	}
+}
+
+func TestFailedValidationRollsBack(t *testing.T) {
+	pub := NewInMemoryPublisher()
+	ann := &InMemoryAnnouncer{}
+	var calls []string
+	fail := true
+	p := newTestProducer(t, pub, WithAnnouncer(ann),
+		WithValidator(
+			NamedValidator("first", func(_ context.Context, s *ReadState) error {
+				calls = append(calls, "first "+strconv.FormatInt(s.Version, 10))
+				if s.Version == 2 && fail {
+					return errors.New("too few movies")
+				}
+				return nil
+			}),
+			NamedValidator("second", func(_ context.Context, s *ReadState) error {
+				calls = append(calls, "second "+strconv.FormatInt(s.Version, 10))
+				return nil
+			}),
+		))
+	mustCycle(t, p, movies("a", "b"))
+	before := checksum.ForEngine(*p.ReadState().Engine)
+
+	_, err := p.RunCycle(context.Background(), movies("z"))
+	var verr *ValidationStatusError
+	if !errors.As(err, &verr) {
+		t.Fatalf("cycle 2 error = %v, want a ValidationStatusError", err)
+	}
+	if len(verr.Status.Results) != 2 || verr.Status.Results[0].Name != "first" || verr.Status.Results[0].Passed() || !verr.Status.Results[1].Passed() {
+		t.Fatalf("validation status = %+v", verr.Status)
+	}
+	// Every validator runs, in order, even after one fails.
+	if want := []string{"first 1", "second 1", "first 2", "second 2"}; !slices.Equal(calls, want) {
+		t.Fatalf("validator calls %v, want %v", calls, want)
+	}
+	if ann.Latest() != 1 || p.LastVersion() != 1 || p.ReadState().Version != 1 {
+		t.Fatalf("after the failed cycle: announced %d, last %d, read state %d; want 1", ann.Latest(), p.LastVersion(), p.ReadState().Version)
+	}
+	if got := checksum.ForEngine(*p.ReadState().Engine); got != before {
+		t.Fatalf("read state was not rolled back: checksum %d, want %d", got, before)
 	}
 
-	delta, ok := publisher.Delta(1, 2)
-	if !ok {
-		t.Fatalf("delta 1->2 missing after restored cycle")
+	// The write state was rolled back too: the next cycle's delta starts
+	// at the announced version and holds none of version 2's records.
+	mustCycle(t, p, movies("a", "b", "c"))
+	requireChain(t, pub, 1, 3)
+	if ann.Latest() != 3 {
+		t.Fatalf("announced %d, want 3", ann.Latest())
 	}
-	engineFromSnapshot, err := read.ReadSnapshot(bytes.NewReader(snapshot.Bytes()))
+}
+
+func TestSkipValidation(t *testing.T) {
+	pub := NewInMemoryPublisher()
+	rec := &recorder{}
+	skip := true
+	ran := 0
+	p := newTestProducer(t, pub, WithListener(rec), WithSkipValidation(func() bool { return skip }),
+		WithValidator(NamedValidator("v", func(context.Context, *ReadState) error { ran++; return errors.New("never valid") })))
+	mustCycle(t, p, movies("a"))
+	if ran != 0 || slices.ContainsFunc(rec.events, func(e string) bool { return strings.HasPrefix(e, "validation") }) {
+		t.Fatalf("skipped validation ran %d validators; events %v", ran, rec.events)
+	}
+	skip = false
+	if _, err := p.RunCycle(context.Background(), movies("b")); err == nil || ran != 1 {
+		t.Fatalf("validation not run once skipping stopped: err %v, ran %d", err, ran)
+	}
+}
+
+func TestFailedAnnouncementRollsBack(t *testing.T) {
+	pub := NewInMemoryPublisher()
+	fail := false
+	p := newTestProducer(t, pub, WithAnnouncer(AnnouncerFunc(func(context.Context, int64) error {
+		if fail {
+			return errors.New("announcement store down")
+		}
+		return nil
+	})))
+	mustCycle(t, p, movies("a"))
+	fail = true
+	if _, err := p.RunCycle(context.Background(), movies("b")); err == nil {
+		t.Fatalf("cycle with a failing announcer succeeded")
+	}
+	fail = false
+	mustCycle(t, p, movies("c"))
+	requireChain(t, pub, 1, 3)
+}
+
+func TestListenerEventsOfAPublishingCycle(t *testing.T) {
+	pub := NewInMemoryPublisher()
+	rec := &recorder{}
+	p := newTestProducer(t, pub, WithListener(rec), WithAnnouncer(&InMemoryAnnouncer{}),
+		WithValidator(NamedValidator("v", func(context.Context, *ReadState) error { return nil })))
+	mustCycle(t, p, movies("a"))
+	rec.events = nil
+	mustCycle(t, p, movies("b"))
+	want := []string{
+		"cycleStart 2",
+		"populateStart 2", "populateComplete 2 ok=true",
+		"publishStart 2",
+		"stage snapshot-2 ok=true",
+		"stage delta-1-2 ok=true", "stage reversedelta-2-1 ok=true",
+		"publish delta-1-2 ok=true", "publish reversedelta-2-1 ok=true",
+		"publish snapshot-2 ok=true",
+		"publishComplete 2 ok=true",
+		"integrityStart 2", "integrityComplete 2 ok=true",
+		"validationStart 2", "validationComplete 2 passed=true",
+		"announceStart 2", "announceComplete 2 ok=true",
+		"cycleComplete 2 ok=true",
+	}
+	if !slices.Equal(rec.events, want) {
+		t.Fatalf("events\n%s\nwant\n%s", strings.Join(rec.events, "\n"), strings.Join(want, "\n"))
+	}
+	p.RemoveListener(rec)
+	rec.events = nil
+	mustCycle(t, p, movies("c"))
+	if len(rec.events) != 0 {
+		t.Fatalf("removed listener got %v", rec.events)
+	}
+	if err := p.AddListener(struct{}{}); err == nil {
+		t.Fatalf("AddListener accepted a value implementing no listener interface")
+	}
+}
+
+func TestHeaderTags(t *testing.T) {
+	pub := NewInMemoryPublisher()
+	p := newTestProducer(t, pub)
+	p.WriteEngine().SetHeaderTag("app.tag", "v1")
+	mustCycle(t, p, movies("a"))
+	mustCycle(t, p, movies("b"))
+	s1, s2 := snapshotOf(t, pub, 1), snapshotOf(t, pub, 2)
+	for _, c := range []struct {
+		version     int64
+		tags        map[string]string
+		wantVersion string
+		wantCounter string
+	}{{1, s1.Header.HeaderTags, "1", "1"}, {2, s2.Header.HeaderTags, "2", "2"}} {
+		if c.tags["app.tag"] != "v1" || c.tags[HeaderTagToVersion] != c.wantVersion || c.tags[HeaderTagDeltaChainCounter] != c.wantCounter ||
+			c.tags[HeaderTagSchemaHash] == "" || c.tags[HeaderTagCycleStart] == "" || c.tags[HeaderTagPartitionedOrdinalMap] != "false" {
+			t.Fatalf("version %d tags = %v", c.version, c.tags)
+		}
+		if _, ok := c.tags[HeaderTagSchemaChange]; ok {
+			t.Fatalf("version %d marks a schema change: %v", c.version, c.tags)
+		}
+	}
+	// A new type changes the schema.
+	extra := must(schemaObject("Extra"))
+	if err := p.InitializeDataModel(extra); err != nil {
+		t.Fatal(err)
+	}
+	mustCycle(t, p, movies("c"))
+	if got := snapshotOf(t, pub, 3).Header.HeaderTags[HeaderTagSchemaChange]; got != "true" {
+		t.Fatalf("schema change tag = %q, want true", got)
+	}
+	requireChain(t, pub, 1, 2, 3)
+	// The reverse delta carries the previous state's tags.
+	data, _ := pub.ReverseDelta(3, 2)
+	state := snapshotOf(t, pub, 3)
+	applyDelta(t, state, data, true, "reverse delta 3-2")
+	if got := state.Header.HeaderTags[HeaderTagToVersion]; got != "2" {
+		t.Fatalf("reverse delta to.version tag = %q, want 2", got)
+	}
+}
+
+func TestNumStatesBetweenSnapshots(t *testing.T) {
+	pub := NewInMemoryPublisher()
+	p := newTestProducer(t, pub, WithNumStatesBetweenSnapshots(2), WithIntegrityCheck(false))
+	for i := range 7 {
+		mustCycle(t, p, movies(strings.Repeat("x", i+1)))
+	}
+	if got, want := pub.SnapshotVersions(), []int64{1, 4, 7}; !slices.Equal(got, want) {
+		t.Fatalf("snapshots at %v, want %v", got, want)
+	}
+	requireChain(t, pub, 1, 2, 3, 4, 5, 6, 7)
+}
+
+func TestVersionMinterAndDefault(t *testing.T) {
+	pub := NewInMemoryPublisher()
+	p, err := New(pub, WithBlobStager(NewInMemoryBlobStager()))
 	if err != nil {
-		t.Fatalf("ReadSnapshot(before) error = %v", err)
+		t.Fatal(err)
 	}
-	if err := engineFromSnapshot.ApplyDelta(bytes.NewReader(delta)); err != nil {
-		t.Fatalf("ApplyDelta(1->2) error = %v", err)
+	if err := p.InitializeDataModel(movieSchema, stringSchema); err != nil {
+		t.Fatal(err)
 	}
-	movieType, ok := engineFromSnapshot.Type("Movie")
-	if !ok {
-		t.Fatalf("Movie type missing")
-	}
-	id, ok := movieType.Object.ReadLong(1, "id")
-	if !ok || id != 8 {
-		t.Fatalf("Movie[1].id = %d/%v, want 8/true", id, ok)
-	}
-
-}
-
-func deltaProducerFixtureEngines(t *testing.T) (*write.Engine, *write.Engine) {
-	t.Helper()
-	movieSchema := must(schema.Object("Movie", []schema.Field{
-		{Name: "id", Type: schema.Long},
-		{Name: "title", Type: schema.Reference, ReferencedType: "String"},
-		{Name: "rating", Type: schema.Int},
-	}, "id"))
-	previous := write.New()
-	if err := previous.AddType(movieSchema); err != nil {
-		t.Fatalf("previous AddType() error = %v", err)
-	}
-	title0, err := previous.AddString("Go title")
+	v, err := p.RunCycle(context.Background(), movies("a"))
 	if err != nil {
-		t.Fatalf("previous AddString() error = %v", err)
+		t.Fatal(err)
 	}
-	if _, err := previous.Add("Movie", write.Record{"id": int64(7), "title": write.Ref(title0), "rating": int32(42)}); err != nil {
-		t.Fatalf("previous Add() error = %v", err)
+	// yyyyMMddHHmmss + 3-digit counter.
+	if s := strconv.FormatInt(v, 10); len(s) != 17 || !strings.HasPrefix(s, "20") {
+		t.Fatalf("default minter version %d", v)
 	}
-	current := write.New()
-	if err := current.AddType(movieSchema); err != nil {
-		t.Fatalf("current AddType() error = %v", err)
+	if a, b := (VersionMinterWithCounter{}).Mint(), (VersionMinterWithCounter{}).Mint(); a == b {
+		t.Fatalf("minter repeated %d", a)
 	}
-	curTitle0, err := current.AddString("Go title")
+}
+
+func TestRestoreContinuesTheChain(t *testing.T) {
+	pub := NewInMemoryPublisher()
+	p := newTestProducer(t, pub)
+	mustCycle(t, p, movies("a", "b", "c"))
+	mustCycle(t, p, movies("a", "c"))
+
+	rec := &recorder{}
+	restored := newTestProducer(t, pub, WithListener(rec), WithVersionMinter(VersionMinterFunc(func() int64 { return 3 })))
+	if err := restored.RestoreState(2, snapshotOf(t, pub, 2)); err != nil {
+		t.Fatalf("Restore() error = %v", err)
+	}
+	if restored.LastVersion() != 2 {
+		t.Fatalf("LastVersion() = %d after restore", restored.LastVersion())
+	}
+	// The same state publishes nothing.
+	if v := mustCycle(t, restored, movies("a", "c")); v != 2 {
+		t.Fatalf("unchanged cycle after restore = %d", v)
+	}
+	mustCycle(t, restored, movies("a", "c", "d"))
+	requireChain(t, pub, 1, 2, 3)
+	if !slices.Contains(rec.events, "restoreComplete 2 ok=true") {
+		t.Fatalf("events %v", rec.events)
+	}
+}
+
+func TestRestoreKeepsReferencedTypesOnly(t *testing.T) {
+	pub := NewInMemoryPublisher()
+	p := newTestProducer(t, pub)
+	other := must(schemaObject("Other"))
+	if err := p.InitializeDataModel(other); err != nil {
+		t.Fatal(err)
+	}
+	mustCycle(t, p, func(s *WriteState) error {
+		if _, err := s.Engine().Add("Other", write.Record{"id": int64(1)}); err != nil {
+			return err
+		}
+		return movies("a")(s)
+	})
+	// A producer whose data model is only Movie keeps String, which Movie
+	// references, and drops Other.
+	restored, err := New(pub, WithVersionMinter(VersionMinterFunc(func() int64 { return 2 })), WithBlobStager(NewInMemoryBlobStager()))
 	if err != nil {
-		t.Fatalf("current AddString() error = %v", err)
+		t.Fatal(err)
 	}
-	curTitle1, err := current.AddString("Delta title")
+	if err := restored.InitializeDataModel(movieSchema); err != nil {
+		t.Fatal(err)
+	}
+	if err := restored.RestoreState(1, snapshotOf(t, pub, 1)); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, s := range restored.WriteEngine().Schemas() {
+		names = append(names, s.Name)
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"Movie", "String"}) {
+		t.Fatalf("restored types %v", names)
+	}
+	mustCycle(t, restored, movies("a", "b"))
+	if got := logical(snapshotOf(t, pub, 2)); strings.Contains(got, "Other") {
+		t.Fatalf("dropped type published:\n%s", got)
+	}
+}
+
+// corruptingStager stages blobs in memory, flipping a byte of every delta.
+type corruptingStager struct{ on bool }
+
+func (s *corruptingStager) Stage(bt BlobType, from, to int64, write func(io.Writer) error) (StagedBlob, error) {
+	b, err := NewInMemoryBlobStager().Stage(bt, from, to, write)
+	if err == nil && s.on && bt == DeltaBlob {
+		mb := b.(*memoryBlob)
+		mb.data[len(mb.data)-1] ^= 0x55
+	}
+	return b, err
+}
+
+func TestIntegrityCheckFailureRollsBack(t *testing.T) {
+	pub := NewInMemoryPublisher()
+	stager := &corruptingStager{}
+	p := newTestProducer(t, pub, WithBlobStager(stager))
+	mustCycle(t, p, movies("a", "b"))
+	before := checksum.ForEngine(*p.ReadState().Engine)
+	stager.on = true
+	_, err := p.RunCycle(context.Background(), movies("a", "b", "c", "d"))
+	if !IsIntegrityCheckFailure(err) {
+		t.Fatalf("cycle with a corrupt delta: error %v, want an integrity check failure", err)
+	}
+	stager.on = false
+	if rs := p.ReadState(); rs == nil || rs.Version != 1 || checksum.ForEngine(*rs.Engine) != before {
+		t.Fatalf("read state not back at version 1: %+v", rs)
+	}
+	mustCycle(t, p, movies("a", "b", "c", "d"))
+	requireChain(t, pub, 1, 3)
+}
+
+func TestMetrics(t *testing.T) {
+	pub := NewInMemoryPublisher()
+	var collected []Metrics
+	p := newTestProducer(t, pub, WithMetricsCollector(collectorFunc(func(m Metrics) { collected = append(collected, m) })))
+	mustCycle(t, p, movies("a", "b"))
+	_, _ = p.RunCycle(context.Background(), func(*WriteState) error { return errors.New("x") })
+	m := p.Metrics()
+	if m.CyclesCompleted != 2 || m.CyclesSucceeded != 1 || m.CyclesFailed != 1 || m.LastAnnouncedVersion != 1 || m.TotalPopulatedOrdinals != 4 {
+		t.Fatalf("metrics = %+v", m)
+	}
+	if len(collected) != 2 {
+		t.Fatalf("collector called %d times", len(collected))
+	}
+	mustCycle(t, p, movies("a", "b")) // no change
+	if m := p.Metrics(); m.TotalPopulatedOrdinals != 4 || m.CyclesSucceeded != 2 {
+		t.Fatalf("metrics after a no-change cycle = %+v", m)
+	}
+}
+
+type collectorFunc func(Metrics)
+
+func (f collectorFunc) Collect(m Metrics) { f(m) }
+
+func TestFilesystemPublisherAndAnnouncer(t *testing.T) {
+	dir := t.TempDir()
+	pub, err := NewFilesystemPublisher(dir)
 	if err != nil {
-		t.Fatalf("current AddString() error = %v", err)
+		t.Fatal(err)
 	}
-	if _, err := current.Add("Movie", write.Record{"id": int64(7), "title": write.Ref(curTitle0), "rating": int32(42)}); err != nil {
-		t.Fatalf("current Add() first error = %v", err)
-	}
-	if _, err := current.Add("Movie", write.Record{"id": int64(8), "title": write.Ref(curTitle1), "rating": int32(84)}); err != nil {
-		t.Fatalf("current Add() second error = %v", err)
-	}
-	return previous, current
-}
-
-func must(s schema.Schema, err error) schema.Schema {
+	ann, err := NewFilesystemAnnouncer(dir)
 	if err != nil {
-		panic(err)
+		t.Fatal(err)
 	}
-	return s
-}
-
-type snapshotOnlyPublisher struct {
-	snapshots map[int64][]byte
-}
-
-func newSnapshotOnlyPublisher() *snapshotOnlyPublisher {
-	return &snapshotOnlyPublisher{snapshots: map[int64][]byte{}}
-}
-
-func (p *snapshotOnlyPublisher) PublishSnapshot(_ context.Context, version int64, data []byte) error {
-	p.snapshots[version] = append([]byte(nil), data...)
-	return nil
-}
-
-func (p *snapshotOnlyPublisher) Snapshot(version int64) ([]byte, bool) {
-	data, ok := p.snapshots[version]
-	return append([]byte(nil), data...), ok
-}
-
-type recordingCycleListener struct {
-	begin   int64
-	success int64
-	failed  error
-}
-
-func (l *recordingCycleListener) BeginCycle(version int64) {
-	l.begin = version
-}
-
-func (l *recordingCycleListener) CycleSucceeded(version int64) {
-	l.success = version
-}
-
-func (l *recordingCycleListener) CycleFailed(_ int64, err error) {
-	l.failed = err
-}
-
-type recordingProducerMetrics struct {
-	started   int64
-	succeeded int64
-	failed    int64
-}
-
-func (m *recordingProducerMetrics) CycleStarted(version int64) {
-	m.started = version
-}
-
-func (m *recordingProducerMetrics) CycleSucceeded(version int64) {
-	m.succeeded = version
-}
-
-func (m *recordingProducerMetrics) CycleFailed(version int64) {
-	m.failed = version
-}
-
-type failingPublisher struct {
-	failVersion int64
-}
-
-func (p *failingPublisher) PublishSnapshot(_ context.Context, version int64, _ []byte) error {
-	if version == p.failVersion {
-		return errors.New("publish failed")
-	}
-	return nil
-}
-
-func populateCompactionCandidate(engine *write.Engine) error {
-	movieSchema := must(schema.Object("Movie", []schema.Field{
-		{Name: "id", Type: schema.Long},
-		{Name: "title", Type: schema.Reference, ReferencedType: "String"},
-	}, "id"))
-	if err := engine.AddType(movieSchema); err != nil {
-		return err
-	}
-	if _, err := engine.AddString("a"); err != nil {
-		return err
-	}
-	if _, err := engine.Add("String", nil); err != nil {
-		return err
-	}
-	title, err := engine.AddString("c")
+	staging := t.TempDir()
+	p, err := New(pub, WithAnnouncer(ann), WithVersionMinter(counter()), WithBlobStagingDir(staging))
 	if err != nil {
-		return err
+		t.Fatal(err)
 	}
-	if _, err := engine.Add("Movie", write.Record{"id": int64(1), "title": write.Ref(title)}); err != nil {
-		return err
+	if err := p.InitializeDataModel(movieSchema, stringSchema); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := engine.Add("Movie", nil); err != nil {
-		return err
+	mustCycle(t, p, movies("a"))
+	mustCycle(t, p, movies("b"))
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
 	}
-	_, err = engine.Add("Movie", write.Record{"id": int64(2), "title": write.Ref(title)})
-	return err
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	want := []string{"announced.version", "delta-1-2", "header-1", "header-2", "reversedelta-2-1", "snapshot-1", "snapshot-2"}
+	if !slices.Equal(names, want) {
+		t.Fatalf("blob store holds %v, want %v", names, want)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, blob.AnnouncementFile)); string(data) != "2" {
+		t.Fatalf("announced.version = %q, want \"2\"", data)
+	}
+	if v, ok, err := blob.ReadAnnouncement(dir); err != nil || !ok || v != 2 {
+		t.Fatalf("blob.ReadAnnouncement() = %d, %v, %v", v, ok, err)
+	}
+	if left, _ := os.ReadDir(staging); len(left) != 0 {
+		t.Fatalf("staged blobs left behind: %d", len(left))
+	}
+}
+
+func TestRunCycleRejectsNilPopulate(t *testing.T) {
+	p := newTestProducer(t, NewInMemoryPublisher())
+	if _, err := p.RunCycle(context.Background(), nil); err == nil {
+		t.Fatalf("RunCycle(nil) succeeded")
+	}
+	if _, err := New(nil); err == nil {
+		t.Fatalf("New(nil) succeeded")
+	}
+}
+
+func TestSchemaChangeAddingAPopulatedType(t *testing.T) {
+	pub := NewInMemoryPublisher()
+	p := newTestProducer(t, pub)
+	mustCycle(t, p, movies("a", "b"))
+	if err := p.InitializeDataModel(must(schemaObject("Extra"))); err != nil {
+		t.Fatal(err)
+	}
+	v, err := p.RunCycle(context.Background(), func(s *WriteState) error {
+		if _, err := s.Engine().Add("Extra", write.Record{"id": int64(7)}); err != nil {
+			return err
+		}
+		return movies("a", "c")(s)
+	})
+	if err != nil || v != 2 {
+		t.Fatalf("cycle adding a populated type = %d, %v", v, err)
+	}
+	if rs := p.ReadState(); rs == nil {
+		t.Fatalf("no read state")
+	} else if extra, ok := rs.Engine.Type("Extra"); !ok || extra.Object.PopulatedCount() != 1 {
+		t.Fatalf("the announced read state lacks the new type's record")
+	}
+	if got := logical(snapshotOf(t, pub, 2)); !strings.Contains(got, "Extra: (7)") {
+		t.Fatalf("version 2:\n%s", got)
+	}
+	mustCycle(t, p, movies("c"))
+	requireChain(t, pub, 1, 2, 3)
+}
+
+// PreviousOrdinals is what Java's PopulatedOrdinalListener reports during
+// validation: nothing on a new delta chain or a state read from a snapshot
+// alone, the previous state's ordinals once a delta was applied; and the
+// previous state is released when the cycle completes.
+func TestPreviousOrdinalsDuringValidation(t *testing.T) {
+	for _, integrity := range []bool{true, false} {
+		t.Run(fmt.Sprintf("integrity=%v", integrity), func(t *testing.T) {
+			type seen struct{ populated, previous int }
+			var got []seen
+			var lastState *ReadState
+			p := newTestProducer(t, NewInMemoryPublisher(), WithIntegrityCheck(integrity),
+				WithNumStatesBetweenSnapshots(5),
+				WithValidator(NamedValidator("v", func(_ context.Context, s *ReadState) error {
+					got = append(got, seen{count(s.PopulatedOrdinals("Movie")), count(s.PreviousOrdinals("Movie"))})
+					if prev, ok := s.Previous(); ok != (s.PreviousOrdinals("Movie") != nil) || (ok && prev == s.Engine) {
+						t.Errorf("Previous() = %p, %v", prev, ok)
+					}
+					lastState = s
+					return nil
+				})))
+			mustCycle(t, p, movies("a", "b"))
+			mustCycle(t, p, movies("a", "b", "c"))
+			mustCycle(t, p, movies("a"))
+			want := []seen{{2, 0}, {3, 2}, {1, 3}}
+			if !slices.Equal(got, want) {
+				t.Fatalf("populated/previous counts %v, want %v", got, want)
+			}
+			if lastState.PreviousOrdinals("Movie") != nil {
+				t.Fatal("previous state still held after the cycle")
+			}
+		})
+	}
+}
+
+func count(words []uint64) int {
+	n := 0
+	for _, w := range words {
+		n += bits.OnesCount64(w)
+	}
+	return n
+}
+
+// A cycle that fails validation after publishing withdraws its blobs from a
+// publisher that is a Withdrawer, and leaves them with one that is not.
+func TestFailedCycleWithdrawsPublishedBlobs(t *testing.T) {
+	reject := NamedValidator("reject-b", func(_ context.Context, s *ReadState) error {
+		if strings.Contains(logical(s.Engine), `"b"`) {
+			return errors.New("b is not allowed")
+		}
+		return nil
+	})
+	for _, withdraw := range []bool{true, false} {
+		mem := NewInMemoryPublisher()
+		var pub Publisher = mem
+		if !withdraw {
+			pub = PublisherFunc(mem.Publish)
+		}
+		p := newTestProducer(t, pub, WithValidator(reject))
+		mustCycle(t, p, movies("a"))
+		if _, err := p.RunCycle(context.Background(), movies("a", "b")); err == nil {
+			t.Fatal("the cycle with b did not fail")
+		}
+		mustCycle(t, p, movies("a", "c"))
+		want := []string{"delta-1-3", "header-1", "header-3", "reversedelta-3-1", "snapshot-1", "snapshot-3"}
+		if !withdraw {
+			want = []string{"delta-1-2", "delta-1-3", "header-1", "header-2", "header-3", "reversedelta-2-1", "reversedelta-3-1", "snapshot-1", "snapshot-2", "snapshot-3"}
+		}
+		if got := mem.Names(); !slices.Equal(got, want) {
+			t.Errorf("withdraw=%v: published %v, want %v", withdraw, got, want)
+		}
+	}
 }

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package blob
 
 import (
@@ -41,11 +43,5 @@ func TestLocalBlobNames(t *testing.T) {
 		if got := LocalName(kind, 1, 2); got != want {
 			t.Fatalf("LocalName(%s) = %q, want %q", kind, got, want)
 		}
-	}
-}
-
-func TestChecksumBytesUsesJavaHash(t *testing.T) {
-	if got := ChecksumBytes([]byte("Movie")); got != 1703479209 {
-		t.Fatalf("ChecksumBytes() = %d, want Java fixture hash", got)
 	}
 }

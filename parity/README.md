@@ -1,0 +1,419 @@
+# Hollow parity suite
+
+This directory is the conformance suite for the native Hollow implementations
+in this repository. It answers two questions about an implementation, with the
+Java Hollow in `third_party/hollow-java` as the reference:
+
+1. **Functional parity.** Can it consume everything Java produces, produce
+   everything Java can consume, and hand a delta chain back and forth with
+   Java, and does it see exactly the same data at every step?
+2. **Resource parity.** On identical inputs, does it use no more memory, CPU
+   and disk than Java, and answer no slower?
+
+The suite is language-neutral. Each implementation supplies a small *driver*
+executable that speaks the protocol below; the orchestrator runs the Java
+driver and the driver under test over the same scenarios and compares what
+they wrote. Go is wired in today; a Rust implementation plugs in by shipping a
+driver (see [Adding an implementation](#adding-an-implementation)).
+
+The documentation site summarizes what the suite establishes, for readers
+who will not run it: [How compatibility is established](../docs/compatibility/index.md),
+[Status by area](../docs/compatibility/status.md) and
+[Measured performance](../docs/compatibility/performance.md). Update those
+pages when a check, a known gap or a recorded measurement changes.
+
+```
+parity/
+  java/            Java reference driver (plain javac build, no dependencies)
+  scenarios/       hand-written edge scenarios (generated ones are built in code)
+  known-gaps/      acknowledged differences, one file per implementation
+  build/           build outputs and reports (not committed)
+go/parity/         orchestrator: scenario generation, checks, reports (go test)
+go/parity/godriver Go driver
+go/cmd/hollow-parity   Go driver as a standalone binary
+```
+
+## Running
+
+Requirements: a JDK (11+) on `PATH` and the submodule
+(`git submodule update --init --recursive`). All commands run from `go/`.
+
+| Goal | Command |
+|---|---|
+| Functional parity, Go vs Java | `go test ./parity -run TestParity` |
+| ... treating acknowledged gaps as failures | `go test ./parity -run TestParity -parity.strict` |
+| ... one scenario or check | `go test ./parity -run 'TestParity/collections/consume/delta-chain'` |
+| ... keeping blobs and dumps for inspection | add `-parity.workdir /some/dir` |
+| ... more random data models | add `-parity.random 50 -parity.seed 7` |
+| Validate the suite itself (Java vs Java) | `go test ./parity -run TestParity -parity.impl=java` |
+| Go vs Java on Netflix's public fake-data chain (170 MB snapshots, ~100 deltas), by digest | `tools/java-fixtures/download-fakedata.sh DIR`, then `HOLLOW_FAKEDATA_DIR=DIR go test ./parity -run TestPublicFakeData -v` |
+| Performance, Go vs Java | `go test ./parity -run TestPerformance -parity.perf -parity.perf.records 40000 -v` |
+
+Without a JDK the functional suite skips; CI sets
+`HOLLOW_PARITY_REQUIRE_JAVA=1` to make that a failure instead.
+
+Reports are written to `parity/build/report/`: `go.md` / `go.json` (the
+functional matrix with an example difference per check) and `perf-go.md` /
+`perf-go.json`.
+
+## Functional checks
+
+Every scenario is produced once by Java and once by the implementation. The
+checks then fall into three groups.
+
+| Check | Asserts |
+|---|---|
+| `consume/snapshots` | Every Java snapshot loads to the same state. |
+| `consume/delta-chain`, `consume/reverse-chain` | Applying Java's deltas / reverse deltas gives the same state at every version. |
+| `consume/round-trip` | Forward, backward and forward again over the chain stays in step. |
+| `consume/checksum` | The state checksum equals `HollowChecksum`, for loaded and delta-applied states. |
+| `consume/refresh` | The consumer API reaches each requested version, taking the same snapshot/delta transitions as `HollowConsumer`. |
+| `consume/filter` | Type and field filters select the same data, on load and across deltas. |
+| `consume/query` | Primary-key and hash indexes return the same ordinals, on a loaded and a delta-applied state. |
+| `consume/hash-key-lookup` | Looking a key up inside sets and maps by their hash key (`findElement`, `findEntry`) finds the same elements and entries. |
+| `consume/generated-api` | Records read through the generated typed API are the records Java sees, on load and across deltas. |
+| `consume/reject-foreign-delta` | A delta that does not originate from the current state is refused. |
+| `consume/reject-corrupt` | Truncated and corrupt blobs are refused. |
+| `produce/published-blobs` | The same snapshots, deltas and reverse deltas are published for each cycle. |
+| `produce/snapshots-readable` | Java loads every produced snapshot and sees what the implementation itself sees. |
+| `produce/snapshots-equivalent` | Each produced snapshot holds exactly the records Java's snapshot holds. |
+| `produce/shard-counts` | Each produced snapshot splits every type into as many shards as Java's does (shard size bounds a consumer's delta memory). |
+| `produce/delta-chain`, `produce/reverse-chain` | Produced deltas, applied by Java, land on each produced snapshot (Hollow's integrity invariant) and on the right data. |
+| `produce/incremental` | The incremental producer, fed each cycle as mutations, publishes what Java's incremental producer publishes. |
+| `mixed/impl-continues-reference` | The implementation restores a Java-produced state and continues the chain; both sides can follow it. |
+| `mixed/reference-continues-impl` | Java restores an implementation-produced state and continues the chain; both sides can follow it. |
+| `produce/object-mapper` | One fixed data model, defined as annotated Java classes and as the implementation's native types, publishes through the two object mappers the same blobs, and Java reads from both stores the same schemas and records at every version (from snapshots and through deltas) and the same shard counts. It runs once per suite run, reported under the scenario `object-mapper`. |
+
+Scenarios (`go/parity/cases.go`) cover: every field type with nulls and
+boundary values; references and shared sub-records; lists, sets and maps with
+and without hash keys, nested and empty; explicit sharding; wide records;
+append-only, remove-only, heavy-churn, empty and unchanged cycles; randomly
+generated data models (`-parity.random`); producer-chosen shard counts and
+type resharding; a data model that grows or shrinks half way through the
+chain; and the hand-written edge cases in
+`scenarios/` (duplicate records, null sentinels, types that stay empty). Record
+insertion order is shuffled every cycle, because a producer must not depend on
+it.
+
+### Known gaps are a ratchet
+
+`known-gaps/<impl>.txt` lists every acknowledged difference with its root
+cause. The suite fails when a check differs from Java without being listed,
+and also when everything an entry covers passes (the entry must be deleted).
+An implementation has functional parity when its file is empty.
+
+```
+# <scenario>/<check> glob        reason
+*/consume/refresh                consumer has no update planning ...
+# "!" carves an exception out of a later, broader entry: these must pass.
+!primitives-plain/consume/delta-chain
+*/consume/delta-chain            delta-applied records are overlaid ...
+```
+
+## Performance checks
+
+`TestPerformance` generates one dataset, has Java produce the blobs, and runs
+each workload for both implementations in fresh processes:
+
+| Workload | Measures |
+|---|---|
+| `load-snapshot` | Reading a snapshot from disk into a queryable state. |
+| `apply-deltas` | Applying the forward delta chain to a loaded state. |
+| `read-all` | Reading every field of every record. |
+| `primary-key-index` | Building a primary key index; looking up every key and as many misses. |
+| `hash-index` | Building a hash index on a low-cardinality field; querying it once per record. |
+| `produce` | Populating a write state and serializing a snapshot, then a delta and reverse delta. |
+| `populate-concurrent` | Populating a write state from one thread, then from four at once (each adds a contiguous share of the records). |
+
+For each it reports latency per operation (first iteration, and steady state),
+retained heap after GC, index memory, blob sizes on disk, and the process's
+peak RSS, CPU time and wall time, as a ratio to Java. Lower is better; a ratio
+above `1 + tolerance` is marked worse.
+
+How the comparison is kept honest:
+
+- **Same inputs.** Read workloads consume blobs Java produced, so a producer
+  defect in the implementation cannot skew them.
+- **Same work.** Every workload folds what it read into a digest; if the two
+  digests differ the report says so, because the implementations did not see
+  the same data.
+- **Fresh processes.** Process metrics include runtime startup and JIT
+  warm-up, which is what a deployment pays. "First" versus "steady" separates
+  the JVM's cold and warmed-up latency.
+- **Peak RSS** is read from the kernel's high-water mark by the process
+  itself, because on Linux a child's exit rusage is floored at its parent's
+  RSS.
+- **Input is not the library.** The `produce` workload has to parse a large
+  JSON dataset first, which dwarfs the write state in both drivers. It
+  therefore reports retained heap as growth over the loaded input and omits
+  whole-process figures, which would measure the drivers' JSON handling (and,
+  for RSS, each runtime's GC pacing against that input) rather than the
+  implementations.
+
+Run it on a quiet machine, with a dataset large enough to matter
+(`-parity.perf.records`), and treat single-digit-percent differences as noise.
+It needs memory: the dataset is generated in the test process and each
+workload runs a JVM and a driver process. As a guide, 40,000 records peaks
+around 2 GB; cap the JVM with `-parity.perf.java "-Xmx1500m"` on small
+machines and do not run it next to other tests.
+`-parity.perf.enforce` turns worse-than-Java metrics into failures unless
+listed in `known-gaps/<impl>-perf.txt` (`<workload>/<metric-with-dashes>`).
+
+Each run writes its report to `parity/build/report/perf-<impl>.md` and
+`perf-<impl>.json`, which are not committed. Every report states its
+conditions: the date, the machine (OS, architecture, CPUs and, on Linux, the
+CPU model and memory), the data set (records, versions, snapshot and blob
+sizes), the options, the implementation's toolchain, the JVM, the Java
+Hollow reference version and commit, and the commit of this repository,
+flagged when `go/` or `parity/` had uncommitted changes.
+
+### Recorded runs
+
+The documentation shows a recorded run, not a hand-copied one.
+`-parity.perf.record` also writes the run's JSON report to
+`docs/compatibility/performance/<impl>.json` (Go's is `go.json`), and is
+refused if a workload failed or the results differ from the reference's. The
+tables of the [Measured performance](../docs/compatibility/performance.md)
+page are generated from that file, and `go test ./internal/docsite` fails
+while the page and the file disagree.
+
+Refresh it **at each release, on the release machine**, after the release
+commit, with nothing else running. From `go/`:
+
+```bash
+go test ./parity -run TestPerformance -parity.perf -parity.perf.records=40000 -parity.perf.runs=3 -parity.perf.iterations=5 -parity.perf.java="-Xmx1500m" -parity.perf.record -count=1 -timeout 15m
+go test ./internal/docsite -run TestDocsPerformancePage -update
+```
+
+then commit `docs/compatibility/performance/go.json` and
+`docs/compatibility/performance.md` together. Raise `-parity.perf.records`
+(and the JVM's `-Xmx`) as far as the release machine allows; the page states
+the size the numbers were measured at. Between releases, record a run only
+when a change is meant to move the numbers, and say so in the commit. A
+second implementation records its own file in the same directory and adds
+its entry to `perfImpls` in `go/internal/docsite/performance_test.go`, with
+`perf:<impl>` markers on the page.
+
+## Driver protocol
+
+A driver is an executable accepting these commands. Flags are `--name value`;
+everything else is positional. Exit status 0 means the command ran.
+
+### `produce --scenario FILE --out DIR [--from-cycle I] [--to-cycle J] [--restore-version V] [--incremental true]`
+
+Run cycles `[I, J)` of the scenario through the implementation's producer and
+publish into `DIR` with Hollow's filesystem layout: `snapshot-<v>`,
+`delta-<from>-<to>`, `reversedelta-<from>-<to>`. With `--restore-version`, first
+restore the producer from `DIR/snapshot-<V>`.
+
+With `--incremental true`, use the incremental producer instead: for each
+cycle, delete by primary key every top-level record of the previous cycle
+that is gone, and add-or-modify every record that is new or changed (two
+records are the same when their JSON is equal ignoring key order and null
+members). Top-level types must have a primary key made of their own scalar
+fields; where several records share a key, the last one wins.
+
+A scenario is JSON:
+
+```json
+{
+  "name": "example",
+  "schema": "Movie @PrimaryKey(id) { long id; String title; }\nString { string value; }",
+  "numShards": {"Movie": 4},
+  "cycles": [{"version": 1, "recordsFile": "cycle-1.jsonl"}, {"version": 2, "records": [...]}]
+}
+```
+
+Optional producer settings: `numShards` pins the shard count of individual
+types; `targetMaxTypeShardSize` (bytes) lets the producer choose shard counts
+itself; `typeResharding: true` additionally lets it change a type's shard
+count between cycles (Hollow's `withTypeResharding`).
+
+A cycle may carry its own `"schema"`: the data model in effect from that
+cycle on, modelling a producer redeployed with a changed model. A producer has
+one data model, so a `produce` command must not span such a change; the suite
+produces each stretch separately, restoring between them, and a driver uses
+the model in effect at its first cycle.
+
+`schema` is Hollow's schema DSL. Each cycle lists **every** top-level record
+of that state, inline or one per line in `recordsFile`, as
+`{"type": "Movie", "data": {...}}`. `data` is typed by the schema:
+
+| Schema | JSON |
+|---|---|
+| object | object; an absent or `null` field is null; a reference nests the referenced record |
+| `int`, `long` | integer |
+| `float`, `double` | number, or `"NaN"`, `"Infinity"`, `"-Infinity"` |
+| `boolean`, `string` | `true`/`false`, string |
+| `bytes` | hex string |
+| list, set | array of element records |
+| map | array of `[key, value]` pairs |
+
+### `produce-mapped --out DIR`
+
+Publish a fixed data model through the implementation's object mapper (Java's
+`HollowObjectMapper`, Go's struct mapping) into `DIR`, with Hollow's
+filesystem layout, versions 1, 2, 3, 4, a snapshot every cycle. Nothing is read
+from a scenario: the model and the data are defined in the driver's code, as
+an application defines them, in
+`java/src/com/shadow/hollow/parity/Mapped.java` (annotated classes) and
+`go/parity/godriver/mapped.go` (structs). Another implementation translates
+that model to its own native types, choosing its mapping's options so that
+the schemas match Java's.
+
+The model exercises every mapping decision: each primitive and boxed scalar
+(`int`, `short`, `byte`, `char`, `long`, `boolean`, `float`, `double`;
+`Integer`, `Short`, `Byte`, `Character`, `Long`, `Boolean`, `Float`, `Double`),
+referenced and `@HollowInline` strings and boxed values, `byte[]`, an enum, a
+`Date`, a nested object several records share, a list, sets and maps with
+default and explicit (`@HollowHashKey`) hash keys, renamed types
+(`@HollowTypeName` on a class and on fields, `@HollowCollectionTypeName`,
+`@HollowMapTypeName`), single and compound primary keys (one over a field
+path), shard counts pinned on a class and on a collection field
+(`@HollowShardLargeType`), `transient` and `@HollowTransient` fields, and
+nulls.
+
+Movie `i` (from 1 to 17) is part of cycle `c` when `i >= c`,
+`i <= 9 + 2c` and `i % 7 != c`, so every cycle adds and removes records; its
+revision `r` counts the cycles `k` in `2..c` with `(7i + k) % 5 == 0`, and
+every field is a fixed formula of `i` and `r` (see the two files), so records
+change between cycles too.
+
+### `dump --blobs DIR --out DIR [--filter FILE] [--mode ordinal|logical|both] [--api generated] STEP...`
+
+Apply the steps in order to one consumer-side session, writing after step *i*:
+`step-<i>.ordinal.dump`, `step-<i>.checksum.dump` and `step-<i>.logical.dump`.
+If a step fails, write `step-<i>.error` (free text) and stop.
+
+With `--api generated`, generate the implementation's typed API for the
+state's data model and produce the ordinal dump by reading every record and
+field through the generated accessors (records, typed references, typed
+collection and map-entry access) instead of the generic API. The output
+format is unchanged, so it is compared against the reference's ordinal dump.
+The Java driver ignores this flag: Java's generated API delegates to the same
+accessors its generic dump already uses.
+
+| Step | Meaning |
+|---|---|
+| `snapshot:<v>` | Load `snapshot-<v>` into a fresh state (blob reader API). |
+| `delta:<from>-<to>`, `reversedelta:<from>-<to>` | Apply that blob to the state. |
+| `refresh:<v>` | Move to version `v` through the consumer API, with its own update planning. |
+
+`--filter` is `{"rules": [{"op": ..., "type": ..., "field": ...}]}`, applied in
+order, with `op` one of `includeAll`, `excludeAll`, `include`,
+`includeRecursive`, `exclude`, `excludeRecursive` (Hollow's `TypeFilter`
+builder).
+
+Dumps are ASCII and must be byte-identical across drivers.
+
+**Ordinal dump**: what a consumer observes, ordinals included.
+
+```
+#hollow-parity-dump v1 ordinal
+version <v>                       (refresh steps only)
+transitions snapshot:1,delta:2    (refresh steps only: blobs applied by this step)
+tag "<name>" "<value>"            (blob header tags, sorted by name)
+type <name> <OBJECT|LIST|SET|MAP> count=<populated> max=<highest ordinal or -1> shards=<n>
+schema <canonical schema>
+<ordinal>\t<record>               (ascending ordinal)
+```
+
+- Types are sorted by name. Canonical schema:
+  `OBJECT Movie pk(id) {id:LONG,title:REFERENCE(String)}`, `LIST L<E>`,
+  `SET S<E> hk(a,b)`, `MAP M<K,V> hk(a)`.
+- Object record: fields in schema order, tab-separated. Null is `~`; int/long
+  are decimal; boolean `true`/`false`; float is `f` + 8 hex digits of the raw
+  bits, double `d` + 16; bytes `x` + hex; a reference is `@<ordinal>`; a string
+  is double-quoted with `"` and `\` backslash-escaped and every character
+  outside printable ASCII written as `\uXXXX` UTF-16 code units (lower-case
+  hex).
+- List `[1,2,3]`; set `{3,1,2}` and map `{k:v,k:v}` in the implementation's
+  iteration order (Hollow's is bucket order, and it is observable).
+
+**Checksum dump**: `#hollow-parity-dump v1 checksum` then `checksum <int>`,
+the `HollowChecksum` of the state.
+
+**Logical dump**: the data independent of ordinal assignment, for comparing
+states produced by different implementations.
+
+```
+#hollow-parity-dump v1 logical
+type <name> <KIND> count=<populated>
+schema <canonical schema>
+<rendering>                       (sorted bytewise)
+```
+
+A rendering inlines references: object `(v1,v2,...)`, list `[r,r]`, set
+`{r,r}` with elements sorted, map `{k=v,...}` with entries sorted, scalars as
+above, a reference to a filtered-out type as `?<Type>`. Every populated record
+of every type is listed, so duplicate and unreferenced records show up.
+
+### `query --blobs DIR --queries FILE --out FILE [--filter FILE] STEP...`
+
+Apply the steps, then answer index queries against the final state.
+`{"queries": [{"kind": "primaryKey", "type": T, "fields": [...], "keys": [[...]]},
+{"kind": "hash", "type": T, "select": "", "match": [...], "keys": [[...]]}]}`.
+Two further kinds look a key up by a collection type's hash key, in every
+populated record of that type: `{"kind": "setFind", "type": SetType, "keys":
+[[...]]}` (Hollow's `findElement`) and `{"kind": "mapFind", "type": MapType,
+"keys": [[...]]}` (`findEntry`). Output:
+
+```
+#hollow-parity-query v1
+query <n> <kind> <type> <fields,comma-separated>      (no fields for setFind/mapFind)
+duplicates <true|false>           (primaryKey only)
+<key tuple as JSON array> -> <ordinal or -1>          (primaryKey)
+<key tuple as JSON array> -> [<ordinals ascending>]   (hash)
+<key tuple as JSON array> -> [<set ordinal>:<element ordinal>,...]          (setFind, sets that hold the key)
+<key tuple as JSON array> -> [<map ordinal>:<key ordinal>=<value ordinal>,...]  (mapFind, maps that hold the key)
+```
+
+### `bench --workload W --out FILE [--iterations N] ...`
+
+Run one workload (table above) and write
+`{"workload", "phases": {name: {"ops", "ns": [per iteration]}}, "counters",
+"heapBytes", "peakRssBytes", "digest"}`. Inputs: `--blobs DIR --snapshot V`
+(read workloads), `--deltas A-B,B-C` (`apply-deltas`), `--type T --field F`
+(index workloads), `--scenario FILE` (`produce`, `populate-concurrent`, which
+also takes `--workers N` and reports as its digest the number of distinct
+records the state holds, the same however the adds interleave). Index workloads load a fresh
+state for every iteration so no build reuses earlier work.
+
+The `read-all` digest starts at 0 and, for types by name and populated ordinals
+ascending, folds `d = d*31 + v` (64-bit wrapping) per value: null is 7; int,
+long and reference ordinals are the value; boolean is 1 or 2; float/double the
+raw bits; string `1000 +` its code point count; bytes `1000 +` its length. A
+list folds its size then each element; a set folds its size then the sum of
+its elements; a map its size then the sum of `key*31 + value`. Index workloads
+fold each lookup result the same way (missing is -1 for primary key, 7 for
+hash; a hash hit folds the match count then the sum of ordinals).
+
+### Serve mode (optional)
+
+`serve` reads one command per stdin line as a JSON string array and answers
+each with `{"ok":true}` or `{"ok":false,"error":"..."}` on stdout. The Java
+driver uses it to avoid paying JVM startup per command.
+
+## Adding an implementation
+
+1. Write a driver for the protocol, mapping each command onto the public API
+   the way an application would use it. Do not work around library defects in
+   the driver; the suite should see them.
+2. Run it: `go test ./parity -run TestParity -parity.impl 'rust=/path/to/driver'`.
+3. Record what differs in `known-gaps/rust.txt`, with root causes, and burn it
+   down.
+
+## Upstream behaviour worth knowing
+
+Found while validating the suite against Java itself:
+
+- `HollowProducer.restore` followed by a cycle fails Java's own integrity
+  check when the restored state holds NaN floats or doubles. The mixed-chain
+  checks therefore run a control (Java continuing its own chain) and report
+  "not applicable" where the reference cannot do it.
+- The write-side hash-key hasher cannot skip a null `string`/`bytes` field
+  declared before the key field of a hash-keyed set or map element
+  (`HollowWriteStateEnginePrimaryKeyHasher`), so the generator keeps those
+  fields non-null.
+- `Integer.MIN_VALUE` and `Long.MIN_VALUE` are the null sentinels: writing
+  them stores null.

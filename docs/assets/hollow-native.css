@@ -1,0 +1,423 @@
+/*
+ * hollow-native documentation theme, on top of the classic (Material for
+ * MkDocs) variant of Zensical's theme.
+ *
+ * Palette: ink teal and ochre, chosen for this project (see
+ * docs/project/about-these-docs.md#design). Every text/background pair below
+ * meets WCAG AA (4.5:1) in its scheme; the ratios are listed on that page.
+ * Fonts: the reader's system fonts. Nothing is loaded from another host.
+ */
+
+/* ---------------------------------------------------------------- tokens */
+
+:root {
+  --md-text-font: "Segoe UI", system-ui, "Helvetica Neue", Ubuntu, Cantarell, "Noto Sans", Arial;
+  --md-code-font: ui-monospace, "SFMono-Regular", "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, "Liberation Mono";
+
+  /* Admonition icons, drawn for this site. */
+  --hn-icon-differs: url('data:image/svg+xml;charset=utf-8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 7h13.2l-3-3L14.6 2.6 20 8l-5.4 5.4-1.4-1.4 3-3H3V7zm18 10H7.8l3 3-1.4 1.4L4 16l5.4-5.4 1.4 1.4-3 3H21v2z"/></svg>');
+  --hn-icon-lang: url('data:image/svg+xml;charset=utf-8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M8.6 17.4 3.2 12l5.4-5.4L10 8l-4 4 4 4-1.4 1.4zm6.8 0L14 16l4-4-4-4 1.4-1.4 5.4 5.4-5.4 5.4z"/></svg>');
+  --hn-icon-outcome: url('data:image/svg+xml;charset=utf-8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 16.2 5.3 12l-1.4 1.4 5.6 5.6L20.6 7.9 19.2 6.5z"/></svg>');
+}
+
+[data-md-color-scheme="default"] {
+  --hn-ink: #13353c;
+  --hn-teal: #0a6a6e;
+  --hn-ochre: #a24c06;
+  --hn-surface: #f2f5f5;
+  --hn-rule: #d5dddf;
+
+  --md-primary-fg-color: var(--hn-ink);
+  --md-primary-fg-color--light: #2b5058;
+  --md-primary-fg-color--dark: #0c242a;
+  --md-primary-bg-color: #ffffff;
+  --md-primary-bg-color--light: rgba(255, 255, 255, 0.78);
+  --md-accent-fg-color: var(--hn-ochre);
+  --md-accent-fg-color--transparent: rgba(162, 76, 6, 0.1);
+
+  --md-default-bg-color: #ffffff;
+  --md-default-fg-color: rgba(27, 36, 40, 1);
+  --md-default-fg-color--light: rgba(27, 36, 40, 0.78);
+  --md-default-fg-color--lighter: rgba(27, 36, 40, 0.42);
+  --md-default-fg-color--lightest: rgba(27, 36, 40, 0.1);
+  --md-typeset-color: #1b2428;
+  --md-typeset-a-color: var(--hn-teal);
+
+  --md-code-bg-color: var(--hn-surface);
+  --md-code-fg-color: #1b2428;
+  --md-code-hl-color: rgba(10, 106, 110, 0.12);
+  --md-code-hl-keyword-color: #7a3e9d;
+  --md-code-hl-string-color: #1d6236;
+  --md-code-hl-number-color: #9e4a06;
+  --md-code-hl-constant-color: #9e4a06;
+  --md-code-hl-comment-color: #5a666b;
+  --md-code-hl-function-color: #0b5a8a;
+  --md-code-hl-operator-color: #4f5b60;
+  --md-code-hl-punctuation-color: #4f5b60;
+  --md-code-hl-name-color: #1b2428;
+  --md-code-hl-variable-color: #1b2428;
+  --md-code-hl-special-color: #0a6a6e;
+  --md-code-hl-generic-color: #5a666b;
+
+  --md-footer-bg-color: var(--hn-ink);
+  --md-footer-bg-color--dark: #0c242a;
+
+  /* Status and component colours: foreground on its tint. */
+  --hn-parity-fg: #1d6236;   --hn-parity-bg: #e2f1e7;
+  --hn-gap-fg: #7a4600;      --hn-gap-bg: #fcefd6;
+  --hn-neutral-fg: #465257;  --hn-neutral-bg: #e9edee;
+  --hn-planned-fg: #2d4c7a;  --hn-planned-bg: #e5ecf7;
+  --hn-differs: #a24c06;     --hn-differs-bg: #fbefe2;
+  --hn-lang: #0a6a6e;        --hn-lang-bg: #e3f1f1;
+}
+
+[data-md-color-scheme="slate"] {
+  --hn-ink: #0c2328;
+  --hn-teal: #6ccfc7;
+  --hn-ochre: #f2a65a;
+  --hn-surface: #192124;
+  --hn-rule: #2c393d;
+
+  --md-hue: 190;
+  --md-primary-fg-color: var(--hn-ink);
+  --md-primary-fg-color--light: #1d3a40;
+  --md-primary-fg-color--dark: #081a1e;
+  --md-primary-bg-color: #e8f0f1;
+  --md-primary-bg-color--light: rgba(232, 240, 241, 0.75);
+  --md-accent-fg-color: var(--hn-ochre);
+  --md-accent-fg-color--transparent: rgba(242, 166, 90, 0.12);
+
+  --md-default-bg-color: #111719;
+  --md-default-bg-color--light: rgba(17, 23, 25, 0.54);
+  --md-default-fg-color: rgba(221, 228, 230, 1);
+  --md-default-fg-color--light: rgba(221, 228, 230, 0.75);
+  --md-default-fg-color--lighter: rgba(221, 228, 230, 0.4);
+  --md-default-fg-color--lightest: rgba(221, 228, 230, 0.1);
+  --md-typeset-color: #dde4e6;
+  --md-typeset-a-color: var(--hn-teal);
+
+  --md-code-bg-color: var(--hn-surface);
+  --md-code-fg-color: #dde4e6;
+  --md-code-hl-color: rgba(108, 207, 199, 0.15);
+  --md-code-hl-keyword-color: #d3a8ee;
+  --md-code-hl-string-color: #9ddcaf;
+  --md-code-hl-number-color: #f2b77a;
+  --md-code-hl-constant-color: #f2b77a;
+  --md-code-hl-comment-color: #93a2a7;
+  --md-code-hl-function-color: #8cc6f0;
+  --md-code-hl-operator-color: #b3c0c4;
+  --md-code-hl-punctuation-color: #b3c0c4;
+  --md-code-hl-name-color: #dde4e6;
+  --md-code-hl-variable-color: #dde4e6;
+  --md-code-hl-special-color: #6ccfc7;
+  --md-code-hl-generic-color: #93a2a7;
+
+  --md-footer-bg-color: #0c2328;
+  --md-footer-bg-color--dark: #081a1e;
+
+  --hn-parity-fg: #8fd9a8;   --hn-parity-bg: #163222;
+  --hn-gap-fg: #f4c27a;      --hn-gap-bg: #3a2a10;
+  --hn-neutral-fg: #b8c4c8;  --hn-neutral-bg: #243034;
+  --hn-planned-fg: #a9c2ee;  --hn-planned-bg: #1c2a44;
+  --hn-differs: #f2a65a;     --hn-differs-bg: rgba(242, 166, 90, 0.12);
+  --hn-lang: #6ccfc7;        --hn-lang-bg: rgba(108, 207, 199, 0.1);
+}
+
+/* ------------------------------------------------------------ typography */
+
+.md-typeset {
+  font-size: 0.78rem;
+  line-height: 1.65;
+}
+
+.md-typeset h1 {
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--md-typeset-color);
+  margin-bottom: 0.8em;
+}
+
+.md-typeset h2 {
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  padding-top: 0.6em;
+  border-top: 1px solid var(--hn-rule);
+}
+
+.md-typeset h3 {
+  font-weight: 650;
+}
+
+.md-typeset code {
+  font-size: 0.88em;
+}
+
+.md-typeset a code {
+  color: inherit;
+}
+
+/* A page's opening paragraph: what the reader can do after it. */
+.md-typeset p.hn-lead {
+  font-size: 0.9rem;
+  line-height: 1.6;
+  color: var(--md-default-fg-color--light);
+  border-left: 3px solid var(--hn-teal);
+  padding-left: 0.8rem;
+}
+
+.md-header__title {
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.md-header__button.md-logo svg {
+  height: 1.4rem;
+  width: 1.4rem;
+}
+
+.md-tabs__link {
+  font-size: 0.72rem;
+  opacity: 0.85;
+}
+
+.md-tabs__item--active .md-tabs__link {
+  opacity: 1;
+  font-weight: 650;
+}
+
+/* ---------------------------------------------------------------- tables */
+
+.md-typeset table:not([class]) {
+  font-size: 0.72rem;
+  border: 1px solid var(--hn-rule);
+  box-shadow: none;
+}
+
+.md-typeset table:not([class]) th {
+  background-color: var(--hn-surface);
+  font-weight: 650;
+}
+
+/* Java-to-Go (or to any implementation) mapping tables. */
+.md-typeset .hn-mapping table:not([class]) th:first-child,
+.md-typeset .hn-mapping table:not([class]) td:first-child {
+  color: var(--md-default-fg-color--light);
+  border-right: 2px solid var(--hn-rule);
+}
+
+.md-typeset .hn-mapping table:not([class]) th:nth-child(2) {
+  color: var(--hn-teal);
+}
+
+/* Identifiers wrap at spaces only, never in the middle of a name; a wide
+   table scrolls instead. */
+.md-typeset table:not([class]) td code {
+  word-break: normal;
+  overflow-wrap: normal;
+}
+
+/* Measured performance: numbers align, the ratio stands out. */
+.md-typeset .hn-perf table:not([class]) td {
+  font-variant-numeric: tabular-nums;
+}
+
+.md-typeset .hn-perf table:not([class]) td:last-child,
+.md-typeset .hn-perf table:not([class]) th:last-child {
+  font-weight: 700;
+  background-color: var(--hn-parity-bg);
+  color: var(--hn-parity-fg);
+}
+
+/* --------------------------------------------------------- status badges */
+
+.md-typeset .hn-status {
+  display: inline-block;
+  padding: 0.05em 0.55em;
+  border-radius: 1em;
+  font-size: 0.68rem;
+  font-weight: 650;
+  line-height: 1.5;
+  white-space: nowrap;
+  vertical-align: 0.08em;
+  color: var(--hn-neutral-fg);
+  background-color: var(--hn-neutral-bg);
+}
+
+.md-typeset .hn-status[data-status="parity"],
+.md-typeset .hn-status[data-status="available"] {
+  color: var(--hn-parity-fg);
+  background-color: var(--hn-parity-bg);
+}
+
+.md-typeset .hn-status[data-status="gap"],
+.md-typeset .hn-status[data-status="alpha"] {
+  color: var(--hn-gap-fg);
+  background-color: var(--hn-gap-bg);
+}
+
+.md-typeset .hn-status[data-status="planned"] {
+  color: var(--hn-planned-fg);
+  background-color: var(--hn-planned-bg);
+}
+
+/* ---------------------------------------------------- custom admonitions */
+
+/* "Differs from Java": behaviour that deliberately departs from Java Hollow. */
+.md-typeset .admonition.differs,
+.md-typeset details.differs {
+  border-color: var(--hn-differs);
+}
+
+.md-typeset .differs > .admonition-title,
+.md-typeset .differs > summary {
+  background-color: var(--hn-differs-bg);
+}
+
+.md-typeset .differs > .admonition-title::before,
+.md-typeset .differs > summary::before {
+  background-color: var(--hn-differs);
+  -webkit-mask-image: var(--hn-icon-differs);
+  mask-image: var(--hn-icon-differs);
+}
+
+/* A language box on a shared page ("In Go"): where the concept lives in one
+   implementation. One type per language; add the next one here. */
+.md-typeset .admonition.go,
+.md-typeset details.go,
+.md-typeset .admonition.rust,
+.md-typeset details.rust {
+  border-color: var(--hn-lang);
+}
+
+.md-typeset .go > .admonition-title,
+.md-typeset .go > summary,
+.md-typeset .rust > .admonition-title,
+.md-typeset .rust > summary {
+  background-color: var(--hn-lang-bg);
+}
+
+.md-typeset .go > .admonition-title::before,
+.md-typeset .go > summary::before,
+.md-typeset .rust > .admonition-title::before,
+.md-typeset .rust > summary::before {
+  background-color: var(--hn-lang);
+  -webkit-mask-image: var(--hn-icon-lang);
+  mask-image: var(--hn-icon-lang);
+}
+
+/* ------------------------------------------------------------- tabs */
+
+.md-typeset .tabbed-labels > label {
+  font-weight: 650;
+}
+
+/* ---------------------------------------------------------- landing page */
+
+.md-typeset .hn-hero {
+  margin: 1rem 0 2rem;
+}
+
+.md-typeset h1.hn-hero__title {
+  margin: 0 0 0.4rem;
+  line-height: 1;
+}
+
+.md-typeset .hn-wordmark {
+  display: block;
+  width: min(22rem, 100%);
+  height: auto;
+  color: var(--md-typeset-color);
+}
+
+.md-typeset .hn-wordmark .hn-wordmark__accent {
+  fill: var(--hn-teal);
+}
+
+.md-typeset .hn-hero p {
+  font-size: 0.95rem;
+  line-height: 1.6;
+  max-width: 38rem;
+}
+
+.md-typeset .hn-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.8rem;
+  margin: 1rem 0;
+}
+
+.md-typeset .hn-card {
+  border: 1px solid var(--hn-rule);
+  border-radius: 0.3rem;
+  padding: 0.2rem 1rem 0.6rem;
+  background-color: var(--md-default-bg-color);
+}
+
+.md-typeset .hn-card h3 {
+  margin-top: 0.8rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.md-typeset .hn-card ul {
+  margin-left: 0.4rem;
+}
+
+.md-typeset .hn-steps > ol {
+  counter-reset: hn-step;
+  list-style: none;
+  margin-left: 0;
+  padding-left: 0;
+}
+
+.md-typeset .hn-steps > ol > li {
+  counter-increment: hn-step;
+  position: relative;
+  margin-left: 0;
+  padding-left: 2.2rem;
+}
+
+.md-typeset .hn-steps > ol > li::before {
+  content: counter(hn-step);
+  position: absolute;
+  left: 0;
+  top: 0.05em;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  text-align: center;
+  line-height: 1.5rem;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--md-primary-bg-color);
+  background-color: var(--md-primary-fg-color);
+}
+
+[data-md-color-scheme="slate"] .md-typeset .hn-steps > ol > li::before {
+  color: #0c1a1c;
+  background-color: var(--hn-teal);
+}
+
+.md-typeset .md-button {
+  font-size: 0.72rem;
+  padding: 0.5em 1.2em;
+  border-radius: 0.2rem;
+  margin: 0.2rem 0.3rem 0.2rem 0;
+}
+
+.md-typeset .md-button--primary {
+  background-color: var(--hn-teal);
+  border-color: var(--hn-teal);
+  color: #ffffff;
+}
+
+[data-md-color-scheme="slate"] .md-typeset .md-button--primary {
+  color: #0c1a1c;
+}
+
+.md-typeset .md-button--primary:hover,
+.md-typeset .md-button--primary:focus {
+  background-color: var(--hn-ochre);
+  border-color: var(--hn-ochre);
+}

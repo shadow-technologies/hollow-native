@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package read
 
 import (
@@ -67,54 +69,6 @@ func TestReadJavaMovieRecordFields(t *testing.T) {
 	title, ok := stringType.Object.ReadString(titleOrdinal, "value")
 	if !ok || title != "First" {
 		t.Fatalf("String[%d].value = %q/%v, want First/true", titleOrdinal, title, ok)
-	}
-}
-
-func TestReadJavaSnapshotWithoutRecordsStillSupportsTypedReads(t *testing.T) {
-	f, err := os.Open(filepath.Join("..", "testdata", "java-fixtures", "blobs", "snapshot-1.bin"))
-	if err != nil {
-		t.Fatalf("open Java snapshot fixture: %v", err)
-	}
-	defer f.Close()
-
-	engine, err := ReadSnapshotWithoutRecords(f)
-	if err != nil {
-		t.Fatalf("ReadSnapshotWithoutRecords() error = %v", err)
-	}
-	movieType, ok := engine.Type("MovieRecord")
-	if !ok || movieType.Object == nil {
-		t.Fatalf("MovieRecord object type missing")
-	}
-	id, ok := movieType.Object.ReadLong(0, "id")
-	if !ok || id != 1 {
-		t.Fatalf("MovieRecord[0].id = %d/%v, want 1/true", id, ok)
-	}
-	rating, ok := movieType.Object.ReadInt(1, "rating")
-	if !ok || rating != 200 {
-		t.Fatalf("MovieRecord[1].rating = %d/%v, want 200/true", rating, ok)
-	}
-}
-
-func TestReadJavaDeltaFixturesStructurally(t *testing.T) {
-	for _, name := range []string{"delta-1-2.bin", "reverse-delta-2-1.bin"} {
-		t.Run(name, func(t *testing.T) {
-			f, err := os.Open(filepath.Join("..", "testdata", "java-fixtures", "blobs", name))
-			if err != nil {
-				t.Fatalf("open Java delta fixture: %v", err)
-			}
-			defer f.Close()
-
-			engine, err := ReadDelta(f)
-			if err != nil {
-				t.Fatalf("ReadDelta() error = %v", err)
-			}
-			if len(engine.Types) < 2 {
-				t.Fatalf("type count = %d, want at least 2", len(engine.Types))
-			}
-			if !hasType(engine, "MovieRecord") {
-				t.Fatalf("delta types = %v, want MovieRecord", typeNames(engine))
-			}
-		})
 	}
 }
 

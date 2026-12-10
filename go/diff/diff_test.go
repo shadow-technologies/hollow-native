@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package diff
 
 import (
@@ -9,39 +11,39 @@ import (
 	"github.com/shadow-technologies/hollow-native/go/write"
 )
 
-func TestObjectsReportsModifiedRecords(t *testing.T) {
+// Records are matched by primary key: movie 1 is removed and movie 2
+// added, although both have ordinal 0.
+func TestObjectsMatchesByPrimaryKey(t *testing.T) {
 	movieSchema := must(schema.Object("Movie", []schema.Field{{Name: "id", Type: schema.Long}}, "id"))
-	beforeWriter := write.New()
-	if err := beforeWriter.AddType(movieSchema); err != nil {
-		t.Fatalf("before AddType() error = %v", err)
+	state := func(id int64) read.Engine {
+		w := write.New()
+		if err := w.AddType(movieSchema); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Add("Movie", write.Record{"id": id}); err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		if err := w.WriteSnapshot(&buf); err != nil {
+			t.Fatal(err)
+		}
+		e, err := read.ReadSnapshot(&buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
 	}
-	if _, err := beforeWriter.Add("Movie", write.Record{"id": int64(1)}); err != nil {
-		t.Fatalf("before Add() error = %v", err)
-	}
-	afterWriter := write.New()
-	if err := afterWriter.AddType(movieSchema); err != nil {
-		t.Fatalf("after AddType() error = %v", err)
-	}
-	if _, err := afterWriter.Add("Movie", write.Record{"id": int64(2)}); err != nil {
-		t.Fatalf("after Add() error = %v", err)
-	}
-	result := Objects(snapshot(t, beforeWriter), snapshot(t, afterWriter))
-	if len(result.TypeChanges) != 1 || len(result.TypeChanges[0].Modified) != 1 {
+	result := Objects(state(1), state(2))
+	if len(result.TypeChanges) != 1 {
 		t.Fatalf("diff result = %+v", result)
 	}
-}
-
-func snapshot(t *testing.T, writer *write.Engine) read.Engine {
-	t.Helper()
-	var buf bytes.Buffer
-	if err := writer.WriteSnapshot(&buf); err != nil {
-		t.Fatalf("WriteSnapshot() error = %v", err)
+	c := result.TypeChanges[0]
+	if len(c.Modified) != 0 || len(c.Removed) != 1 || len(c.Added) != 1 {
+		t.Fatalf("diff result = %+v", c)
 	}
-	engine, err := read.ReadSnapshot(bytes.NewReader(buf.Bytes()))
-	if err != nil {
-		t.Fatalf("ReadSnapshot() error = %v", err)
+	if r := Objects(state(1), state(1)); len(r.TypeChanges) != 0 {
+		t.Fatalf("equal states differ: %+v", r)
 	}
-	return engine
 }
 
 func must(s schema.Schema, err error) schema.Schema {

@@ -1,0 +1,253 @@
+# Publishes a release of the Go module when a go/vX.Y.Z tag is pushed. The
+# procedure around it, and what each check is for, is in RELEASING.md.
+#
+# Nothing is published unless every check passes; the only thing this
+# workflow publishes is the GitHub release (the Go module proxy serves the
+# module from the tag itself). It needs no secret beyond the GITHUB_TOKEN,
+# and only the last job may write to the repository.
+name: release
+
+on:
+  push:
+    tags:
+      - "go/v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    # bash with -o pipefail, so that a failing command piped into another
+    # fails the step.
+    shell: bash
+
+jobs:
+  # The tag is go/vX.Y.Z, on the default branch, and go/CHANGELOG.md has a
+  # dated section for that version.
+  tag:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: version
+        run: echo "version=$(tools/release/check-tag.sh "$GITHUB_REF_NAME")" >> "$GITHUB_OUTPUT"
+      - name: The tagged commit is on the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git fetch --no-tags origin "refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH"
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" "origin/$DEFAULT_BRANCH"; then
+            echo "error: $GITHUB_REF_NAME ($GITHUB_SHA) is not on $DEFAULT_BRANCH" >&2
+            exit 1
+          fi
+
+  # Build, vet, formatting and every test, parity suite included, on the
+  # minimum, the previous stable and the latest Go release; formatting and
+  # the race detector on the latest.
+  verify:
+    name: verify (${{ matrix.go }})
+    needs: tag
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - go: minimum
+            go-version-file: go/go.mod
+          - go: previous
+            go-version: oldstable
+          - go: latest
+            go-version: stable
+    defaults:
+      run:
+        shell: bash
+        working-directory: go
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go-version }}
+          go-version-file: ${{ matrix.go-version-file }}
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: go version
+      - run: cmp ../LICENSE LICENSE && cmp ../NOTICE NOTICE
+      - run: go build ./...
+      - run: go vet ./...
+      - if: matrix.go == 'latest'
+        run: test -z "$(gofmt -l .)"
+      - run: go test -count=1 ./...
+        env:
+          HOLLOW_PARITY_REQUIRE_JAVA: "1"
+      - if: matrix.go == 'latest'
+        run: go test -race -count=1 ./write/... ./read/... ./producer/... ./consumer/... ./index/... ./api/...
+
+  # The parity suite in strict mode (a listed known gap fails too) with more
+  # random data models than a pull request runs, and the self-check (Java
+  # against Java). Their reports are attached to the release.
+  parity:
+    needs: tag
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: go
+    env:
+      GOTOOLCHAIN: local
+      HOLLOW_PARITY_REQUIRE_JAVA: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: go test ./parity -run TestParity -parity.strict -parity.random=50 -count=1 -v -timeout 60m | tee "$RUNNER_TEMP/parity.log"
+      - run: go test ./parity -run TestParity -parity.impl=java -parity.random=20 -count=1 -v -timeout 60m | tee "$RUNNER_TEMP/self-check.log"
+      # Checks that do not apply to a scenario are skipped subtests (n/a in
+      # the report); the suite itself must have run and passed.
+      - name: Neither run was skipped
+        run: |
+          for log in "$RUNNER_TEMP/parity.log" "$RUNNER_TEMP/self-check.log"; do
+            if ! grep -q '^--- PASS: TestParity ' "$log"; then
+              echo "error: TestParity did not run and pass in $log" >&2
+              exit 1
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parity-report
+          path: parity/build/report/
+          if-no-files-found: error
+
+  # Netflix's public fake-data chain, produced by Java Hollow: Go replays it
+  # alone, then Go and Java compare digests along it.
+  public-fakedata:
+    needs: tag
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: go
+    env:
+      GOTOOLCHAIN: local
+      HOLLOW_FAKEDATA_DIR: ${{ runner.temp }}/hollow-fakedata
+      HOLLOW_PARITY_REQUIRE_JAVA: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: ../tools/java-fixtures/download-fakedata.sh "$HOLLOW_FAKEDATA_DIR"
+      - run: go test ./read -run TestApplyPublicS3FakeDataChainRoundTrip -count=1 -v | tee "$RUNNER_TEMP/read.log"
+      - run: go test ./parity -run TestPublicFakeData -count=1 -v -timeout 30m | tee "$RUNNER_TEMP/fakedata.log"
+      - name: Neither run was skipped
+        run: |
+          if ! grep -q '^--- PASS: TestApplyPublicS3FakeDataChainRoundTrip ' "$RUNNER_TEMP/read.log" ||
+            ! grep -q '^--- PASS: TestPublicFakeData ' "$RUNNER_TEMP/fakedata.log"; then
+            echo "error: a fake-data test did not run and pass" >&2
+            exit 1
+          fi
+
+  # The exported API compared with the previous go/v* release: an
+  # incompatible change is refused in a patch release (and, from v1, in a
+  # minor release). Skipped, successfully, for the first release.
+  api:
+    needs: tag
+    runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - run: tools/release/check-api.sh "${{ needs.tag.outputs.version }}"
+
+  # The documentation site builds, strictly, from the tagged commit.
+  docs:
+    needs: tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r docs/requirements.txt
+      - run: zensical build --strict
+
+  # The GitHub release: the changelog section as its notes, and the parity
+  # reports attached.
+  release:
+    needs:
+      - tag
+      - verify
+      - parity
+      - public-fakedata
+      - api
+      - docs
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.tag.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: parity-report
+          path: ${{ runner.temp }}/parity-report
+      - name: Release notes
+        run: |
+          {
+            tools/release/changelog-notes.sh "$VERSION"
+            echo
+            echo "---"
+            echo
+            echo "Install: \`go get github.com/shadow-technologies/hollow-native/go@v$VERSION\`"
+            echo
+            echo "Attached: the parity report of this release (\`go.md\`, \`go.json\`) and of the suite's self-check (\`java-self.md\`, \`java-self.json\`)."
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+      - name: Create the GitHub release
+        run: |
+          shopt -s nullglob
+          reports=()
+          for f in "$RUNNER_TEMP"/parity-report/*.md "$RUNNER_TEMP"/parity-report/*.json; do
+            reports+=("$f#parity-$(basename "$f")")
+          done
+          gh release create "$GITHUB_REF_NAME" \
+            --verify-tag \
+            --title "Go v$VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            "${reports[@]}"

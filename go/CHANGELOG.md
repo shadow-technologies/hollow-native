@@ -1,0 +1,143 @@
+# Changelog
+
+All notable changes to the Go module
+`github.com/shadow-technologies/hollow-native/go` are recorded here. The
+format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
+the module uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
+with tags of the form `go/vX.Y.Z`. While the major version is 0, a minor
+release may change the API; a patch release never does. The release policy
+is in
+[RELEASING.md](https://github.com/shadow-technologies/hollow-native/blob/main/RELEASING.md).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-10
+
+The first release of the Go implementation of Hollow, a native port of
+Netflix's Java Hollow: producers and consumers written with it read and
+write the same blobs as Java Hollow, and can be mixed with Java ones.
+
+Verified against **Java Hollow 7.17.0** (the reference recorded in
+`docs/compatibility/reference-baseline.md`): the parity suite passes in
+strict mode, with no known gap, consuming Java's data, producing data Java
+consumes, and continuing each other's delta chains. Requires Go 1.23 or
+later; no dependencies outside the standard library.
+
+### Added
+
+- **Producer** (`producer`, Java's `HollowProducer`): cycles that populate,
+  publish, check integrity, validate and announce a state; snapshots,
+  deltas and reverse deltas; restoring at startup from a published state;
+  rolling back; version minters; listeners and metrics; blob stagers and
+  compression; filesystem and in-memory publishers and announcers. The
+  incremental producer (`HollowProducer.Incremental`) is fed changes keyed
+  by primary key, and compaction cycles fill the ordinal holes removed
+  records leave.
+- **Validators** (`producer/validation`): the validators Java ships
+  (duplicate data detection, minimum record count, record count variance,
+  object modification).
+- **Consumer** (`consumer`, Java's `HollowConsumer`): loads a state and
+  follows it by deltas, planning refreshes as Java does (forward and reverse
+  deltas, double snapshots); announcement watchers, including the
+  filesystem one; a filesystem blob retriever that can sit in front of a
+  remote store (Java's local blob store); refresh listeners
+  and metrics; version holds; type and field filters. `Engine()` never locks,
+  and a state it returned stays valid and unchanged after later refreshes.
+- **Read state engine** (`read`, `HollowReadStateEngine`): loads snapshots
+  and applies deltas, sharded types included, reads records generically,
+  finds elements and entries of sets and maps by hash key, and refuses
+  truncated or corrupt blobs and deltas from another state with an error.
+- **Write state engine** (`write`, `HollowWriteStateEngine` and
+  `HollowObjectMapper`): builds states and writes blobs; maps Go structs to
+  schemas with `hollow` struct tags; flat records; mutations; compaction.
+  Adding records is safe from any number of goroutines.
+- **Generated typed API** (`codegen`, `cmd/hollow-codegen`, runtime in
+  `api`; Java's `HollowAPIGenerator`): generated from a `.hollow` schema or
+  from Go structs; record handles that allocate nothing; lists, sets and
+  maps; typed primary key, unique key and hash indexes; bindings that follow
+  a consumer. `--license` (`codegen.Config.License`) adds an SPDX line to
+  the generated file.
+- **Indexes** (`index`): primary key, unique key and hash indexes over any
+  read state, which can follow a consumer's deltas.
+- **Schemas** (`schema`): schemas, the schema language parser and printer,
+  and the binary schema encoding.
+- **Tools**: `query` and `cmd/hollow-query` (lookups without a kept index),
+  `checksum` and `cmd/hollow-checksum` (checksums equal to
+  `HollowChecksum`'s), `diff`, `history` and `cmd/hollow-diff`,
+  `cmd/hollow-history` (comparing states), `stringifier` (records as text or
+  JSON), `traverse` (following references), `blob` (blob headers, file
+  names, compression and the announcement file).
+- **Test helpers** (`hollowtest`, Java's `hollow-test`): `ReadEngine` builds
+  a read state from structs in one call, `RoundTrip` reads back a write
+  engine's snapshot, `Producer` publishes data sets into memory and creates
+  consumers over them, and `Records` passes a slice of structs as a data
+  set.
+
+### Changed
+
+These changes were made before the first release, while preparing it; they
+matter only to code written against an untagged commit.
+
+- `read.ObjectState.ReadInt`, `ReadLong`, `ReadBool`, `ReadFloat`,
+  `ReadDouble`, `ReadString`, `ReadBytes` and `ReadOrdinal`, the by-name
+  readers, report `ok=false` for a field of another type instead of
+  reinterpreting its bits. The by-index readers (`ReadIntByIndex` and so on)
+  do not check the type, as before, and are documented as such. The by-name
+  readers find the field through a lookup built once per type when a
+  snapshot is loaded (and kept across deltas), and check its type with an
+  integer comparison: they are as fast as before the check for a type of a
+  few fields, and several times faster for a type of many fields.
+- `stringifier.Object` and `stringifier.ObjectJSON` render BYTES fields as
+  Java does, as the signed byte values (`[1, 2, -3]`, and the JSON array
+  `[1,2,-3]`), instead of `<unsupported>` and `null`.
+- `write.Engine`: adding a new record to a type that already holds 2^29
+  records (Hollow's ordinal limit) fails before anything is stored; before,
+  the record was stored and marked populated first. An add that overlaps
+  writing a blob, `PrepareForNextCycle` or `ResetToLastPrepareForNextCycle`
+  (a misuse) now fails with `write.ErrNotAcceptingRecords` instead of racing
+  with it, and the cycle's blob writes then return the new
+  `write.ErrAddDuringWrite`, so that a producer does not publish a state
+  missing those records. `write.AddStruct` adds every record a struct
+  references in the cycle it started in, never splitting a struct over two
+  cycles.
+- `codegen.Generate` and `codegen.NamesOf` (and `hollow-codegen`) refuse a
+  schema with a name that holds a non-printable character, such as a line
+  break: names are written into comments of the generated file, so such a
+  name in a schema read from an untrusted blob could inject code.
+- The module's `go` directive is `go 1.23.0` (it was `go 1.25.4`), the
+  oldest Go version the code needs: Go 1.23 and every later release are
+  supported, not only the two most recent ones. With Go 1.23, a `for range`
+  loop over a generated API's iterators allocates its loop body; Go 1.24 and
+  later allocate nothing.
+- `read.TypeState.PopulatedOrdinals` returns a type's populated ordinals
+  whatever its kind (Java's `getPopulatedOrdinals`), replacing a switch
+  over `Object`, `List`, `Set` and `Map` that callers had to write.
+- Package `hollowtest` is now the test helpers above; the fixture manifest
+  reader it held is removed.
+
+### Removed
+
+- `blob.FilesystemAnnouncer`, `producer.AnnouncementFileName` and
+  `producer.ReadAnnouncedVersion`, which duplicated the announcement file
+  API. Use `producer.FilesystemAnnouncer` (or `blob.WriteAnnouncement`) to
+  announce, `blob.AnnouncementFile` for the file name and
+  `blob.ReadAnnouncement` (or `consumer.FilesystemAnnouncementWatcher`) to
+  read it.
+- `hollowtest.LoadManifest`, `Manifest`, `Fixture` and `Manifest.MustFind`.
+- API nothing used, left over from earlier designs: `write.Engine.Clone`,
+  `read.ReadDelta` (the schemas of a delta without applying it),
+  `blob.OptionalPartVersion` (optional blob parts are not ported),
+  `blob.ChecksumBytes`, `producer.ValidationStatus.Failed` (use `!Passed()`)
+  and `api.Binder.TypeState`.
+- `write.Engine.WriteDeltaFrom` and `WriteReverseDeltaTo`, which wrote a
+  delta between two independently built engines. Only tests used them; a
+  delta is written by one engine across cycles (`PrepareForNextCycle`,
+  then `WriteDelta` or `WriteReverseDelta`), as Java does.
+- `write.Option`, `write.WithTargetMaxTypeShardSize` and
+  `write.WithTypeResharding`, which duplicated the engine's setters:
+  `write.New()` takes no options; use `Engine.SetTargetMaxTypeShardSize`
+  and `Engine.SetTypeResharding` (Java's `setTargetMaxTypeShardSize` and
+  `allowTypeResharding`).
+
+[Unreleased]: https://github.com/shadow-technologies/hollow-native/compare/go/v0.1.0...HEAD
+[0.1.0]: https://github.com/shadow-technologies/hollow-native/releases/tag/go/v0.1.0

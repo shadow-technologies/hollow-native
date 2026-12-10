@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package blob
 
 import (
@@ -11,31 +13,52 @@ import (
 	"github.com/shadow-technologies/hollow-native/go/schema"
 )
 
-const (
-	HeaderVersion       int32 = 1030
-	OptionalPartVersion int32 = 1031
-)
+// HeaderVersion is the format version every snapshot, delta and header blob
+// starts with (Java's HollowBlobHeader.HOLLOW_BLOB_VERSION_HEADER). It is the
+// only version ReadHeader accepts.
+const HeaderVersion int32 = 1030
 
+// Header is the header every Hollow blob starts with (Java's
+// HollowBlobHeader): the randomized tags of the states the blob leads from
+// and to, the data model, and the header tags of the state.
 type Header struct {
-	BlobFormatVersion   int32
+	// BlobFormatVersion is the blob's format version, HeaderVersion.
+	BlobFormatVersion int32
+	// OriginRandomizedTag identifies the state a delta or reverse delta
+	// applies to.
 	OriginRandomizedTag int64
-	DestRandomizedTag   int64
-	Schemas             []schema.Schema
-	HeaderTags          map[string]string
+	// DestRandomizedTag identifies the state the blob holds or leads to.
+	DestRandomizedTag int64
+	// Schemas lists the data model's schemas, nil when the blob carries
+	// none in its header.
+	Schemas []schema.Schema
+	// HeaderTags holds the state's header tags; never nil after ReadHeader.
+	HeaderTags map[string]string
 }
 
+// Reader reads the parts of a blob in order: its header, then the number of
+// type states that follow. The read package reads the type states.
 type Reader struct {
 	r byteReader
 }
 
+// NewReader returns a reader of the blob r holds. If r does not implement
+// [io.ByteReader] it is read through a buffer, and the reader may consume
+// bytes past what it returns.
 func NewReader(r io.Reader) *Reader {
 	return &Reader{r: ensureByteReader(r)}
 }
 
+// ReadHeader reads the header at the start of a blob, as
+// NewReader(r).ReadHeader does.
 func ReadHeader(r io.Reader) (Header, error) {
 	return NewReader(r).ReadHeader()
 }
 
+// ReadHeader reads the blob's header. It returns an error for a blob of
+// another format version, the reader's error (io.EOF or
+// io.ErrUnexpectedEOF for a truncated header), and the error of
+// schema.ReadBinary for a schema that does not decode.
 func (r *Reader) ReadHeader() (Header, error) {
 	version, err := r.readInt()
 	if err != nil {
@@ -83,6 +106,8 @@ func (r *Reader) ReadHeader() (Header, error) {
 	return header, nil
 }
 
+// ReadNumStates reads the number of type states that follow the header of
+// a snapshot or delta blob. Call it after ReadHeader.
 func (r *Reader) ReadNumStates() (int32, error) {
 	return hollowenc.ReadVInt(r.r)
 }

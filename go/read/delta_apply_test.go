@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package read_test
 
 import (
@@ -10,59 +12,71 @@ import (
 	"github.com/shadow-technologies/hollow-native/go/write"
 )
 
+// applyGoDelta runs two cycles of one write engine holding movieSchema
+// (with numShards shards, or the default when 0): first adds the first
+// state's records, second the second's. It reads the first state's
+// snapshot, applies the delta between them and returns the result.
+func applyGoDelta(t *testing.T, movieSchema schema.Schema, numShards int32, first, second func(*write.Engine)) read.Engine {
+	t.Helper()
+	e := write.New()
+	var err error
+	if numShards > 0 {
+		err = e.AddTypeWithShards(movieSchema, numShards)
+	} else {
+		err = e.AddType(movieSchema)
+	}
+	if err != nil {
+		t.Fatalf("AddType() error = %v", err)
+	}
+	first(e)
+	var snapshot bytes.Buffer
+	if err := e.WriteSnapshot(&snapshot); err != nil {
+		t.Fatalf("WriteSnapshot() error = %v", err)
+	}
+	e.PrepareForNextCycle()
+	second(e)
+	var delta bytes.Buffer
+	if err := e.WriteDelta(&delta); err != nil {
+		t.Fatalf("WriteDelta() error = %v", err)
+	}
+	engine, err := read.ReadSnapshot(bytes.NewReader(snapshot.Bytes()))
+	if err != nil {
+		t.Fatalf("ReadSnapshot() error = %v", err)
+	}
+	if err := engine.ApplyDelta(bytes.NewReader(delta.Bytes())); err != nil {
+		t.Fatalf("ApplyDelta() error = %v", err)
+	}
+	return engine
+}
+
+func addMovie(t *testing.T, e *write.Engine, r write.Record) {
+	t.Helper()
+	if _, err := e.Add("Movie", r); err != nil {
+		t.Fatalf("Add(%v) error = %v", r, err)
+	}
+}
+
+func addString(t *testing.T, e *write.Engine, s string) write.Ref {
+	t.Helper()
+	o, err := e.AddString(s)
+	if err != nil {
+		t.Fatalf("AddString(%q) error = %v", s, err)
+	}
+	return write.Ref(o)
+}
+
 func TestApplyGoProducedDelta(t *testing.T) {
 	movieSchema := must(schema.Object("Movie", []schema.Field{
 		{Name: "id", Type: schema.Long},
 		{Name: "title", Type: schema.Reference, ReferencedType: "String"},
 		{Name: "rating", Type: schema.Int},
 	}, "id"))
-
-	previous := write.New()
-	if err := previous.AddType(movieSchema); err != nil {
-		t.Fatalf("previous AddType() error = %v", err)
-	}
-	title0, err := previous.AddString("Go title")
-	if err != nil {
-		t.Fatalf("previous AddString() error = %v", err)
-	}
-	if _, err := previous.Add("Movie", write.Record{"id": int64(7), "title": write.Ref(title0), "rating": int32(42)}); err != nil {
-		t.Fatalf("previous Add() error = %v", err)
-	}
-
-	current := write.New()
-	if err := current.AddType(movieSchema); err != nil {
-		t.Fatalf("current AddType() error = %v", err)
-	}
-	curTitle0, err := current.AddString("Go title")
-	if err != nil {
-		t.Fatalf("current AddString() error = %v", err)
-	}
-	curTitle1, err := current.AddString("Delta title")
-	if err != nil {
-		t.Fatalf("current AddString() error = %v", err)
-	}
-	if _, err := current.Add("Movie", write.Record{"id": int64(7), "title": write.Ref(curTitle0), "rating": int32(42)}); err != nil {
-		t.Fatalf("current Add() first error = %v", err)
-	}
-	if _, err := current.Add("Movie", write.Record{"id": int64(8), "title": write.Ref(curTitle1), "rating": int32(84)}); err != nil {
-		t.Fatalf("current Add() second error = %v", err)
-	}
-
-	var snapshot bytes.Buffer
-	if err := previous.WriteSnapshot(&snapshot); err != nil {
-		t.Fatalf("WriteSnapshot() error = %v", err)
-	}
-	engine, err := read.ReadSnapshot(bytes.NewReader(snapshot.Bytes()))
-	if err != nil {
-		t.Fatalf("ReadSnapshot() error = %v", err)
-	}
-	var delta bytes.Buffer
-	if err := current.WriteDeltaFrom(previous, &delta); err != nil {
-		t.Fatalf("WriteDeltaFrom() error = %v", err)
-	}
-	if err := engine.ApplyDelta(bytes.NewReader(delta.Bytes())); err != nil {
-		t.Fatalf("ApplyDelta() error = %v", err)
-	}
+	engine := applyGoDelta(t, movieSchema, 0, func(e *write.Engine) {
+		addMovie(t, e, write.Record{"id": int64(7), "title": addString(t, e, "Go title"), "rating": int32(42)})
+	}, func(e *write.Engine) {
+		addMovie(t, e, write.Record{"id": int64(7), "title": addString(t, e, "Go title"), "rating": int32(42)})
+		addMovie(t, e, write.Record{"id": int64(8), "title": addString(t, e, "Delta title"), "rating": int32(84)})
+	})
 
 	movieType, _ := engine.Type("Movie")
 	id, ok := movieType.Object.ReadLong(1, "id")
@@ -80,47 +94,47 @@ func TestApplyGoProducedDelta(t *testing.T) {
 	}
 }
 
-func TestApplyJavaStyleObjectReplacementDelta(t *testing.T) {
-	previous, current := mutationFixtureEngines(t)
-	var snapshot bytes.Buffer
-	if err := previous.WriteSnapshot(&snapshot); err != nil {
-		t.Fatalf("WriteSnapshot() error = %v", err)
-	}
-	engine, err := read.ReadSnapshot(bytes.NewReader(snapshot.Bytes()))
-	if err != nil {
-		t.Fatalf("ReadSnapshot() error = %v", err)
-	}
-	var delta bytes.Buffer
-	if err := current.WriteDeltaFrom(previous, &delta); err != nil {
-		t.Fatalf("WriteDeltaFrom() error = %v", err)
-	}
-	if err := engine.ApplyDelta(bytes.NewReader(delta.Bytes())); err != nil {
-		t.Fatalf("ApplyDelta() error = %v", err)
-	}
+func TestApplyObjectReplacementDelta(t *testing.T) {
+	movieSchema := must(schema.Object("Movie", []schema.Field{
+		{Name: "id", Type: schema.Long},
+		{Name: "rating", Type: schema.Int},
+	}, "id"))
+	engine := applyGoDelta(t, movieSchema, 0, func(e *write.Engine) {
+		addMovie(t, e, write.Record{"id": int64(7), "rating": int32(42)})
+	}, func(e *write.Engine) {
+		addMovie(t, e, write.Record{"id": int64(70), "rating": int32(420)})
+	})
 	movieType, _ := engine.Type("Movie")
-	rating, ok := movieType.Object.ReadInt(0, "rating")
+	if movieType.Object.IsPopulated(0) {
+		t.Fatalf("Movie[0] still populated after the delta removed it")
+	}
+	rating, ok := movieType.Object.ReadInt(1, "rating")
 	if !ok || rating != 420 {
-		t.Fatalf("Movie[0].rating = %d/%v, want 420/true", rating, ok)
+		t.Fatalf("Movie[1].rating = %d/%v, want 420/true", rating, ok)
 	}
 }
 
 func TestApplyGoProducedShardedObjectDelta(t *testing.T) {
-	previous, current := shardedMutationFixtureEngines(t, 4)
-	var snapshot bytes.Buffer
-	if err := previous.WriteSnapshot(&snapshot); err != nil {
-		t.Fatalf("WriteSnapshot() error = %v", err)
-	}
-	engine, err := read.ReadSnapshot(bytes.NewReader(snapshot.Bytes()))
-	if err != nil {
-		t.Fatalf("ReadSnapshot() error = %v", err)
-	}
-	var delta bytes.Buffer
-	if err := current.WriteDeltaFrom(previous, &delta); err != nil {
-		t.Fatalf("WriteDeltaFrom() error = %v", err)
-	}
-	if err := engine.ApplyDelta(bytes.NewReader(delta.Bytes())); err != nil {
-		t.Fatalf("ApplyDelta() error = %v", err)
-	}
+	movieSchema := must(schema.Object("Movie", []schema.Field{
+		{Name: "id", Type: schema.Long},
+		{Name: "rating", Type: schema.Int},
+	}, "id"))
+	engine := applyGoDelta(t, movieSchema, 4, func(e *write.Engine) {
+		for id := int64(0); id < 8; id++ {
+			addMovie(t, e, write.Record{"id": id, "rating": int32(id * 10)})
+		}
+	}, func(e *write.Engine) {
+		for id := int64(0); id < 9; id++ {
+			if id == 5 {
+				continue
+			}
+			rating := int32(id * 10)
+			if id == 3 {
+				rating = 999
+			}
+			addMovie(t, e, write.Record{"id": id, "rating": rating})
+		}
+	})
 	typ, _ := engine.Type("Movie")
 	if typ.NumShards != 4 {
 		t.Fatalf("Movie NumShards = %d, want 4", typ.NumShards)
@@ -148,69 +162,6 @@ func TestApplyGoProducedShardedObjectDelta(t *testing.T) {
 	if !ok || rating != 80 {
 		t.Fatalf("Movie[id=8].rating = %d/%v, want 80/true", rating, ok)
 	}
-}
-
-func mutationFixtureEngines(t *testing.T) (*write.Engine, *write.Engine) {
-	t.Helper()
-	movieSchema := must(schema.Object("Movie", []schema.Field{
-		{Name: "id", Type: schema.Long},
-		{Name: "rating", Type: schema.Int},
-	}, "id"))
-	previous := write.New()
-	if err := previous.AddType(movieSchema); err != nil {
-		t.Fatalf("previous AddType() error = %v", err)
-	}
-	if _, err := previous.Add("Movie", write.Record{"id": int64(7), "rating": int32(42)}); err != nil {
-		t.Fatalf("previous Add() error = %v", err)
-	}
-	current := write.New()
-	if err := current.AddType(movieSchema); err != nil {
-		t.Fatalf("current AddType() error = %v", err)
-	}
-	if _, err := current.Add("Movie", write.Record{"id": int64(70), "rating": int32(420)}); err != nil {
-		t.Fatalf("current Add() error = %v", err)
-	}
-	return previous, current
-}
-
-func shardedMutationFixtureEngines(t *testing.T, numShards int32) (*write.Engine, *write.Engine) {
-	t.Helper()
-	movieSchema := must(schema.Object("Movie", []schema.Field{
-		{Name: "id", Type: schema.Long},
-		{Name: "rating", Type: schema.Int},
-	}, "id"))
-	previous := write.New()
-	if err := previous.AddTypeWithShards(movieSchema, numShards); err != nil {
-		t.Fatalf("previous AddTypeWithShards() error = %v", err)
-	}
-	for id := int64(0); id < 8; id++ {
-		if _, err := previous.Add("Movie", write.Record{
-			"id":     id,
-			"rating": int32(id * 10),
-		}); err != nil {
-			t.Fatalf("previous Add(id=%d) error = %v", id, err)
-		}
-	}
-	current := write.New()
-	if err := current.AddTypeWithShards(movieSchema, numShards); err != nil {
-		t.Fatalf("current AddTypeWithShards() error = %v", err)
-	}
-	for id := int64(0); id < 9; id++ {
-		if id == 5 {
-			continue
-		}
-		rating := int32(id * 10)
-		if id == 3 {
-			rating = 999
-		}
-		if _, err := current.Add("Movie", write.Record{
-			"id":     id,
-			"rating": rating,
-		}); err != nil {
-			t.Fatalf("current Add(id=%d) error = %v", id, err)
-		}
-	}
-	return previous, current
 }
 
 func must(s schema.Schema, err error) schema.Schema {

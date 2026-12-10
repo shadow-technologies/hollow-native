@@ -1,0 +1,16 @@
+Movie: removed [2], added [3 4], modified []
+--
+{"_ordinal":5,"_type":"Movie","actors":[{"_ordinal":1,"_type":"Actor","actorId":102,"actorName":"Laurence Fishburne"},{"_ordinal":4,"_type":"Actor","actorId":105,"actorName":"Sam Neill"}],"id":6,"releaseYear":1997,"title":"Event Horizon"}
+--
+Movie 5
+SetOfActor 1
+Actor 1
+Actor 4
+--
+Movie @PrimaryKey(id) {
+	long id;
+	string title;
+	int releaseYear;
+	SetOfActor actors;
+}
+movie 6: actors set true, 0 actors

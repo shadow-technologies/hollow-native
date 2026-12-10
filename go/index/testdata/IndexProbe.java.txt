@@ -1,0 +1,168 @@
+import com.netflix.hollow.core.index.HollowHashIndex;
+import com.netflix.hollow.core.index.HollowHashIndexResult;
+import com.netflix.hollow.core.index.HollowPrimaryKeyIndex;
+import com.netflix.hollow.core.read.engine.HollowBlobReader;
+import com.netflix.hollow.core.read.engine.HollowReadStateEngine;
+import com.netflix.hollow.core.read.iterator.HollowOrdinalIterator;
+import java.io.*;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+
+public class IndexProbe {
+    public static void main(String[] args) throws Exception {
+        Path dir = Paths.get(args[0]);
+        HollowReadStateEngine engine = new HollowReadStateEngine();
+        try (InputStream is = new BufferedInputStream(Files.newInputStream(dir.resolve("snapshot.bin")))) {
+            new HollowBlobReader(engine).readSnapshot(is);
+        }
+        StringBuilder out = new StringBuilder();
+        HollowPrimaryKeyIndex pk = null;
+        HollowHashIndex hash = null;
+        for (String ln : Files.readAllLines(dir.resolve("queries.txt"), StandardCharsets.UTF_8)) {
+            ln = ln.trim();
+            if (ln.isEmpty()) continue;
+            String[] parts = ln.split(" ");
+            switch (parts[0]) {
+                case "pk":
+                case "pkrk": {
+                    pk = null; hash = null;
+                    HollowPrimaryKeyIndex idx;
+                    try {
+                        idx = new HollowPrimaryKeyIndex(engine, parts[1], parts[2].replace("<empty>", "").split(",", -1));
+                        idx.containsDuplicates(); // forces use; throws if uninitialized
+                    } catch (Throwable e) {
+                        out.append(ln).append(" -> index error ").append(e.getClass().getSimpleName()).append('\n');
+                        continue;
+                    }
+                    if (parts[0].equals("pkrk")) {
+                        int o = Integer.parseInt(parts[3]);
+                        try {
+                            if (!engine.getTypeState(parts[1]).getPopulatedOrdinals().get(o)) {
+                                out.append(ln).append(" -> none\n");
+                            } else {
+                                out.append(ln).append(" -> ").append(formatKey(idx.getRecordKey(o))).append('\n');
+                            }
+                        } catch (Throwable e) {
+                            out.append(ln).append(" -> error ").append(e.getClass().getSimpleName()).append('\n');
+                        }
+                        continue;
+                    }
+                    pk = idx;
+                    out.append(ln).append(" -> index ok\n");
+                    break;
+                }
+                case "hash": {
+                    pk = null; hash = null;
+                    String sel = parts[2].equals("<root>") ? "" : parts[2];
+                    String[] match = parts.length > 3 ? parts[3].split(",", -1) : new String[] {""};
+                    try {
+                        hash = new HollowHashIndex(engine, parts[1], sel, match);
+                        hash.findMatches(new Object[match.length]); // throws if uninitialized
+                    } catch (IllegalArgumentException e) {
+                        // findMatches(null...) is expected to refuse
+                        if (hash == null) {
+                            out.append(ln).append(" -> index error ").append(e.getClass().getSimpleName()).append('\n');
+                            continue;
+                        }
+                    } catch (Throwable e) {
+                        hash = null;
+                        out.append(ln).append(" -> index error ").append(e.getClass().getSimpleName()).append('\n');
+                        continue;
+                    }
+                    out.append(ln).append(" -> index ok\n");
+                    break;
+                }
+                case "key": {
+                    Object[] vals = new Object[parts.length - 1];
+                    for (int i = 1; i < parts.length; i++) vals[i - 1] = parse(parts[i]);
+                    if (pk != null) {
+                        try {
+                            int o;
+                            switch (vals.length) {
+                                case 1: o = pk.getMatchingOrdinal(vals[0]); break;
+                                case 2: o = pk.getMatchingOrdinal(vals[0], vals[1]); break;
+                                case 3: o = pk.getMatchingOrdinal(vals[0], vals[1], vals[2]); break;
+                                default: o = pk.getMatchingOrdinal(vals);
+                            }
+                            out.append(ln).append(" -> ").append(o).append('\n');
+                        } catch (Throwable e) {
+                            out.append(ln).append(" -> error ").append(e.getClass().getSimpleName()).append('\n');
+                        }
+                    } else if (hash != null) {
+                        try {
+                            HollowHashIndexResult r = hash.findMatches(vals);
+                            List<Integer> l = new ArrayList<>();
+                            if (r != null) {
+                                HollowOrdinalIterator it = r.iterator();
+                                for (int o = it.next(); o != HollowOrdinalIterator.NO_MORE_ORDINALS; o = it.next()) l.add(o);
+                            }
+                            Collections.sort(l);
+                            StringBuilder sb = new StringBuilder();
+                            for (int i = 0; i < l.size(); i++) sb.append(i > 0 ? "," : "").append(l.get(i));
+                            out.append(ln).append(" -> [").append(sb).append("]\n");
+                        } catch (Throwable e) {
+                            out.append(ln).append(" -> error ").append(e.getClass().getSimpleName()).append('\n');
+                        }
+                    } else {
+                        out.append(ln).append(" -> no index\n");
+                    }
+                    break;
+                }
+                case "dups": {
+                    if (pk == null) { out.append("dups -> no index\n"); break; }
+                    List<String> lines = new ArrayList<>();
+                    for (HollowPrimaryKeyIndex.DuplicateKeyInfo d : pk.getDuplicateKeys(Integer.MAX_VALUE)) {
+                        lines.add("dup " + d.getCount() + " " + formatKey(d.getKey()));
+                    }
+                    Collections.sort(lines);
+                    out.append("dups -> ").append(pk.containsDuplicates()).append(' ').append(String.join(" | ", lines)).append('\n');
+                    break;
+                }
+            }
+        }
+        Files.write(dir.resolve("java.out"), out.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    static Object parse(String s) throws Exception {
+        if (s.equals("null")) return null;
+        int c = s.indexOf(':');
+        String kind = s.substring(0, c), v = s.substring(c + 1);
+        switch (kind) {
+            case "int": return Integer.parseInt(v);
+            case "long": return Long.parseLong(v);
+            case "float": return Float.intBitsToFloat((int) Long.parseLong(v, 16));
+            case "double": return Double.longBitsToDouble(Long.parseUnsignedLong(v, 16));
+            case "bool": return Boolean.parseBoolean(v);
+            case "string": return URLDecoder.decode(v, "UTF-8");
+            case "bytes": {
+                byte[] b = new byte[v.length() / 2];
+                for (int i = 0; i < b.length; i++) b[i] = (byte) Integer.parseInt(v.substring(2 * i, 2 * i + 2), 16);
+                return b;
+            }
+        }
+        throw new IllegalArgumentException(s);
+    }
+
+    static String formatKey(Object[] key) throws Exception {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < key.length; i++) {
+            if (i > 0) sb.append(' ');
+            Object v = key[i];
+            if (v == null) sb.append("null");
+            else if (v instanceof Integer) sb.append("int:").append(v);
+            else if (v instanceof Long) sb.append("long:").append(v);
+            else if (v instanceof Float) sb.append(String.format("float:%08x", Float.floatToRawIntBits((Float) v)));
+            else if (v instanceof Double) sb.append(String.format("double:%016x", Double.doubleToRawLongBits((Double) v)));
+            else if (v instanceof Boolean) sb.append("bool:").append(v);
+            else if (v instanceof String) sb.append("string:").append(URLEncoder.encode((String) v, "UTF-8"));
+            else if (v instanceof byte[]) {
+                sb.append("bytes:");
+                for (byte b : (byte[]) v) sb.append(String.format("%02x", b));
+            } else sb.append("?").append(v.getClass().getSimpleName());
+        }
+        return sb.toString();
+    }
+}

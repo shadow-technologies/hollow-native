@@ -1,0 +1,5 @@
+MovieRecord @PrimaryKey(id) {
+	long id;
+	string title;
+	int releaseYear;
+}

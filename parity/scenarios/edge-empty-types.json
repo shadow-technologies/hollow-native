@@ -1,0 +1,18 @@
+{
+  "name": "edge-empty-types",
+  "schema": "Holder @PrimaryKey(id) {\n    long id;\n    String name;\n    SetOfString labels;\n    MapOfStringToUnused extras;\n}\nString {\n    string value;\n}\nUnused {\n    int value;\n}\nSetOfString Set<String> @HashKey(value);\nMapOfStringToUnused Map<String,Unused> @HashKey(value);\n",
+  "cycles": [
+    {"version": 1, "records": []},
+    {"version": 2, "records": [
+      {"type": "Holder", "data": {"id": 1}},
+      {"type": "Holder", "data": {"id": 2, "labels": []}}
+    ]},
+    {"version": 3, "records": [
+      {"type": "Holder", "data": {"id": 1, "name": {"value": "now named"}, "labels": [{"value": "x"}], "extras": []}}
+    ]},
+    {"version": 4, "records": []},
+    {"version": 5, "records": [
+      {"type": "Holder", "data": {"id": 9, "name": {"value": "back"}, "extras": [[{"value": "k"}, {"value": 7}]]}}
+    ]}
+  ]
+}

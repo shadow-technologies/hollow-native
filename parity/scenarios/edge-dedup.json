@@ -1,0 +1,23 @@
+{
+  "name": "edge-dedup",
+  "schema": "Movie @PrimaryKey(id) {\n    long id;\n    String title;\n    ListOfString tags;\n}\nString {\n    string value;\n}\nListOfString List<String>;\n",
+  "cycles": [
+    {"version": 1, "records": [
+      {"type": "Movie", "data": {"id": 1, "title": {"value": "same"}, "tags": [{"value": "a"}, {"value": "a"}, {"value": "b"}]}},
+      {"type": "Movie", "data": {"id": 1, "title": {"value": "same"}, "tags": [{"value": "a"}, {"value": "a"}, {"value": "b"}]}},
+      {"type": "Movie", "data": {"id": 2, "title": {"value": "same"}, "tags": [{"value": "a"}, {"value": "a"}, {"value": "b"}]}},
+      {"type": "Movie", "data": {"id": 3, "title": {"value": "other"}, "tags": []}},
+      {"type": "Movie", "data": {"id": 4, "tags": []}}
+    ]},
+    {"version": 2, "records": [
+      {"type": "Movie", "data": {"id": 2, "title": {"value": "same"}, "tags": [{"value": "a"}, {"value": "a"}, {"value": "b"}]}},
+      {"type": "Movie", "data": {"id": 1, "title": {"value": "same"}, "tags": [{"value": "a"}, {"value": "a"}, {"value": "b"}]}},
+      {"type": "Movie", "data": {"id": 5, "title": {"value": "same"}, "tags": [{"value": "b"}, {"value": "a"}]}},
+      {"type": "Movie", "data": {"id": 5, "title": {"value": "same"}, "tags": [{"value": "b"}, {"value": "a"}]}}
+    ]},
+    {"version": 3, "records": [
+      {"type": "Movie", "data": {"id": 3, "title": {"value": "other"}, "tags": []}},
+      {"type": "Movie", "data": {"id": 1, "title": {"value": "same"}, "tags": [{"value": "a"}, {"value": "a"}, {"value": "b"}]}}
+    ]}
+  ]
+}

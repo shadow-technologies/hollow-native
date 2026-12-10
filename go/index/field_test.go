@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package index
 
 import (
@@ -8,7 +10,7 @@ import (
 	"github.com/shadow-technologies/hollow-native/go/read"
 )
 
-func TestFieldIndexFindsJavaFixtureMatches(t *testing.T) {
+func TestHashIndexSelectingMatchesFindsJavaFixtureMatches(t *testing.T) {
 	f, err := os.Open(filepath.Join("..", "testdata", "java-fixtures", "blobs", "snapshot-1.bin"))
 	if err != nil {
 		t.Fatalf("open Java snapshot fixture: %v", err)
@@ -18,17 +20,17 @@ func TestFieldIndexFindsJavaFixtureMatches(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadSnapshot() error = %v", err)
 	}
-	idx, err := NewFieldIndex(engine, "MovieRecord", "rating")
+	idx, err := NewHashIndex(engine, "MovieRecord", "", "rating")
 	if err != nil {
-		t.Fatalf("NewFieldIndex() error = %v", err)
+		t.Fatalf("NewHashIndex() error = %v", err)
 	}
-	got := idx.Find(int32(200))
+	got := idx.FindOrdinals(int32(200))
 	if len(got) != 1 || got[0] != 1 {
 		t.Fatalf("Find(200) = %v, want [1]", got)
 	}
 }
 
-func TestFieldIndexFindsNestedReferencePath(t *testing.T) {
+func TestHashIndexSelectingMatchesFindsNestedReferencePath(t *testing.T) {
 	f, err := os.Open(filepath.Join("..", "testdata", "java-fixtures", "blobs", "snapshot-1.bin"))
 	if err != nil {
 		t.Fatalf("open Java snapshot fixture: %v", err)
@@ -38,11 +40,11 @@ func TestFieldIndexFindsNestedReferencePath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadSnapshot() error = %v", err)
 	}
-	idx, err := NewFieldIndex(engine, "MovieRecord", "title.value")
+	idx, err := NewHashIndex(engine, "MovieRecord", "", "title.value")
 	if err != nil {
-		t.Fatalf("NewFieldIndex() error = %v", err)
+		t.Fatalf("NewHashIndex() error = %v", err)
 	}
-	got := idx.Find("Second")
+	got := idx.FindOrdinals("Second")
 	if len(got) != 1 || got[0] != 1 {
 		t.Fatalf("Find(Second) = %v, want [1]", got)
 	}

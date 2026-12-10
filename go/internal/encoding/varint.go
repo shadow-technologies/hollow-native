@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package encoding
 
 import (
@@ -109,21 +111,4 @@ func ReadVLong(r io.ByteReader) (int64, error) {
 		value |= int64(b & 0x7f)
 	}
 	return value, nil
-}
-
-func SizeOfVInt(value int32) int {
-	switch {
-	case value < 0:
-		return 5
-	case value < 0x80:
-		return 1
-	case value < 0x4000:
-		return 2
-	case value < 0x200000:
-		return 3
-	case value < 0x10000000:
-		return 4
-	default:
-		return 5
-	}
 }

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package stringifier
 
 import (
@@ -9,6 +11,13 @@ import (
 	"github.com/shadow-technologies/hollow-native/go/schema"
 )
 
+// ObjectJSON renders the record at ordinal of the object type typeName, with
+// the records it references, as a JSON object. Each object carries its type
+// and ordinal in the members "_type" and "_ordinal" and a member per field;
+// a list or set is an array, a map an array of {"key": ..., "value": ...}
+// objects, and null is null. It returns an error if engine has no object
+// type typeName, and json.Marshal's error for a value JSON cannot hold (a
+// NaN or infinite FLOAT or DOUBLE).
 func ObjectJSON(engine read.Engine, typeName string, ordinal int32) (string, error) {
 	typ, ok := engine.Type(typeName)
 	if !ok || typ.Object == nil {
@@ -78,6 +87,19 @@ func fieldJSON(engine read.Engine, obj *read.ObjectState, ordinal int32, field s
 			return nil
 		}
 		return v
+	case schema.Bytes:
+		v, ok := obj.ReadBytes(ordinal, field.Name)
+		if !ok {
+			return nil
+		}
+		// An array of the signed byte values, as Java's
+		// HollowRecordJsonStringifier writes (Arrays.toString); a []byte
+		// would marshal as base64.
+		signed := make([]int8, len(v))
+		for i, c := range v {
+			signed[i] = int8(c)
+		}
+		return signed
 	default:
 		return nil
 	}

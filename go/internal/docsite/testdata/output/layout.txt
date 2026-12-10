@@ -1,0 +1,5 @@
+id: 4 bits
+title: 7 bits
+releaseYear: 12 bits
+actors: 2 bits
+record: 25 bits

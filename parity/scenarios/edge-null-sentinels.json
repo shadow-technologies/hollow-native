@@ -1,0 +1,19 @@
+{
+  "name": "edge-null-sentinels",
+  "schema": "Sentinel @PrimaryKey(id) {\n    long id;\n    int i;\n    long l;\n    float f;\n    double d;\n    boolean b;\n    string s;\n    bytes y;\n}\n",
+  "cycles": [
+    {"version": 1, "records": [
+      {"type": "Sentinel", "data": {"id": 1, "i": -2147483648, "l": -9223372036854775808, "f": 0.0, "d": 0.0, "b": false, "s": "", "y": ""}},
+      {"type": "Sentinel", "data": {"id": 2, "i": -2147483647, "l": -9223372036854775807, "f": -0.0, "d": -0.0, "b": true, "s": "\u0000", "y": "00"}},
+      {"type": "Sentinel", "data": {"id": 3, "i": 2147483647, "l": 9223372036854775807, "f": 3.4028235e+38, "d": 1.7976931348623157e+308}},
+      {"type": "Sentinel", "data": {"id": 4}},
+      {"type": "Sentinel", "data": {"id": 5, "i": 0, "l": 0, "f": 1e-45, "d": 5e-324, "s": "😀", "y": "ff"}}
+    ]},
+    {"version": 2, "records": [
+      {"type": "Sentinel", "data": {"id": 1}},
+      {"type": "Sentinel", "data": {"id": 2, "i": -2147483648, "l": -9223372036854775808}},
+      {"type": "Sentinel", "data": {"id": 4, "i": 1, "l": 1, "f": 1.0, "d": 1.0, "b": true, "s": "x", "y": "01"}},
+      {"type": "Sentinel", "data": {"id": 6, "f": "Infinity", "d": "-Infinity"}}
+    ]}
+  ]
+}

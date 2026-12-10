@@ -10,3 +10,9 @@ Cargo.lock
 .cursor/
 .idea/
 .vscode/
+# Parity suite build outputs and reports
+parity/build/
+
+# Documentation site build output, and Zensical's build cache
+site/
+.cache/

@@ -1,193 +1,217 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package producer
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"reflect"
-	"sort"
-	"strings"
+	"sync/atomic"
+	"time"
 
+	"github.com/shadow-technologies/hollow-native/go/consumer"
+	"github.com/shadow-technologies/hollow-native/go/read"
 	"github.com/shadow-technologies/hollow-native/go/schema"
 	"github.com/shadow-technologies/hollow-native/go/write"
 )
 
+// Incremental is a producer fed with changes rather than complete states
+// (Java's HollowProducer.Incremental). Each cycle carries every record of
+// the previous state over; the records the cycle's changes name, by type
+// and primary key, are removed together with everything they reference
+// that no other record references, and the added and modified records are
+// added with everything they reference.
+//
+// The types changed must be object types with a primary key. An
+// Incremental is safe to call from several goroutines; cycles take turns.
 type Incremental struct {
-	producer     *Producer
-	objectSchema schema.Schema
-	keyFields    []string
-	records      map[string]write.Record
-	dirty        bool
+	p *Producer
 }
 
-func NewIncremental(producer *Producer, objectSchema schema.Schema, keyField string) (*Incremental, error) {
-	if producer == nil {
-		return nil, fmt.Errorf("producer is required")
-	}
-	if objectSchema.Kind != schema.ObjectKind {
-		return nil, fmt.Errorf("incremental producer requires an object schema")
-	}
-	if keyField == "" {
-		return nil, fmt.Errorf("primary key field is required")
-	}
-	if !objectSchemaHasField(objectSchema, keyField) {
-		return nil, fmt.Errorf("primary key field %s not found in schema %s", keyField, objectSchema.Name)
-	}
-	return &Incremental{producer: producer, objectSchema: objectSchema, keyFields: []string{keyField}, records: map[string]write.Record{}}, nil
-}
-
-func NewIncrementalWithPrimaryKey(producer *Producer, objectSchema schema.Schema) (*Incremental, error) {
-	if len(objectSchema.PrimaryKey) == 0 {
-		return nil, fmt.Errorf("object schema %s has no primary key", objectSchema.Name)
-	}
-	for _, keyField := range objectSchema.PrimaryKey {
-		if !objectSchemaHasField(objectSchema, keyField) {
-			return nil, fmt.Errorf("primary key field %s not found in schema %s", keyField, objectSchema.Name)
-		}
-	}
-	return &Incremental{
-		producer:     producer,
-		objectSchema: objectSchema,
-		keyFields:    append([]string(nil), objectSchema.PrimaryKey...),
-		records:      map[string]write.Record{},
-	}, nil
-}
-
-func (p *Incremental) AddOrModify(record write.Record) error {
-	key, err := p.keyForRecord(record)
+// NewIncremental returns an incremental producer publishing through
+// publisher. It takes the same options as New.
+func NewIncremental(publisher Publisher, opts ...Option) (*Incremental, error) {
+	p, err := New(publisher, opts...)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if existing, ok := p.records[key]; ok && recordsEqual(existing, record) {
-		return nil
-	}
-	p.records[key] = record
-	p.dirty = true
-	return nil
+	return &Incremental{p: p}, nil
 }
 
-func (p *Incremental) AddIfAbsent(record write.Record) (bool, error) {
-	key, err := p.keyForRecord(record)
-	if err != nil {
-		return false, err
-	}
-	if _, ok := p.records[key]; ok {
-		return false, nil
-	}
-	p.records[key] = record
-	p.dirty = true
-	return true, nil
+// WriteEngine returns the producer's write engine.
+func (inc *Incremental) WriteEngine() *write.Engine { return inc.p.WriteEngine() }
+
+// InitializeDataModel registers the types of the data model.
+func (inc *Incremental) InitializeDataModel(schemas ...schema.Schema) error {
+	return inc.p.InitializeDataModel(schemas...)
 }
 
-func (p *Incremental) Modify(record write.Record) error {
-	key, err := p.keyForRecord(record)
-	if err != nil {
-		return err
-	}
-	if _, ok := p.records[key]; !ok {
-		return fmt.Errorf("record with primary key %v does not exist", p.primaryKeyValues(record))
-	}
-	if recordsEqual(p.records[key], record) {
-		return nil
-	}
-	p.records[key] = record
-	p.dirty = true
-	return nil
+// InitializeDataModelFromStructs registers the types the given structs map
+// to.
+func (inc *Incremental) InitializeDataModelFromStructs(prototypes ...any) error {
+	return inc.p.InitializeDataModelFromStructs(prototypes...)
 }
 
-func (p *Incremental) Delete(key any) {
-	_ = p.DeleteByKey(key)
+// Restore continues the delta chain of a published version, loaded from a
+// blob store; see Producer.Restore.
+func (inc *Incremental) Restore(ctx context.Context, version int64, retriever consumer.BlobRetriever) error {
+	return inc.p.Restore(ctx, version, retriever)
 }
 
-func (p *Incremental) DeleteByKey(values ...any) error {
-	key, err := p.keyForValues(values...)
-	if err != nil {
-		return err
-	}
-	if _, ok := p.records[key]; ok {
-		delete(p.records, key)
-		p.dirty = true
-	}
-	return nil
+// RestoreState continues the delta chain of a published state the caller
+// loaded; see Producer.RestoreState.
+func (inc *Incremental) RestoreState(version int64, state *read.Engine) error {
+	return inc.p.RestoreState(version, state)
 }
 
-func (p *Incremental) DeleteRecord(record write.Record) error {
-	key, err := p.keyForRecord(record)
-	if err != nil {
-		return err
-	}
-	if _, ok := p.records[key]; ok {
-		delete(p.records, key)
-		p.dirty = true
-	}
-	return nil
-}
+// AddListener adds a listener; see Producer.AddListener.
+func (inc *Incremental) AddListener(listener any) error { return inc.p.AddListener(listener) }
 
-func (p *Incremental) RunCycle(ctx context.Context, version int64) error {
-	if !p.dirty {
-		return nil
+// RemoveListener removes a listener added before; see
+// [Producer.RemoveListener].
+func (inc *Incremental) RemoveListener(listener any) { inc.p.RemoveListener(listener) }
+
+// ReadState returns the state of the last announced (or restored) version.
+func (inc *Incremental) ReadState() *ReadState { return inc.p.ReadState() }
+
+// LastVersion returns the version of the last successful cycle that
+// published, or the restored version, or VersionNone.
+func (inc *Incremental) LastVersion() int64 { return inc.p.LastVersion() }
+
+// Metrics returns the producer's metrics.
+func (inc *Incremental) Metrics() Metrics { return inc.p.Metrics() }
+
+// RunIncrementalCycle runs a cycle whose changes populate makes
+// (runIncrementalCycle). A cycle without changes, or whose changes leave
+// the state as it was, publishes nothing. It returns the version of the
+// last successful cycle that published.
+func (inc *Incremental) RunIncrementalCycle(ctx context.Context, populate func(*IncrementalWriteState) error) (int64, error) {
+	if populate == nil {
+		return VersionNone, errors.New("producer: populate callback is required")
 	}
-	keys := make([]string, 0, len(p.records))
-	for key := range p.records {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	if err := p.producer.RunSnapshotCycle(ctx, version, func(engine *write.Engine) error {
-		if err := engine.AddType(p.objectSchema); err != nil {
+	p := inc.p
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.runCycle(ctx, func(ls listeners, s *WriteState) error {
+		m, err := incrementalPopulate(ls, s, populate)
+		if err != nil {
 			return err
 		}
-		for _, key := range keys {
-			if _, err := engine.Add(p.objectSchema.Name, p.records[key]); err != nil {
-				return err
-			}
+		var prior *read.Engine
+		if s.prior != nil {
+			prior = s.prior.Engine
 		}
-		return nil
-	}); err != nil {
+		return s.engine.ApplyMutationsWithPriorState(m, prior)
+	})
+}
+
+// incrementalPopulate collects a cycle's changes: the incremental populate
+// stage, a sub-stage of the populate stage.
+func incrementalPopulate(ls listeners, s *WriteState, populate func(*IncrementalWriteState) error) (_ *write.Mutations, err error) {
+	ls.fire(func(l any) {
+		if il, ok := l.(IncrementalPopulateListener); ok {
+			il.OnIncrementalPopulateStart(s.version)
+		}
+	})
+	start := time.Now()
+	m := s.engine.NewMutations()
+	state := &IncrementalWriteState{engine: s.engine, mutations: m, version: s.version}
+	defer func() {
+		state.closed.Store(true)
+		status := IncrementalPopulateStatus{Status: Status{Version: s.version, Err: err, Elapsed: time.Since(start)}}
+		status.Removed, status.AddedOrModified = m.Counts()
+		ls.fire(func(l any) {
+			if il, ok := l.(IncrementalPopulateListener); ok {
+				il.OnIncrementalPopulateComplete(status)
+			}
+		})
+	}()
+	if err := populate(state); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// IncrementalWriteState collects the changes of an incremental cycle
+// (HollowProducer.Incremental.IncrementalWriteState). A record is given
+// either as a struct, mapped as write.AddStruct maps it, or as a
+// *write.FlatRecord. Changes are keyed by type and primary key; a later
+// change to a key replaces an earlier one, except AddIfAbsent.
+//
+// It is safe for concurrent use, and must not be used after the populate
+// callback returns.
+type IncrementalWriteState struct {
+	engine    *write.Engine
+	mutations *write.Mutations
+	version   int64
+	closed    atomic.Bool
+}
+
+// ErrWriteStateClosed is returned when an IncrementalWriteState is used
+// after its cycle's populate callback returned.
+var ErrWriteStateClosed = errors.New("producer: write state used after the incremental populate stage of its cycle")
+
+// Version returns the version the cycle produces.
+func (s *IncrementalWriteState) Version() int64 { return s.version }
+
+// Engine returns the write engine, for building flat records
+// (write.NewFlatRecordWriter) against its data model.
+func (s *IncrementalWriteState) Engine() *write.Engine { return s.engine }
+
+// AddOrModify adds a record, replacing the record with the same primary key
+// (and whatever only it referenced).
+func (s *IncrementalWriteState) AddOrModify(record any) error {
+	f, err := s.flat(record)
+	if err != nil {
 		return err
 	}
-	p.dirty = false
-	return nil
+	return s.mutations.AddOrModify(f)
 }
 
-func (p *Incremental) keyForRecord(record write.Record) (string, error) {
-	values := make([]any, len(p.keyFields))
-	for idx, field := range p.keyFields {
-		value, ok := record[field]
-		if !ok {
-			return "", fmt.Errorf("record missing primary key field %s", field)
+// AddIfAbsent adds a record unless the previous state has one with the same
+// primary key, or this cycle already changed that key.
+func (s *IncrementalWriteState) AddIfAbsent(record any) error {
+	f, err := s.flat(record)
+	if err != nil {
+		return err
+	}
+	return s.mutations.AddIfAbsent(f)
+}
+
+// Delete removes the record with the same primary key as record.
+func (s *IncrementalWriteState) Delete(record any) error {
+	f, err := s.flat(record)
+	if err != nil {
+		return err
+	}
+	return s.mutations.DeleteRecord(f)
+}
+
+// DeleteKey removes the record with the given type and primary key values.
+// Deleting a key the previous state does not have does nothing.
+func (s *IncrementalWriteState) DeleteKey(key write.RecordKey) error {
+	if s.closed.Load() {
+		return ErrWriteStateClosed
+	}
+	return s.mutations.Delete(key)
+}
+
+func (s *IncrementalWriteState) flat(record any) (*write.FlatRecord, error) {
+	if s.closed.Load() {
+		return nil, ErrWriteStateClosed
+	}
+	switch r := record.(type) {
+	case *write.FlatRecord:
+		if r == nil {
+			return nil, errors.New("producer: nil flat record")
 		}
-		values[idx] = value
+		return r, nil
+	case nil:
+		return nil, errors.New("producer: nil record")
 	}
-	return p.keyForValues(values...)
-}
-
-func (p *Incremental) keyForValues(values ...any) (string, error) {
-	if len(values) != len(p.keyFields) {
-		return "", fmt.Errorf("expected %d primary key values, got %d", len(p.keyFields), len(values))
+	f, err := write.FlatRecordFromStruct(s.engine, record)
+	if err != nil {
+		return nil, fmt.Errorf("producer: %w", err)
 	}
-	parts := make([]string, len(values))
-	for idx, value := range values {
-		parts[idx] = fmt.Sprint(value)
-	}
-	return strings.Join(parts, "\x00"), nil
-}
-
-func objectSchemaHasField(objectSchema schema.Schema, fieldName string) bool {
-	for _, field := range objectSchema.Fields {
-		if field.Name == fieldName {
-			return true
-		}
-	}
-	return false
-}
-
-func (p *Incremental) primaryKeyValues(record write.Record) []any {
-	values := make([]any, len(p.keyFields))
-	for idx, field := range p.keyFields {
-		values[idx] = record[field]
-	}
-	return values
-}
-
-func recordsEqual(a, b write.Record) bool {
-	return reflect.DeepEqual(a, b)
+	return f, nil
 }

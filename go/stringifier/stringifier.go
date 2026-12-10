@@ -1,14 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package stringifier
 
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/shadow-technologies/hollow-native/go/read"
 	"github.com/shadow-technologies/hollow-native/go/schema"
 )
 
+// Object renders the record at ordinal of the object type typeName, with
+// the records it references, on one line (see the package documentation for
+// the format). It returns an error if engine has no object type typeName. An
+// ordinal that holds no record renders with every field null.
 func Object(engine read.Engine, typeName string, ordinal int32) (string, error) {
 	typ, ok := engine.Type(typeName)
 	if !ok || typ.Object == nil {
@@ -94,9 +101,29 @@ func fieldValue(engine read.Engine, obj *read.ObjectState, ordinal int32, field 
 			return "null"
 		}
 		return fmt.Sprintf("%q", v)
+	case schema.Bytes:
+		v, ok := obj.ReadBytes(ordinal, field.Name)
+		if !ok {
+			return "null"
+		}
+		return bytesText(v)
 	default:
 		return "<unsupported>"
 	}
+}
+
+// bytesText renders a BYTES value as Java's Arrays.toString(byte[]) does:
+// the signed values of the bytes, "[1, 2, -3]".
+func bytesText(v []byte) string {
+	b := make([]byte, 0, 2+5*len(v))
+	b = append(b, '[')
+	for i, c := range v {
+		if i > 0 {
+			b = append(b, ", "...)
+		}
+		b = strconv.AppendInt(b, int64(int8(c)), 10)
+	}
+	return string(append(b, ']'))
 }
 
 func list(engine read.Engine, typ read.TypeState, ordinal int32) string {

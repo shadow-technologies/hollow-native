@@ -1,0 +1,127 @@
+String {
+	string value;
+}
+Integer {
+	int value;
+}
+Measurement {
+	int count;
+	long total;
+	float ratio;
+	double precise;
+	boolean valid;
+	String label;
+	string code;
+	bytes payload;
+	Integer optional;
+	int inlined;
+	Integer counted;
+}
+--
+AwardName {
+	string value;
+}
+Award {
+	AwardName name;
+	long movieId;
+	long actorId;
+}
+--
+String {
+	string value;
+}
+Genre {
+	String name;
+}
+Tag {
+	string value;
+}
+SetOfString Set<Tag> @HashKey(value);
+Region {
+	string value;
+}
+Rating {
+	int value;
+}
+MapOfStringToInteger Map<Region,Rating> @HashKey(value);
+Season {
+	int number;
+	int episodes;
+}
+ListOfSeason List<Season>;
+Show @PrimaryKey(id) {
+	long id;
+	Genre category;
+	SetOfString tags;
+	MapOfStringToInteger ratings;
+	ListOfSeason seasons;
+}
+--
+ProductionCompany {
+	string name;
+}
+--
+String {
+	string value;
+}
+Genre {
+	String name;
+}
+Tag {
+	string value;
+}
+SetOfString Set<Tag> @HashKey(value);
+Region {
+	string value;
+}
+Rating {
+	int value;
+}
+MapOfStringToInteger Map<Region,Rating> @HashKey(value);
+Season {
+	int number;
+	int episodes;
+}
+ListOfSeason List<Season>;
+Show @PrimaryKey(id) {
+	long id;
+	Genre category;
+	SetOfString tags;
+	MapOfStringToInteger ratings;
+	ListOfSeason seasons;
+}
+ShowRating @PrimaryKey(show, country) {
+	Show show;
+	String country;
+	String value;
+}
+--
+MaturityRating {
+	string _name;
+}
+Date {
+	long value;
+}
+Episode @PrimaryKey(showId, number) {
+	long showId;
+	int number;
+	MaturityRating rating;
+	Date airDate;
+}
+--
+Actor @PrimaryKey(actorId) {
+	long actorId;
+	string actorName;
+}
+SetOfActor Set<Actor> @HashKey(actorId);
+ActorsByName Set<Actor> @HashKey(actorName);
+String {
+	string value;
+}
+MapOfStringToActor Map<String,Actor> @HashKey(value);
+Credits {
+	SetOfActor cast;
+	ActorsByName byName;
+	MapOfStringToActor roles;
+}
+--

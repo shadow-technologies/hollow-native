@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package read
 
 import (
@@ -10,7 +12,7 @@ import (
 
 func TestTypeFilterBuilderRecursiveInclude(t *testing.T) {
 	schemas := typeFilterTestSchemas()
-	filter := NewTypeFilterBuilder().ExcludeAll().IncludeRecursive("Root").Resolve(schemas)
+	filter := NewTypeFilter().ExcludeAll().IncludeRecursive("Root").Resolve(schemas)
 
 	for _, typeName := range []string{"Root", "Child", "Leaf", "ChildList", "ChildSet", "ChildMap"} {
 		if !filter.IncludesType(typeName) {
@@ -24,7 +26,7 @@ func TestTypeFilterBuilderRecursiveInclude(t *testing.T) {
 
 func TestTypeFilterBuilderFieldRecursiveInclude(t *testing.T) {
 	schemas := typeFilterTestSchemas()
-	filter := NewTypeFilterBuilder().ExcludeAll().IncludeFieldRecursive("Root", "child").Resolve(schemas)
+	filter := NewTypeFilter().ExcludeAll().IncludeFieldRecursive("Root", "child").Resolve(schemas)
 
 	if !filter.IncludesType("Root") {
 		t.Fatalf("IncludesType(Root) = false, want true")
@@ -48,7 +50,7 @@ func TestTypeFilterBuilderFieldRecursiveInclude(t *testing.T) {
 
 func TestTypeFilterBuilderRulePrecedence(t *testing.T) {
 	schemas := typeFilterTestSchemas()
-	filter := NewTypeFilterBuilder().
+	filter := NewTypeFilter().
 		ExcludeAll().
 		IncludeRecursive("Root").
 		ExcludeRecursive("Child").
@@ -73,7 +75,7 @@ func TestReadSnapshotWithJavaStyleRecursiveTypeFilter(t *testing.T) {
 	}
 	defer f.Close()
 
-	filter := NewTypeFilterBuilder().ExcludeAll().IncludeRecursive("MovieRecord").Build()
+	filter := NewTypeFilter().ExcludeAll().IncludeRecursive("MovieRecord").Build()
 	engine, err := ReadSnapshotWithFilter(f, filter)
 	if err != nil {
 		t.Fatalf("ReadSnapshotWithFilter() error = %v", err)
@@ -96,7 +98,7 @@ func TestReadSnapshotWithJavaStyleFieldFilter(t *testing.T) {
 	}
 	defer f.Close()
 
-	filter := NewTypeFilterBuilder().ExcludeAll().IncludeField("MovieRecord", "id").Build()
+	filter := NewTypeFilter().ExcludeAll().IncludeField("MovieRecord", "id").Build()
 	engine, err := ReadSnapshotWithFilter(f, filter)
 	if err != nil {
 		t.Fatalf("ReadSnapshotWithFilter() error = %v", err)

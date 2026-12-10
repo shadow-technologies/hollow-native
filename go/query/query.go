@@ -1,19 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package query
 
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/shadow-technologies/hollow-native/go/index"
 	"github.com/shadow-technologies/hollow-native/go/read"
 	"github.com/shadow-technologies/hollow-native/go/schema"
 )
 
+// Match is a record a query found: its type and its ordinal in the state
+// queried.
 type Match struct {
-	Type    string
-	Ordinal int32
+	Type    string // the record's object type
+	Ordinal int32  // the record's ordinal in the state queried
 }
 
+// FieldEquals returns the records of object type typeName whose value at
+// fieldPath (see index.ResolveFieldPath: dots follow references) equals
+// value, compared by their fmt.Sprint renderings, in ascending ordinal
+// order. It scans every record; build an index for repeated lookups. It
+// returns an error if engine has no object type typeName; a record the path
+// does not reach exactly one value from does not match.
 func FieldEquals(engine read.Engine, typeName, fieldPath string, value any) ([]Match, error) {
 	typ, ok := engine.Type(typeName)
 	if !ok || typ.Object == nil {
@@ -32,6 +43,10 @@ func FieldEquals(engine read.Engine, typeName, fieldPath string, value any) ([]M
 	return matches, nil
 }
 
+// Unique finds the record of typeName whose keyFields equal values, as
+// index.UniqueKey.Find does, building the index for this one lookup. It
+// reports false when no record matches, and returns the error of
+// index.NewUniqueKey when the index cannot be built.
 func Unique(engine read.Engine, typeName string, keyFields []string, values ...any) (Match, bool, error) {
 	idx, err := index.NewUniqueKey(engine, typeName, keyFields...)
 	if err != nil {
@@ -44,14 +59,74 @@ func Unique(engine read.Engine, typeName string, keyFields []string, values ...a
 	return Match{Type: typeName, Ordinal: ordinal}, true, nil
 }
 
+// HashSelect finds the records of typeName whose queryPaths equal values
+// and returns what selectPath reaches from each: the selected ordinals (as
+// int32 values), or, when selectPath ends at a value field, that field's
+// values. It returns the error of index.NewHashIndex when the index cannot
+// be built.
 func HashSelect(engine read.Engine, typeName, selectPath string, queryPaths []string, values ...any) ([]any, error) {
 	idx, err := index.NewHashIndex(engine, typeName, selectPath, queryPaths...)
 	if err != nil {
 		return nil, err
 	}
-	return idx.Find(values...), nil
+	holder, field, ok := valueFieldOf(engine, typeName, selectPath)
+	if !ok {
+		return idx.Find(values...), nil
+	}
+	var out []any
+	for ordinal := range idx.FindMatches(values...).All() {
+		if v, ok := index.ResolveFieldPath(engine, holder, ordinal, field); ok {
+			out = append(out, v)
+		}
+	}
+	return out, nil
 }
 
+// valueFieldOf reports whether a select path ends at a value (non-reference)
+// field, and returns the type holding it and the field's name.
+func valueFieldOf(engine read.Engine, typeName, path string) (read.TypeState, string, bool) {
+	if path == "" {
+		return read.TypeState{}, "", false
+	}
+	parts := strings.Split(path, ".")
+	for i, part := range parts {
+		typ, ok := engine.Type(typeName)
+		if !ok {
+			return read.TypeState{}, "", false
+		}
+		s := typ.Schema
+		switch s.Kind {
+		case schema.ObjectKind:
+			var field *schema.Field
+			for n := range s.Fields {
+				if s.Fields[n].Name == part {
+					field = &s.Fields[n]
+				}
+			}
+			if field == nil {
+				return read.TypeState{}, "", false
+			}
+			if field.Type != schema.Reference {
+				return typ, part, i == len(parts)-1
+			}
+			typeName = field.ReferencedType
+		case schema.ListKind, schema.SetKind:
+			typeName = s.Element
+		default:
+			if part == "key" {
+				typeName = s.Key
+			} else {
+				typeName = s.Value
+			}
+		}
+	}
+	return read.TypeState{}, "", false
+}
+
+// PrimaryKey finds the record of typeName with the given primary key
+// values (the key its schema declares), building the index for this one
+// lookup. It reports false when no record matches, and returns the error of
+// index.NewPrimaryKey when the index cannot be built.
 func PrimaryKey(engine read.Engine, typeName string, values ...any) (Match, bool, error) {
 	idx, err := index.NewPrimaryKey(engine, typeName)
 	if err != nil {
@@ -64,6 +139,14 @@ func PrimaryKey(engine read.Engine, typeName string, values ...any) (Match, bool
 	return Match{Type: typeName, Ordinal: ordinal}, true, nil
 }
 
+// FieldMatchByType returns the records of object type typeName whose field
+// fieldName equals fieldValue, given as text and parsed as the field's type
+// (a value that does not parse matches nothing; bytes compare as their
+// string). A reference field matches through the referenced record when its
+// type has a single field (as String does), and otherwise by the referenced
+// ordinal. A type without the field has no matches. It is Java's
+// HollowFieldMatchQuery for one type. It returns an error if engine has no
+// object type typeName.
 func FieldMatchByType(engine read.Engine, typeName, fieldName, fieldValue string) ([]Match, error) {
 	typ, ok := engine.Type(typeName)
 	if !ok || typ.Object == nil {
@@ -90,6 +173,8 @@ func FieldMatchByType(engine read.Engine, typeName, fieldName, fieldValue string
 	return matches, nil
 }
 
+// FieldMatchAll is FieldMatchByType over every object type that has a field
+// named fieldName (Java's HollowFieldMatchQuery.findMatchingRecords).
 func FieldMatchAll(engine read.Engine, fieldName, fieldValue string) ([]Match, error) {
 	matches := []Match{}
 	for _, typ := range engine.Types {
