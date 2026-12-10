@@ -16,8 +16,6 @@ repository = "https://github.com/shadow-technologies/hollow-native"
 unsafe_code = "deny"
 missing_docs = "warn"
 unreachable_pub = "warn"
-# TEMPORARY: the read path spike's unsafe measurement variant.
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(spike_unchecked)'] }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
