@@ -1,0 +1,477 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Bit-packed arrays, the storage every type state is made of (Java's
+//! `FixedLengthElementArray`, "fixed-length data" in Hollow's terms), and
+//! the bit sets of populated ordinals.
+//!
+//! An array is a sequence of 64-bit words. A value of `width` bits (0 to 64)
+//! at bit offset `off` occupies bits `off .. off + width`, counted from the
+//! least significant bit of word 0: it starts at bit `off & 63` of word
+//! `off >> 6` and continues into the next word if it does not fit. A record
+//! of an object type, for instance, is its fields' values one after the
+//! other, and record `n` starts at bit `n * bits_per_record`.
+//!
+//! In a blob, an array is written as its word count (a varint `long`) and
+//! then each word, big-endian.
+//!
+//! # Padding
+//!
+//! Every array is followed by two zero words that are not part of its data.
+//! [`PackedArray::get`] reads the word of a value's first bit and the word
+//! after it, and combines them without testing whether the value crosses a
+//! word boundary. For a value inside the data, the second word exists thanks
+//! to the first padding word; the second padding word covers a value of
+//! width 0 at the very end of the data, whose first word is itself the first
+//! padding word. The padding words are never written, so they stay zero and
+//! reads at the end of the data return zero bits beyond it.
+
+use std::io::{self, Read, Write};
+
+use crate::blob::DecodeError;
+use crate::encoding::{BlobInput, BlobOutput, EAGER_ALLOC_LIMIT};
+
+pub(crate) mod bitset;
+
+/// The number of zero words after the data of every array.
+const PADDING_WORDS: usize = 2;
+
+/// An all-ones mask of `width` bits (0 for a width of 0), for `width` up to
+/// 64.
+#[inline]
+pub(crate) fn width_mask(width: u32) -> u64 {
+    debug_assert!(width <= 64, "width {width} is more than 64 bits");
+    // u64::MAX >> 64 would overflow: a width of 0 is handled apart.
+    if width == 0 {
+        0
+    } else {
+        u64::MAX >> (64 - width)
+    }
+}
+
+/// The word of bit `off` and the word after it. On 64-bit targets `off >> 6`
+/// converts without a check and is below 2^58, so `i + 2` cannot overflow,
+/// and the slice's length is known to be 2: the only check left is
+/// `i + 2 <= words.len()`.
+#[inline]
+fn word_pair(words: &[u64], off: u64) -> &[u64; 2] {
+    let Ok(i) = usize::try_from(off >> 6) else {
+        out_of_bounds(off)
+    };
+    match words.get(i..i + 2).and_then(|pair| pair.try_into().ok()) {
+        Some(pair) => pair,
+        None => out_of_bounds(off),
+    }
+}
+
+#[inline]
+fn word_pair_mut(words: &mut [u64], off: u64) -> &mut [u64; 2] {
+    let Ok(i) = usize::try_from(off >> 6) else {
+        out_of_bounds(off)
+    };
+    match words
+        .get_mut(i..i + 2)
+        .and_then(|pair| pair.try_into().ok())
+    {
+        Some(pair) => pair,
+        None => out_of_bounds(off),
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn out_of_bounds(off: u64) -> ! {
+    panic!("bit offset {off} is beyond the packed array")
+}
+
+/// Reads the `width`-bit value at bit `off` of padded words.
+#[inline]
+fn get_bits(words: &[u64], off: u64, width: u32) -> u64 {
+    let pair = word_pair(words, off);
+    let shift = (off & 63) as u32;
+    // The high word's bits move up by 64 - shift, which is 64 when shift is
+    // 0; shifting by 1 and then 63 - shift keeps every shift below 64 and
+    // gives 0 in that case.
+    let value = (pair[0] >> shift) | ((pair[1] << 1) << (63 - shift));
+    value & width_mask(width)
+}
+
+/// An immutable bit-packed array: the form in which a state holds its data.
+///
+/// Its words are exactly the data and the padding, with no spare capacity,
+/// since a state is held for a long time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PackedArray {
+    /// The data words followed by [`PADDING_WORDS`] zero words.
+    words: Box<[u64]>,
+}
+
+impl Default for PackedArray {
+    /// An array with no data.
+    fn default() -> Self {
+        PackedArray {
+            words: Box::new([0; PADDING_WORDS]),
+        }
+    }
+}
+
+impl PackedArray {
+    /// The data words, without the padding.
+    pub(crate) fn data_words(&self) -> &[u64] {
+        &self.words[..self.words.len() - PADDING_WORDS]
+    }
+
+    /// The number of data bits, a multiple of 64.
+    pub(crate) fn bit_len(&self) -> u64 {
+        self.data_words().len() as u64 * 64
+    }
+
+    /// Returns the `width`-bit value (`width` at most 64) at bit `off`.
+    ///
+    /// The value must lie within the data (`off + width <= bit_len()`); a
+    /// read beyond it returns padding bits or panics. It reads two words and
+    /// makes one bounds check.
+    #[inline]
+    pub(crate) fn get(&self, off: u64, width: u32) -> u64 {
+        get_bits(&self.words, off, width)
+    }
+
+    /// Reads an array in its blob form: a varint `long` word count, then the
+    /// words, big-endian.
+    pub(crate) fn read_from<R: Read>(input: &mut BlobInput<R>) -> Result<PackedArray, DecodeError> {
+        let count = input.read_vlong()?;
+        if count < 0 {
+            return Err(DecodeError::Corrupt("negative fixed-length word count"));
+        }
+        let count = usize::try_from(count)
+            .ok()
+            .filter(|&n| n <= usize::MAX / 8 - PADDING_WORDS)
+            .ok_or(DecodeError::Corrupt("fixed-length word count too large"))?;
+        let mut words = Vec::with_capacity((count + PADDING_WORDS).min(EAGER_ALLOC_LIMIT / 8));
+        input.read_words(count, &mut words)?;
+        words.extend([0; PADDING_WORDS]);
+        Ok(PackedArray {
+            words: words.into_boxed_slice(),
+        })
+    }
+
+    /// Writes the array in its blob form.
+    pub(crate) fn write_to<W: Write>(&self, out: &mut BlobOutput<W>) -> io::Result<()> {
+        let data = self.data_words();
+        out.write_vlong(data.len() as i64)?;
+        out.write_words(data)
+    }
+}
+
+/// A bit-packed array being built: a fixed number of zero-initialized bits
+/// that can be set, copied and adjusted, then frozen into a [`PackedArray`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PackedArrayMut {
+    /// The data words followed by [`PADDING_WORDS`] zero words.
+    words: Box<[u64]>,
+}
+
+impl PackedArrayMut {
+    /// A zeroed array able to hold `bit_len` bits (rounded up to whole
+    /// words).
+    pub(crate) fn new(bit_len: u64) -> Self {
+        let data_words =
+            usize::try_from(bit_len.div_ceil(64)).expect("packed array larger than memory");
+        PackedArrayMut {
+            words: vec![0; data_words + PADDING_WORDS].into_boxed_slice(),
+        }
+    }
+
+    /// The number of data bits, a multiple of 64.
+    pub(crate) fn bit_len(&self) -> u64 {
+        (self.words.len() - PADDING_WORDS) as u64 * 64
+    }
+
+    /// The array, now immutable. No memory is copied.
+    pub(crate) fn freeze(self) -> PackedArray {
+        PackedArray { words: self.words }
+    }
+
+    /// Returns the `width`-bit value at bit `off`, as [`PackedArray::get`].
+    #[inline]
+    pub(crate) fn get(&self, off: u64, width: u32) -> u64 {
+        get_bits(&self.words, off, width)
+    }
+
+    /// Stores the low `width` bits of `value` at bit `off`, replacing what
+    /// was there. The value must lie within the data.
+    #[inline]
+    pub(crate) fn set(&mut self, off: u64, width: u32, value: u64) {
+        self.check_range(off, u64::from(width));
+        let mask = width_mask(width);
+        let value = value & mask;
+        let shift = (off & 63) as u32;
+        let pair = word_pair_mut(&mut self.words, off);
+        pair[0] = (pair[0] & !(mask << shift)) | (value << shift);
+        // The bits that spill into the next word: none when the value fits
+        // (both shifts total 64 - shift, kept below 64 as in get_bits).
+        let spill = |bits: u64| (bits >> 1) >> (63 - shift);
+        pair[1] = (pair[1] & !spill(mask)) | spill(value);
+    }
+
+    /// Stores `value` in `count` consecutive values of `width` bits, the
+    /// first at bit `off`.
+    pub(crate) fn fill(&mut self, off: u64, width: u32, count: u64, value: u64) {
+        let width = u64::from(width);
+        self.check_range(off, width * count);
+        for k in 0..count {
+            self.set(off + k * width, width as u32, value);
+        }
+    }
+
+    /// Adds `delta` (wrapping within the width) to `count` values of `width`
+    /// bits, the first at bit `off` and the others every `stride` bits. This
+    /// shifts the end offsets of variable-length data when data before them
+    /// changes length.
+    pub(crate) fn add_many(&mut self, off: u64, width: u32, stride: u64, delta: i64, count: u64) {
+        if delta == 0 || width == 0 {
+            return;
+        }
+        let mut at = off;
+        for _ in 0..count {
+            let value = self.get(at, width).wrapping_add(delta as u64);
+            self.set(at, width, value);
+            at += stride;
+        }
+    }
+
+    /// Copies `n` bits from `src` at bit `src_off` to bit `dst_off`, for any
+    /// alignment of the two. Both ranges must lie within their data.
+    ///
+    /// The destination is first brought to a word boundary; whole words are
+    /// then copied, shifted into place when the two offsets are not equally
+    /// aligned; the remaining bits are set last.
+    pub(crate) fn copy_bits(
+        &mut self,
+        src: &PackedArray,
+        mut src_off: u64,
+        mut dst_off: u64,
+        mut n: u64,
+    ) {
+        self.check_range(dst_off, n);
+        debug_assert!(
+            src_off + n <= src.bit_len(),
+            "source range beyond the array"
+        );
+        let head = (64 - (dst_off & 63)) & 63;
+        if head != 0 {
+            let k = head.min(n) as u32;
+            self.set(dst_off, k, src.get(src_off, k));
+            (src_off, dst_off, n) = (
+                src_off + u64::from(k),
+                dst_off + u64::from(k),
+                n - u64::from(k),
+            );
+        }
+        let words = (n >> 6) as usize;
+        if words > 0 {
+            let di = (dst_off >> 6) as usize;
+            let si = (src_off >> 6) as usize;
+            let dst = &mut self.words[di..di + words];
+            let shift = (src_off & 63) as u32;
+            if shift == 0 {
+                dst.copy_from_slice(&src.words[si..si + words]);
+            } else {
+                // The padding keeps the word after the last one in bounds.
+                let from = &src.words[si..si + words + 1];
+                for (d, pair) in dst.iter_mut().zip(from.windows(2)) {
+                    *d = (pair[0] >> shift) | (pair[1] << (64 - shift));
+                }
+            }
+            let copied = (words as u64) << 6;
+            (src_off, dst_off, n) = (src_off + copied, dst_off + copied, n & 63);
+        }
+        if n > 0 {
+            self.set(dst_off, n as u32, src.get(src_off, n as u32));
+        }
+    }
+
+    /// Checks in debug builds that bits `off .. off + n` lie within the data,
+    /// so that the padding stays zero.
+    #[inline]
+    fn check_range(&self, off: u64, n: u64) {
+        debug_assert!(
+            off.checked_add(n).is_some_and(|end| end <= self.bit_len()),
+            "bits {off}..+{n} beyond the {} bits of the array",
+            self.bit_len()
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::Rng;
+
+    /// A naive model: one byte per bit.
+    struct Model(Vec<u8>);
+
+    impl Model {
+        fn get(&self, off: u64, width: u32) -> u64 {
+            (0..width).fold(0, |v, i| {
+                v | (u64::from(self.0[(off + u64::from(i)) as usize]) << i)
+            })
+        }
+
+        fn set(&mut self, off: u64, width: u32, value: u64) {
+            for i in 0..width {
+                self.0[(off + u64::from(i)) as usize] = (value >> i & 1) as u8;
+            }
+        }
+    }
+
+    fn random_source(rng: &mut Rng, size: u64) -> (PackedArray, Model) {
+        let mut array = PackedArrayMut::new(size);
+        let mut model = Model(vec![0; size as usize]);
+        for off in (0..size).step_by(64) {
+            let width = (size - off).min(64) as u32;
+            let value = rng.next_u64();
+            array.set(off, width, value);
+            model.set(off, width, value);
+        }
+        (array.freeze(), model)
+    }
+
+    /// Random operations of every width, offset and alignment agree with
+    /// the model, and the padding stays zero.
+    #[test]
+    fn packed_array_matches_model() {
+        let mut rng = Rng::new(12);
+        for round in 0..200 {
+            let size = rng.below(700);
+            let mut array = PackedArrayMut::new(size);
+            let mut model = Model(vec![0; size as usize]);
+            for _ in 0..200 {
+                let width = rng.below(65).min(size) as u32;
+                let off = rng.below(size - u64::from(width) + 1);
+                match rng.below(5) {
+                    0 => {
+                        let value = rng.next_u64();
+                        array.set(off, width, value);
+                        model.set(off, width, value);
+                    }
+                    1 => assert_eq!(
+                        array.get(off, width),
+                        model.get(off, width),
+                        "get({off}, {width})"
+                    ),
+                    2 => {
+                        let n = rng.below(size + 1);
+                        let mut src_off = rng.below(size - n + 1);
+                        let mut dst_off = rng.below(size - n + 1);
+                        let mut n = n;
+                        if rng.one_in(3) {
+                            // Equally aligned offsets take the word-copy path.
+                            src_off &= !63;
+                            dst_off &= !63;
+                            n = n.min(size - src_off.max(dst_off));
+                        }
+                        let (src, src_model) = random_source(&mut rng, size);
+                        array.copy_bits(&src, src_off, dst_off, n);
+                        let (s, d, n) = (src_off as usize, dst_off as usize, n as usize);
+                        model.0[d..d + n].copy_from_slice(&src_model.0[s..s + n]);
+                    }
+                    3 if width > 0 => {
+                        let stride = u64::from(width) + rng.below(8);
+                        let mut count = rng.below(5);
+                        while count > 0 && off + (count - 1) * stride + u64::from(width) > size {
+                            count -= 1;
+                        }
+                        let delta = rng.below(1000) as i64 - 500;
+                        array.add_many(off, width, stride, delta, count);
+                        for k in 0..count {
+                            let at = off + k * stride;
+                            model.set(at, width, model.get(at, width).wrapping_add(delta as u64));
+                        }
+                    }
+                    _ if width > 0 => {
+                        let count = rng.below((size - off) / u64::from(width) + 1);
+                        let value = rng.next_u64();
+                        array.fill(off, width, count, value);
+                        for k in 0..count {
+                            model.set(off + k * u64::from(width), width, value);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let array = array.freeze();
+            for off in 0..size {
+                assert_eq!(
+                    array.get(off, 1),
+                    model.get(off, 1),
+                    "round {round}: bit {off}"
+                );
+            }
+            // Reads at the very end stay in bounds and see zero padding.
+            assert_eq!(array.get(size, 0), 0);
+            assert_eq!(array.get(array.bit_len(), 0), 0);
+            assert_eq!(array.get(array.bit_len(), 64), 0);
+            assert!(
+                array.words[array.words.len() - PADDING_WORDS..]
+                    .iter()
+                    .all(|&w| w == 0)
+            );
+        }
+    }
+
+    #[test]
+    fn widths_at_the_limits() {
+        assert_eq!(width_mask(0), 0);
+        assert_eq!(width_mask(1), 1);
+        assert_eq!(width_mask(7), 0x7f);
+        assert_eq!(width_mask(63), u64::MAX >> 1);
+        assert_eq!(width_mask(64), u64::MAX);
+
+        let mut array = PackedArrayMut::new(192);
+        // A 64-bit value at every alignment, including word aligned, where
+        // the shifts by 64 - shift would overflow if done directly.
+        for shift in [0, 1, 63, 64, 65, 127, 128] {
+            array.set(shift, 64, 0xdead_beef_0123_4567);
+            assert_eq!(array.get(shift, 64), 0xdead_beef_0123_4567, "shift {shift}");
+            array.set(shift, 64, 0);
+        }
+        assert!(array.freeze().data_words().iter().all(|&w| w == 0));
+        // An empty array reads zero-width values.
+        assert_eq!(PackedArray::default().get(0, 0), 0);
+        assert_eq!(PackedArray::default().bit_len(), 0);
+    }
+
+    #[test]
+    fn blob_form_round_trips() {
+        let mut rng = Rng::new(13);
+        let (array, _) = random_source(&mut rng, 1000);
+        let mut out = BlobOutput::new(Vec::new());
+        array.write_to(&mut out).unwrap();
+        let bytes = out.finish().unwrap();
+        // 16 words: a one-byte count, then 8 bytes each.
+        assert_eq!(bytes.len(), 1 + 16 * 8);
+        assert_eq!(bytes[0], 16);
+        assert_eq!(&bytes[1..9], &array.data_words()[0].to_be_bytes());
+        let read = PackedArray::read_from(&mut BlobInput::new(&bytes[..])).unwrap();
+        assert_eq!(read, array);
+    }
+
+    #[test]
+    fn corrupt_blob_forms_are_refused() {
+        let read = |bytes: &[u8]| PackedArray::read_from(&mut BlobInput::new(bytes));
+        assert!(matches!(
+            read(&[0x81, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f]),
+            Err(DecodeError::Corrupt(_))
+        ));
+        // A count far beyond the data: fails at the end of the data.
+        assert!(matches!(
+            read(&[0xff, 0xff, 0xff, 0xff, 0x7f, 1, 2, 3]),
+            Err(DecodeError::UnexpectedEof)
+        ));
+        assert!(matches!(
+            read(&[2, 0, 0, 0, 0, 0, 0, 0, 1]),
+            Err(DecodeError::UnexpectedEof)
+        ));
+        assert_eq!(read(&[0]).unwrap(), PackedArray::default());
+    }
+}

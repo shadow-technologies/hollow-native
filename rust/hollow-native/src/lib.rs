@@ -7,6 +7,44 @@
 //! and writes the same blobs as Java Hollow.
 //!
 //! The crate is under construction; modules are added as they are built.
+//! What exists today:
+//!
+//! - [`schema`]: the data model of Hollow types, the schema language
+//!   (`.hollow` text) and the binary form schemas take inside blobs.
+//! - [`blob`]: the header every blob starts with, blob kinds and file names,
+//!   compression hooks, the announcement file, and [`blob::DecodeError`],
+//!   the error every decoder of blob data returns.
+//!
+//! ```
+//! use hollow_native::schema::{self, Schema};
+//!
+//! let schemas = schema::parse_all(
+//!     "Movie @PrimaryKey(id) { long id; string title; }
+//!      MovieList List<Movie>;",
+//! )?;
+//! assert_eq!(schemas[1].to_string(), "MovieList List<Movie>;");
+//! # Ok::<(), schema::ParseError>(())
+//! ```
 
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
+
+pub mod blob;
+pub mod schema;
+
+// The crate-private foundations below are what the read engine, the delta
+// applier and the write engine are built from; until those land, parts of
+// them are used only by their own tests.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "foundation for the read and write engines")
+)]
+mod encoding;
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "foundation for the read and write engines")
+)]
+mod packed;
+
+#[cfg(test)]
+mod test_util;
