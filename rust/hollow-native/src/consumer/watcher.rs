@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Announcement watchers, and following announcements in the background.
+
+use std::fmt;
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use super::{CancelToken, Consumer, VersionInfo};
+
+/// Reports the version consumers should be on: Java's
+/// `HollowConsumer.AnnouncementWatcher`.
+///
+/// [`Consumer::refresh`] asks it for the version to move to. It may be the
+/// announced version, or a pinned one (Hollow's *pinning*: a watcher that
+/// reads a pinned version next to the announced one reports it instead,
+/// and consumers move back to it along reverse deltas).
+///
+/// Java's watchers also push announcements to the consumer
+/// (`subscribeToUpdates`). Here a watcher only answers; a
+/// [`Follower`] polls it, and code that is told of announcements by other
+/// means (a message queue, a long poll) calls [`Consumer::refresh`] itself.
+///
+/// The trait is object safe, and a watcher must be `Send + Sync`.
+pub trait AnnouncementWatcher: Send + Sync {
+    /// The version to be on, with its announcement's metadata, or `None`
+    /// when nothing is announced yet (Java's `getLatestVersionInfo`, and its
+    /// `NO_ANNOUNCEMENT_AVAILABLE`).
+    ///
+    /// # Errors
+    ///
+    /// When the announcement cannot be read; [`Consumer::refresh`] then
+    /// fails with [`Error::Watcher`](super::Error::Watcher).
+    fn latest(&self) -> io::Result<Option<VersionInfo>>;
+}
+
+/// Reads the announcement file that Java's `HollowFilesystemAnnouncer` and
+/// this crate's announcer write ([`blob::read_announcement`](crate::blob::read_announcement)):
+/// Java's `HollowFilesystemAnnouncementWatcher`, without its thread.
+///
+/// Each call of [`latest`](AnnouncementWatcher::latest) reads the file,
+/// which is tiny. To refresh when it changes, run a [`Follower`].
+#[derive(Clone, Debug)]
+pub struct FilesystemAnnouncementWatcher {
+    dir: PathBuf,
+}
+
+impl FilesystemAnnouncementWatcher {
+    /// A watcher of the announcement file in the directory `dir`.
+    pub fn new(dir: impl Into<PathBuf>) -> FilesystemAnnouncementWatcher {
+        FilesystemAnnouncementWatcher { dir: dir.into() }
+    }
+}
+
+impl AnnouncementWatcher for FilesystemAnnouncementWatcher {
+    /// The version in the announcement file, announced, with no metadata;
+    /// `None` when there is no file.
+    fn latest(&self) -> io::Result<Option<VersionInfo>> {
+        todo!()
+    }
+}
+
+/// Keeps a consumer on the announced version from a thread of its own:
+/// Java's announcement subscription and `triggerAsyncRefresh`, as an
+/// explicit helper.
+///
+/// Every `interval`, the follower asks the consumer's announcement watcher
+/// for the announced version and, when it differs from the consumer's,
+/// refreshes to it ([`Consumer::refresh`]). Without a watcher it refreshes
+/// to the newest version the blob store reaches at every tick. A failed
+/// refresh is reported to the consumer's listeners and metrics, like any
+/// other, and tried again at the next tick.
+///
+/// Dropping the follower (or calling [`stop`](Follower::stop)) stops it:
+/// the refresh in progress, if any, is cancelled (it was given a
+/// [`CancelToken`]), and the thread is joined, so that when `drop` returns
+/// nothing runs any more.
+///
+/// ```no_run
+/// use std::sync::Arc;
+/// use std::time::Duration;
+///
+/// use hollow_native::consumer::{Consumer, FilesystemAnnouncementWatcher, FilesystemRetriever, Follower};
+///
+/// let consumer = Arc::new(
+///     Consumer::builder(FilesystemRetriever::new("/data/movies"))
+///         .announcement_watcher(FilesystemAnnouncementWatcher::new("/data/movies"))
+///         .build(),
+/// );
+/// let follower = Follower::spawn(Arc::clone(&consumer), Duration::from_secs(1))?;
+/// if !consumer.wait_for_initial_load(Duration::from_secs(60)) {
+///     return Err("no data after a minute".into());
+/// }
+/// // ... serve requests from consumer.current() ...
+/// follower.stop();
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub struct Follower {
+    consumer: Arc<Consumer>,
+    cancel: CancelToken,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Follower {
+    /// Starts following on a new thread, named `hollow-follower`, which
+    /// checks the announcement at once and then every `interval` (Java's
+    /// filesystem watcher checks every second).
+    ///
+    /// # Errors
+    ///
+    /// When the thread cannot be created.
+    pub fn spawn(consumer: Arc<Consumer>, interval: Duration) -> io::Result<Follower> {
+        todo!()
+    }
+
+    /// The consumer it follows.
+    pub fn consumer(&self) -> &Arc<Consumer> {
+        &self.consumer
+    }
+
+    /// Stops following and waits for the thread to end: what dropping the
+    /// follower does, as a call that reads as one.
+    pub fn stop(self) {
+        drop(self);
+    }
+}
+
+impl Drop for Follower {
+    /// Cancels the refresh in progress, if any, and joins the thread. A
+    /// panic of the thread (from a listener) is not propagated.
+    fn drop(&mut self) {
+        todo!()
+    }
+}
+
+impl fmt::Debug for Follower {
+    /// The consumer's current version and whether the thread is running.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        todo!()
+    }
+}
