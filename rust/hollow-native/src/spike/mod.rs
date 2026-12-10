@@ -34,6 +34,9 @@ mod object;
 mod populated;
 mod string;
 
+#[cfg(test)]
+mod tests;
+
 use std::io::Read;
 
 pub use collection::{

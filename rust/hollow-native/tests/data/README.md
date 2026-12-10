@@ -27,3 +27,22 @@ structure; the tests check only what does not change between runs.
 Java's `HollowSchema.writeTo`. They are copies of
 `go/testdata/java-fixtures/schemas`, which `tools/java-fixtures/generate.sh`
 regenerates.
+
+## The `spike-mixed` snapshot
+
+`spike-mixed-snapshot-1.blob` is the snapshot the Java parity driver
+publishes for the scenario `spike-mixed.json` in this directory: one
+object type with a field of every type, nulls, non-ASCII text (accents,
+CJK, a character outside the BMP), and a list, a set and a map type, with
+the shard counts pinned to 4 and 2. It was produced from the repository
+root with:
+
+```sh
+jar="$(parity/java/build.sh)"
+java -jar "$jar" produce --scenario rust/hollow-native/tests/data/spike-mixed.json --out "$dir"
+```
+
+and copied from `$dir/snapshot-1`. `tests/spike_digest.rs` checks the
+`read-all` digest (`parity/README.md`) of it and of
+`edge-dedup-snapshot-1.blob` against the digests the Java and Go drivers'
+`bench --workload read-all` report for the same files.
