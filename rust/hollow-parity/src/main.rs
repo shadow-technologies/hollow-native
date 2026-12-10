@@ -6,18 +6,42 @@
 
 #![deny(unsafe_code)]
 
+mod alloc;
+mod args;
+mod bench;
+
 use std::process::ExitCode;
 
+use args::Args;
+
+#[global_allocator]
+static GLOBAL: alloc::Counting = alloc::Counting;
+
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
-        Some(command @ ("produce" | "produce-mapped" | "dump" | "query" | "bench")) => {
-            eprintln!("hollow-parity: {command} is not implemented yet");
-            ExitCode::FAILURE
+    let mut argv = std::env::args().skip(1);
+    let command = argv.next();
+    let args = match Args::parse(argv) {
+        Ok(args) => args,
+        Err(err) => {
+            eprintln!("hollow-parity: {err}");
+            return ExitCode::from(2);
+        }
+    };
+    let result = match command.as_deref() {
+        Some("bench") => bench::run(&args),
+        Some(command @ ("produce" | "produce-mapped" | "dump" | "query")) => {
+            Err(format!("{command} is not implemented yet").into())
         }
         _ => {
             eprintln!("usage: hollow-parity <produce|produce-mapped|dump|query|bench> ...");
-            ExitCode::from(2)
+            return ExitCode::from(2);
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("hollow-parity: {err}");
+            ExitCode::FAILURE
         }
     }
 }

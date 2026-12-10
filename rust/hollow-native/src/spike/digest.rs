@@ -45,7 +45,9 @@ pub fn read_all(state: &ReadState) -> (u64, u64) {
             }
             TypeState::List(l) => {
                 for ordinal in l.populated() {
-                    let Some(list) = l.record(ordinal) else { continue };
+                    let Some(list) = l.record(ordinal) else {
+                        continue;
+                    };
                     d = fold(d, list.len() as u64);
                     for e in list {
                         d = fold(d, u64::from(e));
@@ -55,7 +57,9 @@ pub fn read_all(state: &ReadState) -> (u64, u64) {
             }
             TypeState::Set(s) => {
                 for ordinal in s.populated() {
-                    let Some(set) = s.record(ordinal) else { continue };
+                    let Some(set) = s.record(ordinal) else {
+                        continue;
+                    };
                     let (mut size, mut sum) = (0u64, 0u64);
                     for e in set {
                         size += 1;
@@ -67,7 +71,9 @@ pub fn read_all(state: &ReadState) -> (u64, u64) {
             }
             TypeState::Map(m) => {
                 for ordinal in m.populated() {
-                    let Some(map) = m.record(ordinal) else { continue };
+                    let Some(map) = m.record(ordinal) else {
+                        continue;
+                    };
                     let (mut size, mut sum) = (0u64, 0u64);
                     for (k, v) in map {
                         size += 1;

@@ -44,7 +44,6 @@ impl Populated {
             word: 0,
         }
     }
-
 }
 
 impl fmt::Debug for Populated {
@@ -138,6 +137,9 @@ mod tests {
         assert_eq!(&*trim(vec![u64::MAX; 3], Some(63)), [u64::MAX]);
         assert_eq!(&*trim(vec![u64::MAX], Some(64)), [u64::MAX]);
         assert!(!Populated::default().contains(u32::MAX));
-        assert_eq!(format!("{:?}", Populated::from_words(Box::new([0b101]))), "{0, 2}");
+        assert_eq!(
+            format!("{:?}", Populated::from_words(Box::new([0b101]))),
+            "{0, 2}"
+        );
     }
 }

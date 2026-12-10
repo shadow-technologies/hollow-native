@@ -72,7 +72,9 @@ impl<'a> HollowStr<'a> {
     /// The characters of the text.
     #[inline]
     pub fn chars(&self) -> Chars<'a> {
-        Chars { units: Units(self.bytes) }
+        Chars {
+            units: Units(self.bytes),
+        }
     }
 
     /// Appends the text to `out`.

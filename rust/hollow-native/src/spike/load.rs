@@ -154,7 +154,9 @@ fn read_object_shard<R: Read>(
     let fixed = PackedArray::read_from(input)?;
     // At most 2^31 records of at most 64 * 2^15 bits: no overflow.
     if records * bits_per_record > fixed.bit_len() {
-        return Err(DecodeError::Corrupt("fixed-length data shorter than its records"));
+        return Err(DecodeError::Corrupt(
+            "fixed-length data shorter than its records",
+        ));
     }
     let mut var_data = Vec::with_capacity(fields.len());
     for layout in &fields {
@@ -240,7 +242,9 @@ fn read_coll_shard<R: Read>(
     };
     let header_bits = u64::from(ptr_bits + size_bits);
     if records * header_bits > shard.headers.bit_len() {
-        return Err(DecodeError::Corrupt("collection headers shorter than their records"));
+        return Err(DecodeError::Corrupt(
+            "collection headers shorter than their records",
+        ));
     }
     // The pointers must not decrease and must stay within the units; the
     // declared total describes this shard's data.

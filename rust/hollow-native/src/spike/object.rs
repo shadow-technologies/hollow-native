@@ -114,7 +114,11 @@ pub struct ObjectState {
 impl ObjectState {
     /// Assembles a state from loaded and checked shards; `shards.len()` is
     /// a power of two.
-    pub(crate) fn new(schema: ObjectSchema, shards: Box<[ObjectShard]>, populated: Populated) -> Self {
+    pub(crate) fn new(
+        schema: ObjectSchema,
+        shards: Box<[ObjectShard]>,
+        populated: Populated,
+    ) -> Self {
         debug_assert!(shards.len().is_power_of_two());
         ObjectState {
             schema,
@@ -230,7 +234,9 @@ impl<'a> Record<'a> {
     /// The raw value of a field in this record.
     #[inline]
     fn raw(&self, layout: &FieldLayout) -> u64 {
-        self.shard.fixed.get(self.base + layout.offset, layout.width)
+        self.shard
+            .fixed
+            .get(self.base + layout.offset, layout.width)
     }
 
     /// The raw value of a field, `None` when it is all ones (null).
@@ -252,7 +258,8 @@ impl<'a> Record<'a> {
     /// Reads a `long` field.
     #[inline]
     pub fn read_long(&self, field: usize) -> Option<i64> {
-        self.non_null(field, FieldKind::Long).map(zigzag_decode_long)
+        self.non_null(field, FieldKind::Long)
+            .map(zigzag_decode_long)
     }
 
     /// Reads a `boolean` field.
