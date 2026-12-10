@@ -26,3 +26,7 @@ The Rust implementation is under construction and has not been released.
   `local_name`, `local_path`), compression hooks (`Compressor`,
   `CompressWriter`, `NoCompression`) and the announcement file
   (`ANNOUNCEMENT_FILE`, `read_announcement`, `write_announcement`).
+- `read`, `index`, `consumer`: the consumer-side API, as a draft for review:
+  every item is declared and documented, and the functions that do the work
+  panic with `todo!()` until they are implemented. The examples under
+  `hollow-native/examples` show its use.
