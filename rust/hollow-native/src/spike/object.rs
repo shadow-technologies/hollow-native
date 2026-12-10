@@ -150,14 +150,14 @@ impl ObjectState {
         if !self.populated.contains(ordinal) {
             return None;
         }
-        #[cfg(spike_get = "unchecked")]
+        #[cfg(any(spike_get = "unchecked", spike_get = "bytes56u"))]
         #[allow(unsafe_code)]
         // SAFETY: measurement only; the mask is below the shard count.
         let shard = unsafe {
             self.shards
                 .get_unchecked((ordinal & self.shard_mask) as usize)
         };
-        #[cfg(not(spike_get = "unchecked"))]
+        #[cfg(not(any(spike_get = "unchecked", spike_get = "bytes56u")))]
         let shard = &self.shards[(ordinal & self.shard_mask) as usize];
         let shard_ordinal = ordinal >> self.shard_shift;
         Some(Record {
@@ -232,11 +232,11 @@ impl<'a> Record<'a> {
     /// The layout of field `field` when it is of kind `kind`.
     #[inline]
     fn layout(&self, field: usize, kind: FieldKind) -> Option<&'a FieldLayout> {
-        #[cfg(spike_get = "unchecked")]
+        #[cfg(any(spike_get = "unchecked", spike_get = "bytes56u"))]
         #[allow(unsafe_code)]
         // SAFETY: measurement only, with in-range fields.
         let layout = unsafe { self.shard.fields.get_unchecked(field) };
-        #[cfg(not(spike_get = "unchecked"))]
+        #[cfg(not(any(spike_get = "unchecked", spike_get = "bytes56u")))]
         let layout = self.shard.fields.get(field)?;
         #[cfg(spike_typecheck = "debug")]
         debug_assert_eq!(layout.kind, kind);
@@ -348,7 +348,7 @@ impl<'a> Record<'a> {
         };
         // The loader checked that the offsets never decrease and stay
         // within the bytes, so this never fails.
-        #[cfg(spike_get = "unchecked")]
+        #[cfg(any(spike_get = "unchecked", spike_get = "bytes56u"))]
         #[allow(unsafe_code)]
         // SAFETY: measurement only; the loader checked the offsets.
         return Some(unsafe {
@@ -357,7 +357,7 @@ impl<'a> Record<'a> {
                 .get_unchecked(field)
                 .get_unchecked(start as usize..end as usize)
         });
-        #[cfg(not(spike_get = "unchecked"))]
+        #[cfg(not(any(spike_get = "unchecked", spike_get = "bytes56u")))]
         self.shard.var_data[field].get(start as usize..end as usize)
     }
 }

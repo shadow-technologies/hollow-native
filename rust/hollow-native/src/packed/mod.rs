@@ -116,14 +116,14 @@ fn get_bits(words: &[u64], off: u64, width: u32) -> u64 {
 pub(crate) struct PackedArray {
     /// The data words followed by [`PADDING_WORDS`] zero words.
     words: Box<[u64]>,
-    #[cfg(any(spike_get = "bytes", spike_get = "bytes56"))]
+    #[cfg(any(spike_get = "bytes", spike_get = "bytes56", spike_get = "bytes56u"))]
     bytes: Box<[u8]>,
 }
 
 impl PackedArray {
     fn from_words(words: Box<[u64]>) -> Self {
         PackedArray {
-            #[cfg(any(spike_get = "bytes", spike_get = "bytes56"))]
+            #[cfg(any(spike_get = "bytes", spike_get = "bytes56", spike_get = "bytes56u"))]
             bytes: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
             words,
         }
@@ -155,11 +155,11 @@ impl PackedArray {
     /// makes one bounds check.
     #[inline]
     pub(crate) fn get(&self, off: u64, width: u32) -> u64 {
-        #[cfg(any(spike_get = "bytes", spike_get = "bytes56"))]
+        #[cfg(any(spike_get = "bytes", spike_get = "bytes56", spike_get = "bytes56u"))]
         return self.get_from_bytes(off, width);
         #[cfg(spike_get = "unchecked")]
         return get_bits_unchecked(&self.words, off, width);
-        #[cfg(not(any(spike_get = "bytes", spike_get = "bytes56", spike_get = "unchecked")))]
+        #[cfg(not(any(spike_get = "bytes", spike_get = "bytes56", spike_get = "bytes56u", spike_get = "unchecked")))]
         get_bits(&self.words, off, width)
     }
 
@@ -173,11 +173,20 @@ impl PackedArray {
 
     /// TEMPORARY spike variant: an unaligned little-endian load from a byte
     /// copy of the words.
-    #[cfg(any(spike_get = "bytes", spike_get = "bytes56"))]
+    #[cfg(any(spike_get = "bytes", spike_get = "bytes56", spike_get = "bytes56u"))]
     #[inline]
     fn get_from_bytes(&self, off: u64, width: u32) -> u64 {
         let i = (off >> 3) as usize;
         let s = (off & 7) as u32;
+        #[cfg(spike_get = "bytes56u")]
+        #[allow(unsafe_code)]
+        if width <= 56 {
+            debug_assert!(i + 8 <= self.bytes.len());
+            // SAFETY: measurement only; the loader keeps reads in the data.
+            let w = unsafe { self.bytes.get_unchecked(i..i + 8) };
+            let w: [u8; 8] = w.try_into().unwrap_or([0; 8]);
+            return (u64::from_le_bytes(w) >> s) & width_mask(width);
+        }
         #[cfg(spike_get = "bytes56")]
         if width <= 56 {
             let Some(w) = self.bytes.get(i..i + 8) else {

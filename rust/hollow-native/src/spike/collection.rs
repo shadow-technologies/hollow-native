@@ -91,14 +91,14 @@ impl CollState {
         if !self.populated.contains(ordinal) {
             return None;
         }
-        #[cfg(spike_get = "unchecked")]
+        #[cfg(any(spike_get = "unchecked", spike_get = "bytes56u"))]
         #[allow(unsafe_code)]
         // SAFETY: measurement only; the mask is below the shard count.
         let shard = unsafe {
             self.shards
                 .get_unchecked((ordinal & self.shard_mask) as usize)
         };
-        #[cfg(not(spike_get = "unchecked"))]
+        #[cfg(not(any(spike_get = "unchecked", spike_get = "bytes56u")))]
         let shard = &self.shards[(ordinal & self.shard_mask) as usize];
         Some((shard, ordinal >> self.shard_shift))
     }
