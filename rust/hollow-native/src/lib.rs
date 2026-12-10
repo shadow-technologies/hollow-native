@@ -15,6 +15,17 @@
 //!   compression hooks, the announcement file, and [`blob::DecodeError`],
 //!   the error every decoder of blob data returns.
 //!
+//! The consumer side is designed but not built yet: its API is declared and
+//! documented, for review, and the functions that do the work panic with
+//! `todo!()`.
+//!
+//! - [`read`]: immutable read states loaded from snapshots and moved by
+//!   deltas, records read in place, hash-key lookups, type filters.
+//! - [`index`]: unique key and hash indexes, as immutable values that
+//!   follow a state.
+//! - [`consumer`]: refreshing from a blob store, and publishing each version
+//!   as a bundle of its state and the values attached to it.
+//!
 //! ```
 //! use hollow_native::schema::{self, Schema};
 //!
@@ -30,6 +41,9 @@
 #![warn(missing_docs)]
 
 pub mod blob;
+pub mod consumer;
+pub mod index;
+pub mod read;
 pub mod schema;
 
 // The crate-private foundations below are what the read engine, the delta

@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Finding records by the values of their fields: Java's
+//! `HollowPrimaryKeyIndex` ([`UniqueKeyIndex`]) and `HollowHashIndex`
+//! ([`HashIndex`]).
+//!
+//! **API draft.** The items of this module are declared and documented but
+//! not implemented yet: their bodies panic with `todo!()`.
+//!
+//! # Starting points
+//!
+//! - [`UniqueKeyIndex::primary_key`] indexes an object type by the primary
+//!   key its schema declares, and [`UniqueKeyIndex::new`] by any field
+//!   paths; [`find`](UniqueKeyIndex::find) returns the ordinal of the record
+//!   with a key.
+//! - [`HashIndex::new`] indexes an object type by one or more match paths,
+//!   and selects records along a select path from each match;
+//!   [`find_matches`](HashIndex::find_matches) returns every selected
+//!   ordinal.
+//! - A [`Consumer`](crate::consumer::Consumer) keeps indexes in step with
+//!   the versions it publishes: [`Consumer::attach_index`](crate::consumer::Consumer::attach_index).
+//!
+//! # Hollow concepts
+//!
+//! - An index holds ordinals, not values: a lookup hashes the key it is
+//!   given and compares it with the fields of the records it probes, read
+//!   in place from the state. Indexes are therefore small (a few bits per
+//!   record), and allocate nothing per lookup.
+//! - A *field path* names a value by the fields that lead to it from the
+//!   indexed type, separated by dots. Unique keys follow references only
+//!   (`director.name`) and expand a path that ends at a reference to a type
+//!   with a single field, or a single-field primary key (`title` and
+//!   `title.value` are the same for a referenced `String`); a path ending
+//!   in `!` stops at the reference, whose ordinal is then the key. Hash
+//!   index paths also step into lists and sets with `element` and into maps
+//!   with `key` and `value` (`actors.element.actorId`), and are never
+//!   expanded.
+//!
+//! # Indexes are values
+//!
+//! An index is immutable and built over one [`ReadState`],
+//! which it holds (a cheap clone): every ordinal it returns is an ordinal of
+//! [`state()`](UniqueKeyIndex::state), the state the answer was found in,
+//! however a consumer has moved on since. To follow a consumer, an index is
+//! updated into a new value for the next state with
+//! [`updated`](UniqueKeyIndex::updated), which reuses what it can: the
+//! whole index when the indexed types did not change, the previous table
+//! with the delta's removed and added records applied when a few changed,
+//! and a full rebuild otherwise. A consumer does this for every version it
+//! publishes, before publishing it, for the indexes attached to it.
+//!
+//! # Keys, nulls and mismatches
+//!
+//! Lookups take any [`Key`](crate::read::Key): a scalar, a tuple for a
+//! compound key, or a slice of [`KeyValue`](crate::read::KeyValue)s built
+//! at run time. Values convert to the field types as `KeyValue` documents.
+//! Field paths, nulls and equality follow Java, which the parity suite
+//! checks:
+//!
+//! - A null `int` or `long` field is indexed under the value Hollow reads it
+//!   as, `i32::MIN` or `i64::MIN`; a null `float` or `double` as NaN.
+//! - A unique key compares `float` and `double` with `==`, so NaN finds
+//!   nothing; a hash index compares their bits, so NaN finds NaN (and null).
+//! - A unique key finds a null `boolean` or `string` field with
+//!   [`KeyValue::Null`](crate::read::KeyValue::Null); a hash index never
+//!   matches null `boolean`, `string` or `bytes` fields.
+//!
+//! Where Java throws on a lookup (the wrong number of values, a value of a
+//! type the field cannot take, a null for most field types), these indexes
+//! find nothing; [`UniqueKeyIndex::check_key`] says why a key cannot match.
+//! Where Java cannot build an index (a key path crossing a null reference,
+//! a path that does not resolve), building returns an [`Error`].
+//!
+//! # Threading
+//!
+//! Indexes are `Send + Sync`; lookups take `&self`, never lock, and may run
+//! on any number of threads.
+//!
+//! # Coming from Java
+//!
+//! | Java | Rust |
+//! | --- | --- |
+//! | `HollowPrimaryKeyIndex(engine, type, fields...)`, `HollowUniqueKeyIndex` | [`UniqueKeyIndex::new`] |
+//! | `HollowPrimaryKeyIndex(engine, primaryKey)` | [`UniqueKeyIndex::primary_key`] |
+//! | `getMatchingOrdinal(keys...)` | [`UniqueKeyIndex::find`], `Option<Ordinal>` |
+//! | `containsDuplicates()`, `getDuplicateKeys()` | [`UniqueKeyIndex::contains_duplicates`], [`UniqueKeyIndex::duplicate_keys`] |
+//! | `HollowHashIndex(engine, type, select, match...)` | [`HashIndex::new`] |
+//! | `findMatches(...)`, `HollowHashIndexResult`, `HollowOrdinalIterator` | [`HashIndex::find_matches`], [`Matches`] |
+//! | `listenForDeltaUpdates()`, `detachFromDeltaUpdates()` | [`updated`](UniqueKeyIndex::updated), and [`Consumer::attach_index`](crate::consumer::Consumer::attach_index) with dropping its handle |
+//! | `approxHeapFootprintInBytes()` | [`UniqueKeyIndex::approx_heap_size`], [`HashIndex::approx_heap_size`] |
+//!
+//! # Example
+//!
+//! ```no_run
+//! use hollow_native::index::{HashIndex, UniqueKeyIndex};
+//! use hollow_native::read::ReadState;
+//!
+//! # fn f(state: &ReadState) -> Result<(), Box<dyn std::error::Error>> {
+//! let by_id = UniqueKeyIndex::primary_key(state, "Movie")?;
+//! if let Some(ordinal) = by_id.find(6i64) {
+//!     println!("movie 6 is ordinal {ordinal}");
+//! }
+//! let by_title_and_year = UniqueKeyIndex::new(state, "Movie", ["title", "releaseYear"])?;
+//! let matrix = by_title_and_year.find(("The Matrix", 1999));
+//!
+//! let by_actor = HashIndex::new(state, "Movie", "", ["actors.element.actorId"])?;
+//! for movie in by_actor.find_matches(102i64) {
+//!     println!("actor 102 is in movie {movie}");
+//! }
+//! # Ok(())
+//! # }
+//! ```
+
+// The bodies of this module are `todo!()` until the indexes are built:
+// parameters and private fields are unused until then. This allowance goes
+// away when the bodies arrive.
+#![allow(unused_variables, dead_code, clippy::needless_pass_by_value)]
+
+mod error;
+mod hash;
+mod unique;
+
+pub use error::Error;
+pub use hash::{HashIndex, MatchIter, Matches};
+pub use unique::{DuplicateKey, UniqueKeyIndex};
+
+use crate::read::ReadState;
+
+/// An index that can be updated from one state to the next: what
+/// [`Consumer::attach_index`](crate::consumer::Consumer::attach_index)
+/// needs to keep an index in step with a consumer.
+///
+/// [`UniqueKeyIndex`] and [`HashIndex`] implement it, and so can the typed
+/// indexes generated code builds on them.
+pub trait Updatable: Sized + Send + Sync + 'static {
+    /// The index over `next`, built from this one as cheaply as possible,
+    /// or from scratch. `self` is unchanged.
+    ///
+    /// # Errors
+    ///
+    /// The errors of building the index over `next`.
+    fn updated(&self, next: &ReadState) -> Result<Self, Error>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Indexes and lookup results can be shared between threads.
+    #[test]
+    fn types_are_send_and_sync() {
+        fn check<T: Send + Sync>() {}
+        check::<UniqueKeyIndex>();
+        check::<HashIndex>();
+        check::<Matches<'static>>();
+        check::<Error>();
+    }
+}
