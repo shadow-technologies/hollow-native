@@ -22,8 +22,7 @@ defaults:
 # Jobs run only when what they check changed (tools/ci/changed-areas.sh): a
 # pull request that edits only documentation builds the site and runs the
 # documentation tests, and one that touches neither code nor documentation
-# (the release workflow, a template) runs nothing but the first and last
-# jobs. A change to this file runs everything. The last job, all-checks, is
+# (a release script, a template) runs nothing but the first and last jobs. A change to this file runs everything. The last job, all-checks, is
 # the one to require in branch protection: it always runs, and fails when a
 # job that ran failed.
 jobs:
@@ -33,6 +32,7 @@ jobs:
       code: ${{ steps.areas.outputs.code }}
       docs: ${{ steps.areas.outputs.docs }}
       fixtures: ${{ steps.areas.outputs.fixtures }}
+      workflows: ${{ steps.areas.outputs.workflows }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -246,6 +246,29 @@ jobs:
           java-version: "17"
       - run: tools/java-fixtures/generate.sh
 
+  # The workflow files themselves, with actionlint: a mistake GitHub would
+  # reject when the workflow starts (a context used where it is not
+  # available, a job that needs one that does not exist, a wrong key) fails
+  # here instead of at the next tag. The release workflow runs only for a
+  # tag, so nothing else checks it before one is pushed. The binary is
+  # pinned by version and by the checksum its release publishes.
+  workflows:
+    needs: changes
+    if: needs.changes.outputs.workflows == 'true'
+    runs-on: ubuntu-latest
+    env:
+      ACTIONLINT_VERSION: "1.7.12"
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download actionlint and check its checksum
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/actionlint.tar.gz" \
+            "https://github.com/rhysd/actionlint/releases/download/v$ACTIONLINT_VERSION/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+      - run: '"$RUNNER_TEMP/actionlint" -color'
+
   # One result for the whole workflow, whatever ran: a job skipped because
   # its area did not change counts as passed.
   all-checks:
@@ -259,6 +282,7 @@ jobs:
       - performance
       - public-fakedata
       - java-fixtures
+      - workflows
     runs-on: ubuntu-latest
     steps:
       - env:

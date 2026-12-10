@@ -13,9 +13,10 @@
 #             overrides/): the site is built and the documentation tests run.
 #   fixtures  the Java fixture tools or the Java reference changed: the
 #             generator runs (and code is set too).
+#   workflows a workflow file changed: the workflow files are linted.
 #
-# A file that falls in no area (the release workflow and its scripts, issue
-# and pull request templates, .gitignore) needs none of them. A change to
+# A file that falls in no area (the release scripts, issue and pull request
+# templates, .gitignore) needs none of them. A change to
 # the CI workflow or to this script needs all of them, and so does a change
 # whose base is unknown: when in doubt, everything runs.
 #
@@ -29,14 +30,18 @@ head="${2:-HEAD}"
 code=false
 docs=false
 fixtures=false
+workflows=false
 
 if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-  code=true docs=true fixtures=true
+  code=true docs=true fixtures=true workflows=true
 else
   while IFS= read -r -d '' file; do
     case "$file" in
       .github/workflows/ci.yml | tools/ci/*)
-        code=true docs=true fixtures=true
+        code=true docs=true fixtures=true workflows=true
+        ;;
+      .github/workflows/*)
+        workflows=true
         ;;
       # Before the directories below: go/README.md and go/CHANGELOG.md are
       # documentation, checked by the documentation tests.
@@ -58,3 +63,4 @@ fi
 echo "code=$code"
 echo "docs=$docs"
 echo "fixtures=$fixtures"
+echo "workflows=$workflows"

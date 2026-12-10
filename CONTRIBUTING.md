@@ -164,7 +164,7 @@ Apache-2.0` followed by a blank line (Java files too);
   documentation build and the license checks. Each job runs only when what
   it checks changed (`tools/ci/changed-areas.sh`): a change to documentation
   alone builds the site and runs the documentation tests, not the test
-  suites.
+  suites. A change to a workflow file is checked with `actionlint`.
 - A maintainer reviews and merges. Releases are made by maintainers,
   following [RELEASING.md](RELEASING.md).
 
