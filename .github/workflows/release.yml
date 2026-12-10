@@ -5,12 +5,23 @@
 # workflow publishes is the GitHub release (the Go module proxy serves the
 # module from the tag itself). It needs no secret beyond the GITHUB_TOKEN,
 # and only the last job may write to the repository.
+#
+# Run by hand (workflow_dispatch) it is a rehearsal: every check runs for the
+# version given, from the branch it is started on, and nothing is published.
+# A pushed tag cannot be taken back, so rehearse a change to this file before
+# the next tag.
 name: release
 
 on:
   push:
     tags:
       - "go/v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Rehearse the release of this tag (go/vX.Y.Z) without publishing; go/CHANGELOG.md must have its section"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -37,8 +48,11 @@ jobs:
         with:
           fetch-depth: 0
       - id: version
-        run: echo "version=$(tools/release/check-tag.sh "$GITHUB_REF_NAME")" >> "$GITHUB_OUTPUT"
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: echo "version=$(tools/release/check-tag.sh "$TAG")" >> "$GITHUB_OUTPUT"
       - name: The tagged commit is on the default branch
+        if: github.event_name == 'push'
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
@@ -150,9 +164,12 @@ jobs:
         working-directory: go
     env:
       GOTOOLCHAIN: local
-      HOLLOW_FAKEDATA_DIR: ${{ runner.temp }}/hollow-fakedata
       HOLLOW_PARITY_REQUIRE_JAVA: "1"
     steps:
+      # The runner context is not available in a job's env, so the directory
+      # is set here for the steps that follow.
+      - run: echo "HOLLOW_FAKEDATA_DIR=$RUNNER_TEMP/hollow-fakedata" >> "$GITHUB_ENV"
+        working-directory: ${{ github.workspace }}
       - uses: actions/checkout@v4
         with:
           submodules: recursive
@@ -206,8 +223,9 @@ jobs:
       - run: zensical build --strict
 
   # The GitHub release: the changelog section as its notes, and the parity
-  # reports attached.
+  # reports attached. Not in a rehearsal.
   release:
+    if: github.event_name == 'push'
     needs:
       - tag
       - verify

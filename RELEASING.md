@@ -230,6 +230,13 @@ Rust procedure will be added with the Rust implementation.
       go test ./parity -run TestParity -parity.strict -parity.random=50 -count=1
       go test ./parity -run TestParity -parity.impl=java -parity.random=20 -count=1
 
+- [ ] If `.github/workflows/release.yml` or a script under `tools/release/`
+      changed since the last release, rehearse the release workflow on the
+      release branch: it runs every check for the version and publishes
+      nothing.
+
+      gh workflow run release.yml --ref release/go-v0.2.0 -f tag=go/v0.2.0
+
 - [ ] Open the pull request; merge it when continuous integration is green
       and it has been reviewed.
 
@@ -286,7 +293,10 @@ defect: re-run the failed jobs from the workflow's page.
 ## What the release workflow checks
 
 The release workflow (`.github/workflows/release.yml`) runs when a tag
-matching `go/v*` is pushed. It needs no secret other than the `GITHUB_TOKEN`
+matching `go/v*` is pushed. Started by hand with a tag name, it is a
+rehearsal: the same jobs run from the branch it was started on, except the
+check that the commit is on the default branch and the last job, so nothing
+is published. It needs no secret other than the `GITHUB_TOKEN`
 GitHub provides; only its last job has permission to write (to create the
 release). Its jobs:
 
