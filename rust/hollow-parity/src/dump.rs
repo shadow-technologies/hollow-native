@@ -738,7 +738,7 @@ mod tests {
     #[test]
     fn reads_filter_rules() {
         let rules = filter_rules(
-            r#" {"rules": [ {"op": "excludeAll"}, {"op":"include","type":"Movie","field":null},
+            r#" {"rules": [ {"op": "excludeAll"}, {"op":"include","type":"Mov\u0069e","field":null},
                 {"op": "excludeRecursive", "type": "A", "field": "b\"c", "extra": [1, -2.5e3, true]} ],
                 "other": {}} "#,
         )
@@ -763,8 +763,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            filter_rules(r#"{"rules":[{"op":"x","type":"😀é"}]}"#).unwrap()[0].type_name,
-            Some("😀é".into())
+            filter_rules(r#"{"rules":[{"op":"x","type":"\ud83d\ude00é\n"}]}"#).unwrap()[0].type_name,
+            Some("😀é\n".into())
         );
         for bad in ["", "[]", "{\"rules\": 1}", "{\"rules\": [1]}", "{\"rules\": [", "{} x", "{\"a\" 1}"] {
             assert!(filter_rules(bad).is_err(), "{bad:?}");
@@ -775,7 +775,7 @@ mod tests {
     fn quotes_as_java_does() {
         let mut line = String::new();
         push_quoted(&mut line, "a\"b\\c\u{7f}\u{1f}é😀".encode_utf16());
-        assert_eq!(line, r#""a\"b\\c\u007f\u001fé😀""#);
+        assert_eq!(line, r#""a\"b\\c\u007f\u001f\u00e9\ud83d\ude00""#);
     }
 
     /// Every step leaves its dumps or an error file: a step kind not

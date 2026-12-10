@@ -373,12 +373,13 @@ mod tests {
     /// The kept types, and the kept fields of each kept object type.
     fn kept(filter: TypeFilter) -> Vec<String> {
         let schemas = schema::parse_all(MODEL).unwrap();
-        let Some(resolved) = filter.resolve(&schemas) else {
-            return schemas.iter().map(|s| s.name().to_owned()).collect();
-        };
+        let resolved = filter.resolve(&schemas);
+        let includes_type = |t: &str| resolved.as_ref().is_none_or(|r| r.includes_type(t));
+        let includes_field =
+            |t: &str, f: &str| resolved.as_ref().is_none_or(|r| r.includes_field(t, f));
         let mut out = Vec::new();
         for s in &schemas {
-            if !resolved.includes_type(s.name()) {
+            if !includes_type(s.name()) {
                 continue;
             }
             match s {
@@ -387,7 +388,7 @@ mod tests {
                         .fields()
                         .iter()
                         .map(|f| f.name())
-                        .filter(|f| resolved.includes_field(s.name(), f))
+                        .filter(|f| includes_field(s.name(), f))
                         .collect();
                     out.push(format!("{}({})", s.name(), fields.join(",")));
                 }

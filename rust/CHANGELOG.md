@@ -30,3 +30,21 @@ The Rust implementation is under construction and has not been released.
   every item is declared and documented, and the functions that do the work
   panic with `todo!()` until they are implemented. The examples under
   `hollow-native/examples` show its use.
+- `read`: reading snapshots works. `ReadState::read_snapshot` and
+  `ReadOptions::read_snapshot` load a snapshot, validating everything the
+  reads rely on (a corrupt or truncated blob is a `DecodeError`, never a
+  panic); `TypeFilter` leaves types and fields out as Java's does,
+  recursive rules included; `ReadState::empty`, `types`, `type_state`,
+  `object_type`, `list_type`, `set_type`, `map_type`, `header_tags` and
+  `randomized_tag` give the state's contents. `ObjectState` reads fields by
+  position (`read_int`, `read_str`, ..., `read_value`, `is_null`,
+  `field_index`), and the new `ObjectRecord` (`ObjectState::record`,
+  `ObjectState::records`) reads several fields of one record located once;
+  `Column` reads a field with a static type. `ListState`, `SetState` and
+  `MapState` read records through `ListRecord`, `SetRecord` and
+  `MapRecord`, whose iterators allocate nothing and follow Java's bucket
+  order; `SetRecord::contains` and `MapRecord::get` probe by ordinal.
+  `HollowStr` gains `code_point_count`, `len_utf16` and `is_empty`.
+  `ReadState::checksum` and `checksum_with_common_schemas` compute Java's
+  `HollowChecksum`. Still `todo!()`: applying deltas, `changes_since`, and
+  hash-key lookups (`find`, `hash_key_types`).

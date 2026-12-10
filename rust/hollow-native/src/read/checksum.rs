@@ -69,25 +69,40 @@ pub(crate) fn checksum(state: &ReadState, other: &ReadState) -> i32 {
 
 /// Calls `f` with each populated ordinal of each shard, shard by shard,
 /// each shard's in ascending order, with its shard and shard ordinal.
-fn for_each_by_shard<S>(
-    populated: &OrdinalSet,
-    max_ordinal: Option<u32>,
-    shards: &[S],
-    mut f: impl FnMut(&S, u32, u32),
-) {
-    let Some(max) = max_ordinal else { return };
+///
+/// It costs O(shards + bits of the populated set) whatever the max
+/// ordinal: with at most 64 shards, each shard's ordinals are picked out of
+/// each word by a mask; with more, each shard's are visited by stride.
+fn for_each_by_shard<S>(populated: &OrdinalSet, shards: &[S], mut f: impl FnMut(&S, u32, u32)) {
+    let words = populated.words();
+    let count = shards.len() as u64;
     let shift = shards.len().trailing_zeros();
     for (s, shard) in shards.iter().enumerate() {
-        // Shard ordinal `so` of shard `s` is ordinal `so << shift | s`; the
-        // shard's ordinals go up to the type's max ordinal.
-        let s = s as u32;
-        if s > max {
-            break;
-        }
-        for so in 0..=(max - s) >> shift {
-            let ordinal = so << shift | s;
-            if populated.contains(ordinal) {
-                f(shard, ordinal, so);
+        let s = s as u64;
+        if count <= 64 {
+            // The bits of shard s in a word: every count-th from bit s.
+            let mut mask = 0u64;
+            let mut bit = s;
+            while bit < 64 {
+                mask |= 1 << bit;
+                bit += count;
+            }
+            for (i, &word) in words.iter().enumerate() {
+                let mut bits = word & mask;
+                while bits != 0 {
+                    // A loaded set has fewer than 2^32 bits.
+                    let ordinal = (i as u32) << 6 | bits.trailing_zeros();
+                    bits &= bits - 1;
+                    f(shard, ordinal, ordinal >> shift);
+                }
+            }
+        } else {
+            let mut ordinal = s;
+            while ordinal < words.len() as u64 * 64 {
+                if populated.contains(ordinal as u32) {
+                    f(shard, ordinal as u32, (ordinal >> shift) as u32);
+                }
+                ordinal += count;
             }
         }
     }
@@ -112,7 +127,6 @@ fn object_checksum(ours: &ObjectState, theirs: &ObjectState) -> i32 {
     let mut c = Checksum::default();
     for_each_by_shard(
         ours.populated_ordinals(),
-        ours.max_ordinal(),
         ours.shards(),
         |shard, ordinal, so| {
             c.apply_int(ordinal as i32);
@@ -158,7 +172,6 @@ fn list_checksum(coll: &CollState) -> i32 {
     let mut c = Checksum::default();
     for_each_by_shard(
         coll.populated(),
-        coll.max_ordinal(),
         coll.shards(),
         |shard, ordinal, so| {
             c.apply_int(ordinal as i32);
@@ -178,7 +191,6 @@ fn hashed_checksum(coll: &CollState, map: bool) -> i32 {
     let mut c = Checksum::default();
     for_each_by_shard(
         coll.populated(),
-        coll.max_ordinal(),
         coll.shards(),
         |shard: &Arc<CollShard>, ordinal, so| {
             c.apply_int(ordinal as i32);

@@ -285,6 +285,10 @@ fn drop_fields(
     }
     let blob_bits = offset;
     let mut out = PackedArrayMut::new(records * kept_bits);
+    if kept_bits == 0 {
+        // Nothing to copy, however many records there are.
+        return out.freeze();
+    }
     let mut dst = 0;
     for r in 0..records {
         for &(off, bits) in &runs {
@@ -299,7 +303,10 @@ fn drop_fields(
 /// decrease and stay within the field's bytes, which the reads rely on.
 fn check_var_offsets(shard: &ObjectShard, records: u64) -> Result<(), DecodeError> {
     for (layout, data) in shard.fields.iter().zip(&shard.var_data) {
-        if !layout.kind.is_var() {
+        // A field of width 0 ends every value at 0, which is always valid;
+        // skipping it also keeps this loop bounded by the data when records
+        // are 0 bits wide, where a max ordinal costs no data.
+        if !layout.kind.is_var() || layout.width == 0 {
             continue;
         }
         let limit = data.len() as u64;
@@ -381,6 +388,11 @@ fn read_coll_shard<R: Read>(
         return Err(DecodeError::Corrupt(
             "collection headers shorter than their records",
         ));
+    }
+    // Headers of 0 bits hold only empty records, valid however many there
+    // are: their count costs no data, so it must not cost a loop either.
+    if header_bits == 0 {
+        return Ok((max, shard));
     }
     // The pointers must not decrease and must stay within the units; the
     // declared total describes this shard's data.

@@ -109,10 +109,6 @@ impl CollState {
         &self.populated
     }
 
-    pub(crate) fn max_ordinal(&self) -> Option<Ordinal> {
-        self.max_ordinal
-    }
-
     pub(crate) fn shards(&self) -> &[Arc<CollShard>] {
         &self.shards
     }

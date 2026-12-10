@@ -72,6 +72,11 @@ impl OrdinalSet {
         }
     }
 
+    /// The bits of the set: bit `o % 64` of word `o / 64` is ordinal `o`.
+    pub(crate) fn words(&self) -> &[u64] {
+        &self.words
+    }
+
     /// The words without the zero words at the end.
     fn significant_words(&self) -> &[u64] {
         let n = self.words.iter().rposition(|&w| w != 0).map_or(0, |i| i + 1);

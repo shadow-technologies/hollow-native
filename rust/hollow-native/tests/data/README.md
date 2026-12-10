@@ -1,7 +1,9 @@
 # Test data written by Java Hollow
 
-The integration tests in `tests/java_data.rs` read these files, which Java
-Hollow 7.17.0 (the submodule `third_party/hollow-java`) wrote.
+The integration tests in `tests/java_data.rs`, the unit tests of the `read`
+module (`src/read/tests.rs`) and the parity driver's tests read these
+files, which Java Hollow 7.17.0 (the submodule `third_party/hollow-java`)
+wrote.
 
 ## Blobs of the `edge-dedup` scenario
 
@@ -42,7 +44,35 @@ jar="$(parity/java/build.sh)"
 java -jar "$jar" produce --scenario rust/hollow-native/tests/data/spike-mixed.json --out "$dir"
 ```
 
-and copied from `$dir/snapshot-1`. `tests/spike_digest.rs` checks the
+and copied from `$dir/snapshot-1`. The driver's `digest.rs` checks the
 `read-all` digest (`parity/README.md`) of it and of
 `edge-dedup-snapshot-1.blob` against the digests the Java and Go drivers'
 `bench --workload read-all` report for the same files.
+
+## The `collections` snapshot
+
+`collections-snapshot-1.blob` is the snapshot the Java parity driver
+publishes for the scenario `collections.json` in this directory: sets and
+maps with and without a hash key (one keyed by a non-ASCII string), a list
+of sets, empty and null collections, and two shards for `Book` and
+`SetOfBook`. It was produced, like the others, with
+
+```sh
+java -jar "$jar" produce --scenario rust/hollow-native/tests/data/collections.json --out "$dir"
+```
+
+and copied from `$dir/snapshot-1`.
+
+## Checksums
+
+The tests compare `ReadState::checksum` with what Java's `HollowChecksum`
+computes for the same files, as the Java driver's checksum dump reports it
+(`java -jar "$jar" dump --blobs DIR --out OUT snapshot:1`, with the file
+copied to `DIR/snapshot-1`, and `--filter FILE` for a filtered state):
+
+| Snapshot | Filter | Checksum |
+| --- | --- | --- |
+| `edge-dedup-snapshot-1.blob` | none | -1941499162 |
+| `spike-mixed-snapshot-1.blob` | none | -3291364 |
+| `collections-snapshot-1.blob` | none | 1168523904 |
+| `collections-snapshot-1.blob` | `{"rules":[{"op":"exclude","type":"Book"},{"op":"include","type":"Book","field":"n"},{"op":"excludeRecursive","type":"SetOfTag"}]}` | -902660182 |
