@@ -127,11 +127,12 @@ fn publish_snapshot(dir: &std::path::Path) -> Result<(), Box<dyn Error>> {
     }];
     let mut state = WriteState::new();
     state.register::<Movie>()?; // optional: the first add registers it
-    let mut writer = state.writer();
-    for movie in &movies {
-        writer.add(movie)?;
-    }
-    drop(writer); // writes take `&mut`: no writer may still be adding
+    {
+        let mut writer = state.writer();
+        for movie in &movies {
+            writer.add(movie)?;
+        }
+    } // writes take `&mut`: no writer may still be adding
     let mut out = std::fs::File::create(Blob::Snapshot { version: 1 }.local_path(dir))?;
     state.write_snapshot(&mut out)?;
     hollow_native::blob::write_announcement(dir, 1)?;
