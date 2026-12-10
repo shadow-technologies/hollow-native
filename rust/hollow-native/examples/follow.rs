@@ -27,7 +27,7 @@ use hollow_native::consumer::{
     Follower, RefreshListener,
 };
 use hollow_native::index::{HashIndex, UniqueKeyIndex};
-use hollow_native::read::{Column, ObjectState, Ordinal, ReadState, SetState, TypeState};
+use hollow_native::read::{Column, ObjectState, Ordinal, ReadState, SetState};
 
 /// The types and columns requests read: a typed view of one version, the
 /// kind of value a derive macro generates.
@@ -65,18 +65,9 @@ impl Attach for MovieViews {
     type Error = BoxError;
 
     fn build(&self, state: &ReadState) -> Result<MovieView, BoxError> {
-        let movies = state
-            .type_state("Movie")
-            .and_then(TypeState::as_object)
-            .ok_or("no Movie type")?;
-        let actors = state
-            .type_state("Actor")
-            .and_then(TypeState::as_object)
-            .ok_or("no Actor type")?;
-        let casts = state
-            .type_state("SetOfActor")
-            .and_then(TypeState::as_set)
-            .ok_or("no SetOfActor type")?;
+        let movies = state.object_type("Movie").ok_or("no Movie type")?;
+        let actors = state.object_type("Actor").ok_or("no Actor type")?;
+        let casts = state.set_type("SetOfActor").ok_or("no SetOfActor type")?;
         Ok(MovieView {
             title: Column::new(movies, "title")?,
             release_year: Column::new(movies, "releaseYear")?,
@@ -94,9 +85,9 @@ impl Attach for MovieViews {
         _: &ReadState,
         state: &ReadState,
     ) -> Result<MovieView, BoxError> {
-        let movies = state.type_state("Movie").and_then(TypeState::as_object);
-        let actors = state.type_state("Actor").and_then(TypeState::as_object);
-        let casts = state.type_state("SetOfActor").and_then(TypeState::as_set);
+        let movies = state.object_type("Movie");
+        let actors = state.object_type("Actor");
+        let casts = state.set_type("SetOfActor");
         if movies.is_some_and(|m| Arc::ptr_eq(m, &previous.movies))
             && actors.is_some_and(|a| Arc::ptr_eq(a, &previous.actors))
             && casts.is_some_and(|c| Arc::ptr_eq(c, &previous.casts))

@@ -122,6 +122,31 @@ impl ReadState {
         todo!()
     }
 
+    /// The state of the object type named `name`, or `None` when the state
+    /// holds no such type or it is of another kind: Java's cast of
+    /// `getTypeState(name)` to `HollowObjectTypeReadState`.
+    pub fn object_type(&self, name: &str) -> Option<&Arc<ObjectState>> {
+        self.type_state(name).and_then(TypeState::as_object)
+    }
+
+    /// The state of the list type named `name`, as
+    /// [`object_type`](ReadState::object_type) does for objects.
+    pub fn list_type(&self, name: &str) -> Option<&Arc<ListState>> {
+        self.type_state(name).and_then(TypeState::as_list)
+    }
+
+    /// The state of the set type named `name`, as
+    /// [`object_type`](ReadState::object_type) does for objects.
+    pub fn set_type(&self, name: &str) -> Option<&Arc<SetState>> {
+        self.type_state(name).and_then(TypeState::as_set)
+    }
+
+    /// The state of the map type named `name`, as
+    /// [`object_type`](ReadState::object_type) does for objects.
+    pub fn map_type(&self, name: &str) -> Option<&Arc<MapState>> {
+        self.type_state(name).and_then(TypeState::as_map)
+    }
+
     /// The states of every type, sorted by type name (Java's
     /// `getTypeStates`, in a defined order). Name order is the order
     /// Hollow's checksum folds types in, and the order of the parity

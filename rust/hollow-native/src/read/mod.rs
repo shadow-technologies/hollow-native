@@ -126,7 +126,7 @@
 //! use hollow_native::read::{Column, ReadState};
 //!
 //! let state = ReadState::read_snapshot(BufReader::new(File::open("snapshot-1")?))?;
-//! let movies = state.type_state("Movie").and_then(|t| t.as_object()).ok_or("no movies")?;
+//! let movies = state.object_type("Movie").ok_or("no movies")?;
 //! let title: Column<str> = Column::new(movies, "title")?;
 //! for ordinal in movies.populated_ordinals() {
 //!     if let Some(title) = title.get(ordinal) {

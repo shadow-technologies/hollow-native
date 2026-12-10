@@ -140,14 +140,14 @@ impl<T> fmt::Debug for Attachment<T> {
 ///     type Error = read::Error;
 ///
 ///     fn build(&self, state: &ReadState) -> Result<MovieView, read::Error> {
-///         let movies = state.type_state("Movie").and_then(|t| t.as_object()).ok_or(
+///         let movies = state.object_type("Movie").ok_or(
 ///             read::Error::NoSuchField { type_name: "Movie".into(), field: "title".into() },
 ///         )?;
 ///         Ok(MovieView { movies: Arc::clone(movies), title: Column::new(movies, "title")? })
 ///     }
 ///
 ///     fn update(&self, previous: &MovieView, _: &ReadState, state: &ReadState) -> Result<MovieView, read::Error> {
-///         match state.type_state("Movie").and_then(|t| t.as_object()) {
+///         match state.object_type("Movie") {
 ///             // Movie did not change: keep the columns.
 ///             Some(movies) if Arc::ptr_eq(movies, &previous.movies) => Ok(MovieView {
 ///                 movies: Arc::clone(movies),
