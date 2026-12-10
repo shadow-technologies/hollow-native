@@ -122,7 +122,7 @@ func Checks() []Check {
 // ObjectMapperScenario.
 func ObjectMapperChecks() []Check {
 	return []Check{
-		{"produce/object-mapper", "the same data model, defined as annotated Java classes and as Go structs, publishes the same schemas, data and blobs through the two object mappers", produceObjectMapper},
+		{"produce/object-mapper", "the same data model, defined as annotated Java classes and as the implementation's native types, publishes the same schemas, data and blobs through the two object mappers", produceObjectMapper},
 	}
 }
 

@@ -9,6 +9,11 @@
 #   code      the Go module, the parity suite, the Java reference or the
 #             license files changed: the Go jobs, the parity self-check, the
 #             performance comparison and the public fake-data chain run.
+#   rust      the Rust workspace (rust/), the parity suite (parity/ and its
+#             orchestrator go/parity/), the Java reference or the license
+#             files changed: the Rust jobs and the Rust parity run run. A
+#             change under rust/ alone does not run the Go jobs, and one
+#             under go/ outside go/parity/ does not run the Rust jobs.
 #   docs      documentation changed (any Markdown file, docs/, mkdocs.yml,
 #             overrides/): the site is built and the documentation tests run.
 #   fixtures  the Java fixture tools or the Java reference changed: the
@@ -18,7 +23,9 @@
 # A file that falls in no area (the release scripts, issue and pull request
 # templates, .gitignore) needs none of them. A change to
 # the CI workflow or to this script needs all of them, and so does a change
-# whose base is unknown: when in doubt, everything runs.
+# whose base is unknown: when in doubt, everything runs. Markdown files are
+# documentation wherever they are (go/README.md, rust/CHANGELOG.md,
+# parity/README.md): they set docs only.
 #
 # Usage: tools/ci/changed-areas.sh BASE [HEAD]
 # BASE and HEAD are git revisions; HEAD defaults to HEAD.
@@ -28,39 +35,55 @@ base="${1:-}"
 head="${2:-HEAD}"
 
 code=false
+rust=false
 docs=false
 fixtures=false
 workflows=false
 
 if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-  code=true docs=true fixtures=true workflows=true
+  code=true rust=true docs=true fixtures=true workflows=true
 else
   while IFS= read -r -d '' file; do
     case "$file" in
       .github/workflows/ci.yml | tools/ci/*)
-        code=true docs=true fixtures=true workflows=true
+        code=true rust=true docs=true fixtures=true workflows=true
         ;;
       .github/workflows/*)
         workflows=true
         ;;
-      # Before the directories below: go/README.md and go/CHANGELOG.md are
-      # documentation, checked by the documentation tests.
+      # Before the directories below: go/README.md, go/CHANGELOG.md and
+      # rust/CHANGELOG.md are documentation, checked by the documentation
+      # tests.
       *.md | docs/* | mkdocs.yml | overrides/*)
         docs=true
         ;;
+      # The Java reference: both implementations are compared with it.
+      third_party/* | .gitmodules)
+        code=true rust=true fixtures=true
+        ;;
       # tools/java-fixtures also holds the download script of the public
-      # fake-data job.
-      third_party/* | .gitmodules | tools/java-fixtures/*)
+      # fake-data job, which runs the Go driver.
+      tools/java-fixtures/*)
         code=true fixtures=true
         ;;
-      go/* | parity/* | LICENSE | NOTICE)
+      # The parity suite is shared: its orchestrator lives in the Go module,
+      # but it runs the Rust driver too. The license files are copied into
+      # both the Go module and the Rust crates.
+      parity/* | go/parity/* | LICENSE | NOTICE)
+        code=true rust=true
+        ;;
+      go/*)
         code=true
+        ;;
+      rust/*)
+        rust=true
         ;;
     esac
   done < <(git diff --name-only -z "$base" "$head")
 fi
 
 echo "code=$code"
+echo "rust=$rust"
 echo "docs=$docs"
 echo "fixtures=$fixtures"
 echo "workflows=$workflows"

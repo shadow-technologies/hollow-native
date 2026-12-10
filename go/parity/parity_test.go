@@ -5,8 +5,10 @@ package parity_test
 import (
 	"errors"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -169,12 +171,29 @@ func implDriver(t *testing.T, root string) parity.Driver {
 		}
 		return selfCheck{d}
 	default:
-		name, command, ok := strings.Cut(impl, "=")
-		if !ok || command == "" {
-			t.Fatalf(`-parity.impl must be "go", "java" or "name=command ...", got %q`, impl)
+		name, command, err := externalImpl(impl)
+		if err != nil {
+			t.Fatalf(`-parity.impl must be "go", "java" or "name=command ...": %v`, err)
 		}
-		return parity.ExecDriver{ImplName: name, Command: strings.Fields(command)}
+		return parity.ExecDriver{ImplName: name, Command: command}
 	}
+}
+
+// implName is what an implementation's name may look like: it names the
+// report, known-gaps and recorded files.
+var implName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+
+// externalImpl parses an external driver's "name=command ..." spec.
+func externalImpl(spec string) (name string, command []string, err error) {
+	name, rest, ok := strings.Cut(spec, "=")
+	command = strings.Fields(rest)
+	switch {
+	case !ok || len(command) == 0:
+		return "", nil, fmt.Errorf("%q is not name=command", spec)
+	case !implName.MatchString(name):
+		return "", nil, fmt.Errorf("implementation name %q must be lower-case letters, digits, '-' and '_' (it names files)", name)
+	}
+	return name, command, nil
 }
 
 // selfCheck names a second reference JVM so its outputs stay separate.

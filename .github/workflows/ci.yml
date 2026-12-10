@@ -21,7 +21,9 @@ defaults:
 
 # Jobs run only when what they check changed (tools/ci/changed-areas.sh): a
 # pull request that edits only documentation builds the site and runs the
-# documentation tests, and one that touches neither code nor documentation
+# documentation tests, one that edits only the Rust workspace runs the Rust
+# jobs and not the Go ones (and the reverse for the Go module outside the
+# parity suite), and one that touches neither code nor documentation
 # (a release script, a template) runs nothing but the first and last jobs. A change to this file runs everything. The last job, all-checks, is
 # the one to require in branch protection: it always runs, and fails when a
 # job that ran failed.
@@ -30,6 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.areas.outputs.code }}
+      rust: ${{ steps.areas.outputs.rust }}
       docs: ${{ steps.areas.outputs.docs }}
       fixtures: ${{ steps.areas.outputs.fixtures }}
       workflows: ${{ steps.areas.outputs.workflows }}
@@ -130,9 +133,11 @@ jobs:
   # The tests that tie the documentation and the project files to the code
   # (code samples, API links, the README, package comments, license
   # headers), for a change that does not run the go job, which includes them.
+  # The license header check covers the Rust sources too, so a change to
+  # rust/ alone runs it here.
   guards:
     needs: changes
-    if: needs.changes.outputs.code != 'true' && (needs.changes.outputs.docs == 'true' || needs.changes.outputs.fixtures == 'true')
+    if: needs.changes.outputs.code != 'true' && (needs.changes.outputs.docs == 'true' || needs.changes.outputs.fixtures == 'true' || needs.changes.outputs.rust == 'true')
     runs-on: ubuntu-latest
     env:
       GOTOOLCHAIN: local
@@ -232,6 +237,95 @@ jobs:
           HOLLOW_FAKEDATA_DIR: ${{ runner.temp }}/hollow-fakedata
           HOLLOW_PARITY_REQUIRE_JAVA: "1"
 
+  # The Rust workspace (rust/) on the Rust releases it supports: the
+  # minimum, which is the rust-version of rust/Cargo.toml, and the latest
+  # stable release. Toolchains come from rustup, which GitHub's runners
+  # carry; RUSTUP_TOOLCHAIN makes every cargo command use the one the job
+  # names.
+  rust:
+    name: rust (${{ matrix.rust }})
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rust:
+          - minimum
+          - stable
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain
+        env:
+          WHICH: ${{ matrix.rust }}
+        run: |
+          if [[ "$WHICH" == minimum ]]; then
+            toolchain="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)"
+            if [[ -z "$toolchain" ]]; then
+              echo "error: no rust-version in rust/Cargo.toml" >&2
+              exit 1
+            fi
+            rustup toolchain install "$toolchain" --profile minimal
+          else
+            toolchain=stable
+            rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          fi
+          echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
+      - run: rustc --version && cargo --version
+      # Each published crate is distributed on its own, so it carries its
+      # own copies of the license and attribution files.
+      - run: cmp ../LICENSE hollow-native/LICENSE && cmp ../NOTICE hollow-native/NOTICE
+      - run: cargo build --workspace --all-targets
+      - run: cargo test --workspace
+      - if: matrix.rust == 'stable'
+        run: cargo fmt --all --check
+      - if: matrix.rust == 'stable'
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - if: matrix.rust == 'stable'
+        run: cargo doc --workspace --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  # The functional parity suite with the Rust driver against Java. Every
+  # difference must be listed in parity/known-gaps/rust.txt, and every entry
+  # there must still be needed (the ratchet).
+  rust-parity:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: local
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache-dependency-path: go/go.mod
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: rustup toolchain install stable --profile minimal && rustc --version
+      - run: cargo build --release -p hollow-parity
+        working-directory: rust
+      - run: go test ./parity -run TestParity -parity.impl "rust=$GITHUB_WORKSPACE/rust/target/release/hollow-parity" -count=1
+        working-directory: go
+        env:
+          HOLLOW_PARITY_REQUIRE_JAVA: "1"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parity-report-rust
+          path: parity/build/report/
+          if-no-files-found: ignore
+
   java-fixtures:
     needs: changes
     if: needs.changes.outputs.fixtures == 'true'
@@ -281,6 +375,8 @@ jobs:
       - parity-self-check
       - performance
       - public-fakedata
+      - rust
+      - rust-parity
       - java-fixtures
       - workflows
     runs-on: ubuntu-latest

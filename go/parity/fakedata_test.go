@@ -21,11 +21,13 @@ import (
 //
 // States this large are compared by digest rather than by dump: each driver
 // folds every value of every record into the digest its `bench` workloads
-// report (parity/README.md). The test requires, for every snapshot, that Go
-// and Java compute the same digest when they load it, and when they reach it
-// by applying the delta chain from the first snapshot.
+// report (parity/README.md). The test requires, for every snapshot, that the
+// implementation and Java compute the same digest when they load it, and
+// when they reach it by applying the delta chain from the first snapshot.
 //
-// It runs when HOLLOW_FAKEDATA_DIR names a directory holding the corpus.
+// It runs when HOLLOW_FAKEDATA_DIR names a directory holding the corpus. The
+// implementation is -parity.impl: the Go driver by default, or an external
+// driver binary ("name=command ...").
 func TestPublicFakeData(t *testing.T) {
 	dir := os.Getenv("HOLLOW_FAKEDATA_DIR")
 	if dir == "" {
@@ -35,22 +37,17 @@ func TestPublicFakeData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	impl := processDriver(t, root, "-parity.impl", *flagImpl, "")
 	jar, err := parity.BuildJavaDriver(root)
 	if err != nil {
 		t.Fatal(err)
-	}
-	bin := filepath.Join(root, "parity", "build", "hollow-parity-go")
-	build := exec.Command("go", "build", "-o", bin, "./cmd/hollow-parity")
-	build.Dir = filepath.Join(root, "go")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build go driver: %v\n%s", err, out)
 	}
 	drivers := []struct {
 		name    string
 		command []string
 	}{
 		{"java", []string{"java", "-Xmx3g", "-jar", jar}},
-		{"go", []string{bin}},
+		{impl.name, impl.command},
 	}
 	store, err := parity.ListStore(dir)
 	if err != nil {
@@ -100,7 +97,7 @@ func TestPublicFakeData(t *testing.T) {
 			loaded = append(loaded, digest(d.command, tag, "--workload", "read-all", "--snapshot", fmt.Sprint(version)))
 		}
 		if loaded[0] != loaded[1] {
-			t.Errorf("snapshot %d: java reads digest %s, go reads %s", version, loaded[0], loaded[1])
+			t.Errorf("snapshot %d: java reads digest %s, %s reads %s", version, loaded[0], impl.name, loaded[1])
 		}
 		if !reached {
 			continue // the first snapshot itself, or one the chain does not pass through
@@ -125,7 +122,7 @@ func TestPublicFakeData(t *testing.T) {
 			ends = append(ends, digest(d.command, d.name+"-apply-all", "--workload", "apply-deltas", "--snapshot", fmt.Sprint(first), "--deltas", strings.Join(all, ",")))
 		}
 		if ends[0] != ends[1] {
-			t.Errorf("after all %d deltas: java reaches digest %s, go reaches %s", len(all), ends[0], ends[1])
+			t.Errorf("after all %d deltas: java reaches digest %s, %s reaches %s", len(all), ends[0], impl.name, ends[1])
 		}
 	}
 }

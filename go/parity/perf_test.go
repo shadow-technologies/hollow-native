@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,18 +23,70 @@ var (
 	flagPerfTolerance  = flag.Float64("parity.perf.tolerance", 0.10, "relative slack before a metric counts as worse than the reference")
 	flagPerfJava       = flag.String("parity.perf.java", "", "extra JVM flags for the reference, space separated (e.g. \"-Xmx4g\")")
 	flagPerfEnforce    = flag.Bool("parity.perf.enforce", false, "fail when a metric is worse than the reference and not acknowledged in parity/known-gaps/<impl>-perf.txt")
-	flagPerfRecord     = flag.Bool("parity.perf.record", false, "also write the run's full result to "+perfRecordFile+", the recorded data the documentation shows")
+	flagPerfRecord     = flag.Bool("parity.perf.record", false, "also write the run's full result to docs/compatibility/performance/<impl>.json, the recorded data the documentation shows")
+	flagPerfBaseline   = flag.String("parity.perf.baseline", "", `a second implementation to measure in the same run, for comparison only: "go" or "name=command ..." (not enforced)`)
+	flagImplToolchain  = flag.String("parity.impl.toolchain", "", `the toolchain that built an external -parity.impl driver, for the performance report (e.g. "rustc 1.100.1")`)
+	flagBaseToolchain  = flag.String("parity.perf.baseline.toolchain", "", "the toolchain that built an external -parity.perf.baseline driver, for the performance report")
 )
 
-// perfRecordFile is where -parity.perf.record writes the run, relative to the
-// repository root. Each implementation records its own file in that
-// directory; go/internal/docsite generates the tables of
+// perfRecordFile is where -parity.perf.record writes an implementation's
+// run, relative to the repository root. Each implementation records its own
+// file in that directory; go/internal/docsite generates the tables of
 // docs/compatibility/performance.md from it and fails when they differ.
-const perfRecordFile = "docs/compatibility/performance/go.json"
+func perfRecordFile(impl string) string {
+	return "docs/compatibility/performance/" + impl + ".json"
+}
+
+// processImpl is an implementation's driver as a binary that runs in a
+// process of its own, which is how the performance comparison and the
+// public fake-data test run every driver.
+type processImpl struct {
+	name    string
+	command []string
+	// toolchain built the driver; empty when not known.
+	toolchain string
+}
+
+// processDriver resolves an implementation spec, as -parity.impl takes it
+// ("go" or "name=command ..."), to a driver binary: "go" builds
+// go/cmd/hollow-parity, and an external driver is run as given, its
+// toolchain being what the caller was told. flagName names the flag the
+// spec came from, for messages.
+func processDriver(t *testing.T, root, flagName, spec, toolchain string) processImpl {
+	t.Helper()
+	switch spec {
+	case "go":
+		// The Go driver must run as its own process to be measured like
+		// the JVM.
+		bin := filepath.Join(root, "parity", "build", "hollow-parity-go")
+		build := exec.Command("go", "build", "-o", bin, "./cmd/hollow-parity")
+		build.Dir = filepath.Join(root, "go")
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("build go driver: %v\n%s", err, out)
+		}
+		version := exec.Command("go", "env", "GOVERSION")
+		version.Dir = build.Dir
+		out, err := version.Output()
+		if err != nil {
+			t.Fatalf("go env GOVERSION: %v", err)
+		}
+		return processImpl{name: "go", command: []string{bin}, toolchain: strings.TrimSpace(string(out))}
+	case "java":
+		t.Fatalf("%s=java is not meaningful here: it is the functional suite's self-check, and this test compares an implementation with the Java reference; pass %s=go or %s=\"name=command ...\"", flagName, flagName, flagName)
+	}
+	name, command, err := externalImpl(spec)
+	if err != nil {
+		t.Fatalf(`%s must be "go" or "name=command ...": %v`, flagName, err)
+	}
+	return processImpl{name: name, command: command, toolchain: toolchain}
+}
 
 // TestPerformance compares resource use and latency with the Java reference
 // on identical inputs. It is opt-in (-parity.perf) because it is slow and
-// only meaningful on a quiet machine.
+// only meaningful on a quiet machine. The implementation is -parity.impl:
+// the Go driver by default, or an external driver binary; with
+// -parity.perf.baseline a second implementation runs every workload too,
+// for an informational comparison.
 func TestPerformance(t *testing.T) {
 	if !*flagPerf {
 		t.Skip("performance comparison is opt-in: pass -parity.perf")
@@ -42,18 +95,9 @@ func TestPerformance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The Go driver must run as its own process to be measured like the JVM.
-	bin := filepath.Join(root, "parity", "build", "hollow-parity-go")
-	build := exec.Command("go", "build", "-o", bin, "./cmd/hollow-parity")
-	build.Dir = filepath.Join(root, "go")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build go driver: %v\n%s", err, out)
-	}
-	version := exec.Command("go", "env", "GOVERSION")
-	version.Dir = build.Dir
-	toolchain, err := version.Output()
-	if err != nil {
-		t.Fatalf("go env GOVERSION: %v", err)
+	impl := processDriver(t, root, "-parity.impl", *flagImpl, *flagImplToolchain)
+	if impl.toolchain == "" {
+		t.Logf("warning: the report will not name the toolchain that built %s's driver; pass -parity.impl.toolchain", impl.name)
 	}
 	opts := parity.PerfOptions{
 		Records:    *flagPerfRecords,
@@ -61,18 +105,31 @@ func TestPerformance(t *testing.T) {
 		Runs:       *flagPerfRuns,
 		JavaArgs:   strings.Fields(*flagPerfJava),
 		Tolerance:  *flagPerfTolerance,
+		SourceDirs: sourceDirs(root, impl.name),
 	}
-	report, err := parity.RunPerf(root, "go", []string{bin}, t.TempDir(), opts)
+	var baseline processImpl
+	if *flagPerfBaseline != "" {
+		baseline = processDriver(t, root, "-parity.perf.baseline", *flagPerfBaseline, *flagBaseToolchain)
+		opts.BaselineName, opts.BaselineCommand = baseline.name, baseline.command
+		for _, dir := range sourceDirs(root, baseline.name) {
+			if !slices.Contains(opts.SourceDirs, dir) {
+				opts.SourceDirs = append(opts.SourceDirs, dir)
+			}
+		}
+	}
+	report, err := parity.RunPerf(root, impl.name, impl.command, t.TempDir(), opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	report.Environment.Toolchain = strings.TrimSpace(string(toolchain))
+	report.Environment.Toolchain = impl.toolchain
+	report.Environment.BaselineToolchain = baseline.toolchain
 	reportDir := filepath.Join(root, "parity", "build", "report")
 	if err := os.MkdirAll(reportDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	markdown := report.Markdown()
-	if err := os.WriteFile(filepath.Join(reportDir, "perf-go.md"), []byte(markdown), 0o644); err != nil {
+	reportName := "perf-" + impl.name
+	if err := os.WriteFile(filepath.Join(reportDir, reportName+".md"), []byte(markdown), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	data, err := json.MarshalIndent(report, "", "  ")
@@ -80,12 +137,16 @@ func TestPerformance(t *testing.T) {
 		t.Fatal(err)
 	}
 	data = append(data, '\n')
-	if err := os.WriteFile(filepath.Join(reportDir, "perf-go.json"), data, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(reportDir, reportName+".json"), data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("performance report: %s\n\n%s", filepath.Join(reportDir, "perf-go.md"), markdown)
+	t.Logf("performance report: %s\n\n%s", filepath.Join(reportDir, reportName+".md"), markdown)
 	worse, total := report.Worse()
 	t.Logf("%d of %d metrics are worse than the reference", worse, total)
+	if report.Baseline != "" {
+		worse, total := report.WorseThanBaseline()
+		t.Logf("%d of %d metrics are worse than the baseline, %s (informational)", worse, total, report.Baseline)
+	}
 
 	if *flagPerfRecord {
 		// Only a run in which every workload ran and agreed with the
@@ -94,22 +155,25 @@ func TestPerformance(t *testing.T) {
 			t.Fatalf("not recorded: %v", err)
 		}
 		if report.Environment.SourceModified {
-			t.Logf("warning: go/ or parity/ has uncommitted changes, so the recorded commit %s is not exactly what was measured", report.Environment.Commit)
+			t.Logf("warning: %s has uncommitted changes, so the recorded commit %s is not exactly what was measured", strings.Join(append([]string{"go/", "parity/"}, opts.SourceDirs...), ", "), report.Environment.Commit)
 		}
-		path := filepath.Join(root, filepath.FromSlash(perfRecordFile))
+		record := perfRecordFile(impl.name)
+		path := filepath.Join(root, filepath.FromSlash(record))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(path, data, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("recorded %s; regenerate the documentation page with: go test ./internal/docsite -run TestDocsPerformancePage -update", perfRecordFile)
+		t.Logf("recorded %s; regenerate the documentation page with: go test ./internal/docsite -run TestDocsPerformancePage -update", record)
 	}
 
 	if !*flagPerfEnforce {
 		return
 	}
-	gaps, err := parity.LoadGaps(filepath.Join(root, "parity", "known-gaps", "go-perf.txt"))
+	// Enforcement compares with the reference only; the baseline is
+	// informational.
+	gaps, err := parity.LoadGaps(filepath.Join(root, "parity", "known-gaps", impl.name+"-perf.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,4 +196,18 @@ func TestPerformance(t *testing.T) {
 	for _, stale := range gaps.Stale() {
 		t.Errorf("%s:%d: nothing matching %q is worse than the reference any more; delete this entry", gaps.Path, stale.Line, stale.Pattern)
 	}
+}
+
+// sourceDirs returns the implementation's own source directory, relative to
+// the repository root, when it is not already one the performance
+// environment probes (go/ and parity/): the directory named after the
+// implementation (rust/ for "rust"), if there is one.
+func sourceDirs(root, impl string) []string {
+	if impl == "go" || impl == "parity" {
+		return nil
+	}
+	if info, err := os.Stat(filepath.Join(root, impl)); err == nil && info.IsDir() {
+		return []string{impl}
+	}
+	return nil
 }

@@ -13,8 +13,9 @@ Java Hollow in `third_party/hollow-java` as the reference:
 The suite is language-neutral. Each implementation supplies a small *driver*
 executable that speaks the protocol below; the orchestrator runs the Java
 driver and the driver under test over the same scenarios and compares what
-they wrote. Go is wired in today; a Rust implementation plugs in by shipping a
-driver (see [Adding an implementation](#adding-an-implementation)).
+they wrote. Go is the default implementation under test; any other plugs in
+as an external driver binary, which is how the Rust implementation in
+`rust/` runs (see [Adding an implementation](#adding-an-implementation)).
 
 The documentation site summarizes what the suite establishes, for readers
 who will not run it: [How compatibility is established](../docs/compatibility/index.md),
@@ -31,6 +32,7 @@ parity/
 go/parity/         orchestrator: scenario generation, checks, reports (go test)
 go/parity/godriver Go driver
 go/cmd/hollow-parity   Go driver as a standalone binary
+rust/hollow-parity     Rust driver (cargo build --release -p hollow-parity)
 ```
 
 ## Running
@@ -48,13 +50,37 @@ Requirements: a JDK (11+) on `PATH` and the submodule
 | Validate the suite itself (Java vs Java) | `go test ./parity -run TestParity -parity.impl=java` |
 | Go vs Java on Netflix's public fake-data chain (170 MB snapshots, ~100 deltas), by digest | `tools/java-fixtures/download-fakedata.sh DIR`, then `HOLLOW_FAKEDATA_DIR=DIR go test ./parity -run TestPublicFakeData -v` |
 | Performance, Go vs Java | `go test ./parity -run TestPerformance -parity.perf -parity.perf.records 40000 -v` |
+| ... with Go as a second, informational baseline | add `-parity.perf.baseline go` |
 
 Without a JDK the functional suite skips; CI sets
 `HOLLOW_PARITY_REQUIRE_JAVA=1` to make that a failure instead.
 
-Reports are written to `parity/build/report/`: `go.md` / `go.json` (the
-functional matrix with an example difference per check) and `perf-go.md` /
-`perf-go.json`.
+### Another implementation
+
+`-parity.impl` chooses the implementation under test, for the functional
+suite, the performance comparison and the fake-data test alike: `go` (the
+default, the in-tree Go driver), or `name=command ...` for an external
+driver binary, run once per command. The name, lower-case, names the
+implementation's files: `known-gaps/<name>.txt`, `known-gaps/<name>-perf.txt`
+and the reports. For Rust, build the driver once, from `rust/`, with
+`cargo build --release -p hollow-parity`, then from `go/`:
+
+| Goal | Command |
+|---|---|
+| Functional parity, Rust vs Java | `go test ./parity -run TestParity -parity.impl "rust=$PWD/../rust/target/release/hollow-parity"` |
+| Performance, Rust vs Java and vs Go | `go test ./parity -run TestPerformance -parity.perf -parity.impl "rust=$PWD/../rust/target/release/hollow-parity" -parity.impl.toolchain "$(rustc --version)" -parity.perf.baseline go -v` |
+| Rust vs Java on the public fake-data chain | `HOLLOW_FAKEDATA_DIR=DIR go test ./parity -run TestPublicFakeData -parity.impl "rust=$PWD/../rust/target/release/hollow-parity" -v` |
+
+`-parity.impl=java`, the functional suite's self-check, is refused by the
+performance comparison and the fake-data test, which compare an
+implementation with Java. The suite bounds each driver command
+(two minutes): an external driver still running then is killed, with every
+process it started (on Unix, its process group), and the check reports the
+hang.
+
+Reports are written to `parity/build/report/`: `<impl>.md` / `<impl>.json`
+(the functional matrix with an example difference per check, `go.md` for
+Go) and `perf-<impl>.md` / `perf-<impl>.json`.
 
 ## Functional checks
 
@@ -113,7 +139,8 @@ An implementation has functional parity when its file is empty.
 ## Performance checks
 
 `TestPerformance` generates one dataset, has Java produce the blobs, and runs
-each workload for both implementations in fresh processes:
+each workload for both implementations in fresh processes (and for the
+baseline, when there is one; see [Baseline](#baseline)):
 
 | Workload | Measures |
 |---|---|
@@ -140,6 +167,10 @@ How the comparison is kept honest:
 - **Fresh processes.** Process metrics include runtime startup and JIT
   warm-up, which is what a deployment pays. "First" versus "steady" separates
   the JVM's cold and warmed-up latency.
+- **Interleaved runs.** Within a workload the processes alternate between
+  the implementations run by run (Java, the implementation, the baseline,
+  Java, ...), so load on the machine that drifts during the run affects
+  them alike.
 - **Peak RSS** is read from the kernel's high-water mark by the process
   itself, because on Linux a child's exit rusage is floored at its parent's
   RSS.
@@ -159,13 +190,32 @@ machines and do not run it next to other tests.
 `-parity.perf.enforce` turns worse-than-Java metrics into failures unless
 listed in `known-gaps/<impl>-perf.txt` (`<workload>/<metric-with-dashes>`).
 
+### Baseline
+
+`-parity.perf.baseline` names a second implementation, `go` or
+`name=command ...` like `-parity.impl` (with
+`-parity.perf.baseline.toolchain` for an external driver's toolchain), that
+runs every workload too, on the same inputs and in the same run. It answers
+"is the implementation faster than the other native one?" without a second
+run on a machine whose load has changed in between. The report then shows,
+per metric, Java, the implementation, the baseline, the ratio to Java and
+the ratio to the baseline (`vs <baseline>`), marks metrics worse than the
+baseline beyond the tolerance, and checks that the baseline computed Java's
+digest. The baseline is informational: `-parity.perf.enforce` and
+`-parity.perf.record` judge the implementation against Java only. The JSON
+report carries the baseline in fields that are absent without one
+(`baseline`, `baselineRatio`, `worseThanBaseline`, `baselineError`,
+`baselineResultsMatch`).
+
 Each run writes its report to `parity/build/report/perf-<impl>.md` and
 `perf-<impl>.json`, which are not committed. Every report states its
 conditions: the date, the machine (OS, architecture, CPUs and, on Linux, the
 CPU model and memory), the data set (records, versions, snapshot and blob
-sizes), the options, the implementation's toolchain, the JVM, the Java
-Hollow reference version and commit, and the commit of this repository,
-flagged when `go/` or `parity/` had uncommitted changes.
+sizes), the options, the implementation's toolchain (for an external
+driver, what `-parity.impl.toolchain` says), the JVM, the Java Hollow
+reference version and commit, and the commit of this repository, flagged
+when `go/`, `parity/` or the implementation's own directory (`rust/` for
+`rust`) had uncommitted changes.
 
 ### Recorded runs
 
@@ -190,8 +240,10 @@ then commit `docs/compatibility/performance/go.json` and
 (and the JVM's `-Xmx`) as far as the release machine allows; the page states
 the size the numbers were measured at. Between releases, record a run only
 when a change is meant to move the numbers, and say so in the commit. A
-second implementation records its own file in the same directory and adds
-its entry to `perfImpls` in `go/internal/docsite/performance_test.go`, with
+second implementation records its own file in the same directory (the same
+command with its `-parity.impl` and `-parity.impl.toolchain` writes
+`docs/compatibility/performance/<impl>.json`) and adds its entry to
+`perfImpls` in `go/internal/docsite/performance_test.go`, with
 `perf:<impl>` markers on the page.
 
 ## Driver protocol
@@ -396,12 +448,30 @@ driver uses it to avoid paying JVM startup per command.
 
 ## Adding an implementation
 
+The Rust implementation is wired in this way; another follows the same
+steps under its own name.
+
 1. Write a driver for the protocol, mapping each command onto the public API
    the way an application would use it. Do not work around library defects in
-   the driver; the suite should see them.
+   the driver; the suite should see them. A command the driver cannot do yet
+   exits non-zero, and the checks that need it fail.
 2. Run it: `go test ./parity -run TestParity -parity.impl 'rust=/path/to/driver'`.
+   The implementation's name (`rust`) picks `known-gaps/rust.txt` and names
+   the report.
 3. Record what differs in `known-gaps/rust.txt`, with root causes, and burn it
-   down.
+   down. While a driver is a stub, every check is listed, one line per check
+   (`*/consume/snapshots ...`), so that entries can be deleted one by one as
+   they start to pass; the ratchet makes the suite fail until they are.
+4. Measure it: `TestPerformance` and `TestPublicFakeData` take the same
+   `-parity.impl` (see [Another implementation](#another-implementation)),
+   with `known-gaps/rust-perf.txt` for `-parity.perf.enforce`. The
+   implementation's sources live in a directory named after it (`rust/`),
+   which the performance report's uncommitted-changes flag covers.
+5. Continuous integration: `tools/ci/changed-areas.sh` gives the
+   implementation's directory an area of its own, and `.github/workflows/ci.yml`
+   builds and tests it, and runs the functional suite with its driver, when
+   that directory or the shared parity suite changes. The license check
+   (`go/internal/licensecheck`) covers its sources.
 
 ## Upstream behaviour worth knowing
 
