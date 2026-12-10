@@ -133,10 +133,6 @@ use crate::read::ReadState;
 /// [`UniqueKeyIndex`] and [`HashIndex`] implement it, and so can the typed
 /// indexes generated code builds on them.
 pub trait Updatable: Sized + Send + Sync + 'static {
-    /// The state the index was built over: every ordinal it returns is an
-    /// ordinal of this state.
-    fn state(&self) -> &ReadState;
-
     /// The index over `next`, built from this one as cheaply as possible,
     /// or from scratch. `self` is unchanged.
     ///

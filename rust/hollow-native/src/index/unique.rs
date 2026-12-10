@@ -174,10 +174,6 @@ impl UniqueKeyIndex {
 }
 
 impl Updatable for UniqueKeyIndex {
-    fn state(&self) -> &ReadState {
-        UniqueKeyIndex::state(self)
-    }
-
     fn updated(&self, next: &ReadState) -> Result<UniqueKeyIndex, Error> {
         UniqueKeyIndex::updated(self, next)
     }

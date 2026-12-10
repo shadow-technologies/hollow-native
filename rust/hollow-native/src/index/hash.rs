@@ -130,10 +130,6 @@ impl HashIndex {
 }
 
 impl Updatable for HashIndex {
-    fn state(&self) -> &ReadState {
-        HashIndex::state(self)
-    }
-
     fn updated(&self, next: &ReadState) -> Result<HashIndex, Error> {
         HashIndex::updated(self, next)
     }
@@ -168,9 +164,9 @@ impl<'a> Matches<'a> {
         self.len == 0
     }
 
-    /// The ordinal at position `i`, or `None` when `i` is not below
+    /// The ordinal at `index`, or `None` when `index` is not below
     /// [`len`](Matches::len).
-    pub fn get(&self, i: usize) -> Option<Ordinal> {
+    pub fn get(&self, index: usize) -> Option<Ordinal> {
         todo!()
     }
 
