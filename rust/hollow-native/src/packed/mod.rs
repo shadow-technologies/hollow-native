@@ -21,9 +21,9 @@
 //! then always within the 8 bytes from the byte of its first bit, and
 //! [`PackedArray::get`] reads it with one unaligned 8-byte load, a shift
 //! and a mask, as Java does with `Unsafe`; a wider value takes a ninth
-//! byte. Measured on the read-all workload of the parity suite, this costs
-//! 13% less CPU than reading two aligned words and combining them, in safe
-//! code.
+//! byte. On the read-all workload of the parity suite this took about 12%
+//! less CPU than reading two aligned words and combining them, and an
+//! `unsafe` read without the bounds check saved only 3% more.
 //!
 //! # Padding
 //!
