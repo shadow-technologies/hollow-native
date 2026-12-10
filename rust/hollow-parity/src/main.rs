@@ -9,6 +9,7 @@
 mod alloc;
 mod args;
 mod bench;
+mod spike_scans;
 
 use std::process::ExitCode;
 

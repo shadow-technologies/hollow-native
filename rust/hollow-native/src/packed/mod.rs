@@ -83,6 +83,19 @@ fn out_of_bounds(off: u64) -> ! {
     panic!("bit offset {off} is beyond the packed array")
 }
 
+/// TEMPORARY spike variant: `get_bits` without the bounds check.
+#[cfg(spike_get = "unchecked")]
+#[allow(unsafe_code)]
+#[inline]
+fn get_bits_unchecked(words: &[u64], off: u64, width: u32) -> u64 {
+    let i = (off >> 6) as usize;
+    debug_assert!(i + 1 < words.len());
+    // SAFETY: measurement only; the loader keeps reads within the data.
+    let (lo, hi) = unsafe { (*words.get_unchecked(i), *words.get_unchecked(i + 1)) };
+    let shift = (off & 63) as u32;
+    ((lo >> shift) | ((hi << 1) << (63 - shift))) & width_mask(width)
+}
+
 /// Reads the `width`-bit value at bit `off` of padded words.
 #[inline]
 fn get_bits(words: &[u64], off: u64, width: u32) -> u64 {
@@ -103,14 +116,24 @@ fn get_bits(words: &[u64], off: u64, width: u32) -> u64 {
 pub(crate) struct PackedArray {
     /// The data words followed by [`PADDING_WORDS`] zero words.
     words: Box<[u64]>,
+    #[cfg(any(spike_get = "bytes", spike_get = "bytes56"))]
+    bytes: Box<[u8]>,
+}
+
+impl PackedArray {
+    fn from_words(words: Box<[u64]>) -> Self {
+        PackedArray {
+            #[cfg(any(spike_get = "bytes", spike_get = "bytes56"))]
+            bytes: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+            words,
+        }
+    }
 }
 
 impl Default for PackedArray {
     /// An array with no data.
     fn default() -> Self {
-        PackedArray {
-            words: Box::new([0; PADDING_WORDS]),
-        }
+        PackedArray::from_words(Box::new([0; PADDING_WORDS]))
     }
 }
 
@@ -132,7 +155,44 @@ impl PackedArray {
     /// makes one bounds check.
     #[inline]
     pub(crate) fn get(&self, off: u64, width: u32) -> u64 {
+        #[cfg(any(spike_get = "bytes", spike_get = "bytes56"))]
+        return self.get_from_bytes(off, width);
+        #[cfg(spike_get = "unchecked")]
+        return get_bits_unchecked(&self.words, off, width);
+        #[cfg(not(any(spike_get = "bytes", spike_get = "bytes56", spike_get = "unchecked")))]
         get_bits(&self.words, off, width)
+    }
+
+    /// TEMPORARY spike variant: the value read with a precomputed mask.
+    #[inline]
+    pub(crate) fn get_masked(&self, off: u64, mask: u64) -> u64 {
+        let pair = word_pair(&self.words, off);
+        let shift = (off & 63) as u32;
+        ((pair[0] >> shift) | ((pair[1] << 1) << (63 - shift))) & mask
+    }
+
+    /// TEMPORARY spike variant: an unaligned little-endian load from a byte
+    /// copy of the words.
+    #[cfg(any(spike_get = "bytes", spike_get = "bytes56"))]
+    #[inline]
+    fn get_from_bytes(&self, off: u64, width: u32) -> u64 {
+        let i = (off >> 3) as usize;
+        let s = (off & 7) as u32;
+        #[cfg(spike_get = "bytes56")]
+        if width <= 56 {
+            let Some(w) = self.bytes.get(i..i + 8) else {
+                out_of_bounds(off)
+            };
+            let w: [u8; 8] = w.try_into().unwrap_or([0; 8]);
+            return (u64::from_le_bytes(w) >> s) & width_mask(width);
+        }
+        let Some(w) = self.bytes.get(i..i + 9) else {
+            out_of_bounds(off)
+        };
+        let mut lo = [0; 8];
+        lo.copy_from_slice(&w[..8]);
+        let hi = u64::from(w[8]);
+        ((u64::from_le_bytes(lo) >> s) | ((hi << 1) << (63 - s))) & width_mask(width)
     }
 
     /// Reads an array in its blob form: a varint `long` word count, then the
@@ -149,9 +209,7 @@ impl PackedArray {
         let mut words = Vec::with_capacity((count + PADDING_WORDS).min(EAGER_ALLOC_LIMIT / 8));
         input.read_words(count, &mut words)?;
         words.extend([0; PADDING_WORDS]);
-        Ok(PackedArray {
-            words: words.into_boxed_slice(),
-        })
+        Ok(PackedArray::from_words(words.into_boxed_slice()))
     }
 
     /// Writes the array in its blob form.
@@ -188,7 +246,7 @@ impl PackedArrayMut {
 
     /// The array, now immutable. No memory is copied.
     pub(crate) fn freeze(self) -> PackedArray {
-        PackedArray { words: self.words }
+        PackedArray::from_words(self.words)
     }
 
     /// Returns the `width`-bit value at bit `off`, as [`PackedArray::get`].
