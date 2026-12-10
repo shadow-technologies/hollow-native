@@ -329,26 +329,6 @@ impl FieldDescribe<'_> {
     pub fn reference<T: HollowType>(&mut self) -> Result<(), Error> {
         todo!()
     }
-
-    /// The field references a set of `T` that no Rust type maps to by
-    /// itself: a `Vec<T>` with the `set` option ([`Set`](super::Set) mode).
-    ///
-    /// # Errors
-    ///
-    /// As [`Describe::set`].
-    pub fn set_reference<T: HollowType>(&mut self) -> Result<(), Error> {
-        todo!()
-    }
-
-    /// The field references a map from `K` to `V`: a `Vec<(K, V)>` with the
-    /// `map` option ([`Map`](super::Map) mode).
-    ///
-    /// # Errors
-    ///
-    /// As [`Describe::map`].
-    pub fn map_reference<K: HollowType, V: HollowType>(&mut self) -> Result<(), Error> {
-        todo!()
-    }
 }
 
 impl fmt::Debug for FieldDescribe<'_> {

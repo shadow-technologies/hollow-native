@@ -117,18 +117,6 @@ impl FieldBind<'_> {
     pub fn reference<T: HollowType>(&mut self) -> RefView<T::TypeView> {
         todo!()
     }
-
-    /// As [`reference`](FieldBind::reference), for a `Vec<T>` mapped as a
-    /// set.
-    pub fn set_reference<T: HollowType>(&mut self) -> RefView<SetView<T>> {
-        todo!()
-    }
-
-    /// As [`reference`](FieldBind::reference), for a `Vec<(K, V)>` mapped
-    /// as a map.
-    pub fn map_reference<K: HollowType, V: HollowType>(&mut self) -> RefView<MapView<K, V>> {
-        todo!()
-    }
 }
 
 impl fmt::Debug for FieldBind<'_> {
@@ -257,8 +245,8 @@ impl<T: HollowType> fmt::Debug for ListView<T> {
 }
 
 /// A set type bound to a read state: the
-/// [`TypeView`](HollowType::TypeView) of `HashSet<T>`, `BTreeSet<T>`, and
-/// `Vec<T>` mapped as a set.
+/// [`TypeView`](HollowType::TypeView) of `HashSet<T>`, `BTreeSet<T>` and
+/// [`SetOf<T>`](super::SetOf).
 pub struct SetView<T: HollowType> {
     state: Option<Arc<SetState>>,
     element: Arc<T::TypeView>,
@@ -285,8 +273,8 @@ impl<T: HollowType> fmt::Debug for SetView<T> {
 }
 
 /// A map type bound to a read state: the
-/// [`TypeView`](HollowType::TypeView) of `HashMap<K, V>`, `BTreeMap<K, V>`,
-/// and `Vec<(K, V)>` mapped as a map.
+/// [`TypeView`](HollowType::TypeView) of `HashMap<K, V>`, `BTreeMap<K, V>`
+/// and [`MapOf<K, V>`](super::MapOf).
 pub struct MapView<K: HollowType, V: HollowType> {
     state: Option<Arc<MapState>>,
     key: Arc<K::TypeView>,

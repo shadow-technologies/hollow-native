@@ -11,8 +11,8 @@ use std::time::SystemTime;
 
 use super::{
     AddContext, BindContext, BoxedView, Describe, Error, Field, FieldBind, FieldDescribe,
-    FieldWriter, HollowType, Inline, KeyField, ListRef, ListView, Map, MapRef, MapView, Mode,
-    RefView, Set, SetRef, SetView, Standard,
+    FieldWriter, HollowType, Inline, KeyField, ListRef, ListView, MapOf, MapRef, MapView, Mode,
+    RefView, SetOf, SetRef, SetView, Standard,
 };
 use crate::read::{Column, HollowStr, Ordinal, OrdinalSet};
 use crate::schema::FieldType;
@@ -853,126 +853,78 @@ impl<K: HollowType + Ord, V: HollowType> HollowType for BTreeMap<K, V> {
 
 referenced_collection!([K, V] BTreeMap<K, V>, where K: HollowType + Ord, V: HollowType);
 
-/// `#[hollow(set)]` on a `Vec<T>`: a reference to `SetOf<T> Set<T>`,
-/// elements added in `Vec` order, for elements without a total order. Read
-/// back in the set's bucket order.
-impl<T: HollowType> Field<Set> for Vec<T> {
-    type View = RefView<SetView<T>>;
+/// A set added in the order of its elements, for elements without a total
+/// order: `SetOf<T> Set<T>` with `T`'s default hash key.
+impl<T: HollowType> HollowType for SetOf<T> {
+    type TypeView = SetView<T>;
     type Value<'a> = SetRef<'a, T>;
 
-    fn describe(cx: &mut FieldDescribe<'_>) -> Result<(), Error> {
-        cx.set_reference::<T>()
+    fn type_name() -> Cow<'static, str> {
+        Cow::Owned(format!("SetOf{}", T::type_name()))
     }
 
-    fn write(&self, out: &mut FieldWriter<'_, '_>) -> Result<(), write::Error> {
-        out.set_reference(|cx| cx.set(self))
+    fn describe(cx: &mut Describe<'_>) -> Result<(), Error> {
+        cx.set::<T>()
     }
 
-    fn bind(cx: &mut FieldBind<'_>) -> RefView<SetView<T>> {
-        cx.set_reference::<T>()
+    fn add(&self, cx: &mut AddContext<'_, '_>) -> Result<Ordinal, write::Error> {
+        cx.set(&self.0)
     }
 
-    fn get(view: &RefView<SetView<T>>, ordinal: Ordinal) -> Option<SetRef<'_, T>> {
-        let (target, referenced) = view.follow(ordinal)?;
-        target.get(referenced)
+    fn bind(cx: &mut BindContext<'_>) -> SetView<T> {
+        cx.set()
     }
 
-    fn read_owned(value: Option<SetRef<'_, T>>) -> Result<Vec<T>, Error> {
-        value.ok_or(Error::Null)?.read_owned()
-    }
-}
-
-/// `#[hollow(set)]` on an `Option<Vec<T>>`: a nullable set reference.
-impl<T: HollowType> Field<Set> for Option<Vec<T>> {
-    type View = RefView<SetView<T>>;
-    type Value<'a> = SetRef<'a, T>;
-
-    fn describe(cx: &mut FieldDescribe<'_>) -> Result<(), Error> {
-        cx.set_reference::<T>()
+    fn populated_ordinals(view: &SetView<T>) -> Option<&OrdinalSet> {
+        view.populated_ordinals()
     }
 
-    fn write(&self, out: &mut FieldWriter<'_, '_>) -> Result<(), write::Error> {
-        match self {
-            Some(elements) => out.set_reference(|cx| cx.set(elements)),
-            None => {
-                out.set_null();
-                Ok(())
-            }
-        }
+    fn get(view: &SetView<T>, ordinal: Ordinal) -> Option<SetRef<'_, T>> {
+        view.get(ordinal)
     }
 
-    fn bind(cx: &mut FieldBind<'_>) -> RefView<SetView<T>> {
-        cx.set_reference::<T>()
-    }
-
-    fn get(view: &RefView<SetView<T>>, ordinal: Ordinal) -> Option<SetRef<'_, T>> {
-        let (target, referenced) = view.follow(ordinal)?;
-        target.get(referenced)
-    }
-
-    fn read_owned(value: Option<SetRef<'_, T>>) -> Result<Option<Vec<T>>, Error> {
-        value.map(SetRef::read_owned).transpose()
+    /// The elements in the set's bucket order.
+    fn read_owned(value: SetRef<'_, T>) -> Result<SetOf<T>, Error> {
+        value.read_owned().map(SetOf)
     }
 }
 
-/// `#[hollow(map)]` on a `Vec<(K, V)>`: a reference to
-/// `MapOf<K>To<V> Map<K, V>`, entries added in `Vec` order, for keys
-/// without a total order. Read back in the map's bucket order.
-impl<K: HollowType, V: HollowType> Field<Map> for Vec<(K, V)> {
-    type View = RefView<MapView<K, V>>;
+referenced_collection!([T] SetOf<T>, where T: HollowType);
+
+/// A map added in the order of its entries, for keys without a total order:
+/// `MapOf<K>To<V> Map<K, V>` with `K`'s default hash key.
+impl<K: HollowType, V: HollowType> HollowType for MapOf<K, V> {
+    type TypeView = MapView<K, V>;
     type Value<'a> = MapRef<'a, K, V>;
 
-    fn describe(cx: &mut FieldDescribe<'_>) -> Result<(), Error> {
-        cx.map_reference::<K, V>()
+    fn type_name() -> Cow<'static, str> {
+        Cow::Owned(format!("MapOf{}To{}", K::type_name(), V::type_name()))
     }
 
-    fn write(&self, out: &mut FieldWriter<'_, '_>) -> Result<(), write::Error> {
-        out.set_reference(|cx| cx.map(self.iter().map(|(k, v)| (k, v))))
+    fn describe(cx: &mut Describe<'_>) -> Result<(), Error> {
+        cx.map::<K, V>()
     }
 
-    fn bind(cx: &mut FieldBind<'_>) -> RefView<MapView<K, V>> {
-        cx.map_reference::<K, V>()
+    fn add(&self, cx: &mut AddContext<'_, '_>) -> Result<Ordinal, write::Error> {
+        cx.map(self.0.iter().map(|(k, v)| (k, v)))
     }
 
-    fn get(view: &RefView<MapView<K, V>>, ordinal: Ordinal) -> Option<MapRef<'_, K, V>> {
-        let (target, referenced) = view.follow(ordinal)?;
-        target.get(referenced)
+    fn bind(cx: &mut BindContext<'_>) -> MapView<K, V> {
+        cx.map()
     }
 
-    fn read_owned(value: Option<MapRef<'_, K, V>>) -> Result<Vec<(K, V)>, Error> {
-        value.ok_or(Error::Null)?.read_owned()
-    }
-}
-
-/// `#[hollow(map)]` on an `Option<Vec<(K, V)>>`: a nullable map reference.
-impl<K: HollowType, V: HollowType> Field<Map> for Option<Vec<(K, V)>> {
-    type View = RefView<MapView<K, V>>;
-    type Value<'a> = MapRef<'a, K, V>;
-
-    fn describe(cx: &mut FieldDescribe<'_>) -> Result<(), Error> {
-        cx.map_reference::<K, V>()
+    fn populated_ordinals(view: &MapView<K, V>) -> Option<&OrdinalSet> {
+        view.populated_ordinals()
     }
 
-    fn write(&self, out: &mut FieldWriter<'_, '_>) -> Result<(), write::Error> {
-        match self {
-            Some(entries) => out.set_reference(|cx| cx.map(entries.iter().map(|(k, v)| (k, v)))),
-            None => {
-                out.set_null();
-                Ok(())
-            }
-        }
+    fn get(view: &MapView<K, V>, ordinal: Ordinal) -> Option<MapRef<'_, K, V>> {
+        view.get(ordinal)
     }
 
-    fn bind(cx: &mut FieldBind<'_>) -> RefView<MapView<K, V>> {
-        cx.map_reference::<K, V>()
-    }
-
-    fn get(view: &RefView<MapView<K, V>>, ordinal: Ordinal) -> Option<MapRef<'_, K, V>> {
-        let (target, referenced) = view.follow(ordinal)?;
-        target.get(referenced)
-    }
-
-    fn read_owned(value: Option<MapRef<'_, K, V>>) -> Result<Option<Vec<(K, V)>>, Error> {
-        value.map(MapRef::read_owned).transpose()
+    /// The entries in the map's bucket order.
+    fn read_owned(value: MapRef<'_, K, V>) -> Result<MapOf<K, V>, Error> {
+        value.read_owned().map(MapOf)
     }
 }
+
+referenced_collection!([K, V] MapOf<K, V>, where K: HollowType, V: HollowType);

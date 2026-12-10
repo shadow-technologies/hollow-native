@@ -97,6 +97,7 @@
 //! | `Vec<T>` | `List<T>` | reference to `ListOf<T> List<T>` | never |
 //! | `HashSet<T>`, `BTreeSet<T>` | `Set<T>` | reference to `SetOf<T> Set<T>` | never |
 //! | `HashMap<K, V>`, `BTreeMap<K, V>` | `Map<K, V>` | reference to `MapOf<K>To<V> Map<K, V>` | never |
+//! | [`SetOf<T>`], [`MapOf<K, V>`] | `Set<T>`, `Map<K, V>` | as a set or map, added in `Vec` order | never |
 //! | `Option<T>` of any of these | | as `T` | `None` |
 //! | `Box<T>`, `Arc<T>` | | as `T` | as `T` |
 //!
@@ -183,9 +184,10 @@
 //! order of its elements (keys) sorted by [`Ord`], which their mapping
 //! therefore requires (where Java and Go follow the hash table's iteration
 //! order, which varies). Element types without a total order, such as
-//! structs with float fields, go in a `Vec<T>` with the `set` option (a set
-//! added in `Vec` order), map entries in a `Vec<(K, V)>` with the `map`
-//! option.
+//! structs with float fields, go in a [`SetOf<T>`] (a set added in the
+//! order of its `Vec`), map entries in a [`MapOf<K, V>`]; both nest at any
+//! depth, as any collection does (`Vec<SetOf<Tag>>` is
+//! `ListOfSetOfTag List<SetOfTag>`).
 //!
 //! ## What is null, and values that are refused
 //!
@@ -235,8 +237,6 @@
 //! | `name = "field"` | the Java field's name | any field | Names the field. |
 //! | `key` | `@HollowPrimaryKey` | [`KeyField`] types | Part of the primary key, in field order. |
 //! | `inline` | `@HollowInline` | strings, `Option`s of scalars (no effect on scalars) | Stored in the record ([`Field<Inline>`](mode::Inline)). |
-//! | `set` | a `Set<E>` field | `Vec<T>` | A set type instead of a list ([`Field<Set>`](mode::Set)). |
-//! | `map` | a `Map<K, V>` field | `Vec<(K, V)>` | A map type ([`Field<Map>`](mode::Map)). |
 //! | `type_name = "Name"` | `@HollowTypeName` on a field | referenced fields | Names the referenced type. |
 //! | `element_type_name = "Name"` | `@HollowCollectionTypeName(elementTypeName)` | lists, sets | Names the element type. |
 //! | `key_type_name = "Name"` | `@HollowMapTypeName(keyTypeName)` | maps | Names the key type. |
@@ -255,19 +255,18 @@
 //! ## Errors
 //!
 //! The derive refuses, at compile time: an unknown option, an option given
-//! twice, an option on an item it does not apply to (`set` on an enum,
+//! twice, an option on an item it does not apply to (`key` on an enum,
 //! `primary_key` on a field), a value of the wrong form, `inline` together
-//! with `set`, `map`, `type_name` or the collection options, `set` with
-//! `map`, `skip` with any other option, `key` with the struct's
-//! `primary_key`, `key` on a `skip` field, an empty name, `shards` that is
-//! not a power of two, two fields with one name, generic parameters,
-//! lifetimes, tuple and unit structs, unions, and enum variants with
-//! fields.
+//! with `type_name` or the collection options, `skip` with any other
+//! option, `key` with the struct's `primary_key`, an empty name, `shards`
+//! that is not a power of two, two fields with one name, generic
+//! parameters, lifetimes, tuple and unit structs, unions, and enum variants
+//! with fields.
 //!
 //! The trait system refuses, at compile time, a field type that does not
 //! implement [`Field`] in the mode its options select (`inline` on a
-//! `Vec<T>`, `set` on a `HashSet`, `key` on a type without a key form, an
-//! unsupported type), with a message that names the option.
+//! `Vec<T>`, an unsupported type), and `key` on a type without a key form
+//! ([`KeyField`]), with a message that names the option.
 //!
 //! Describing the model ([`Model::new`], the first add of the type)
 //! refuses, with an [`Error`]: `type_name` on an inline field,
@@ -325,8 +324,8 @@
 //! | a struct `T` | `Option<TRef<'a>>`, its handle |
 //! | an enum `E` | `Option<EnumRef<'a, E>>` |
 //! | `Vec<T>` | `Option<ListRef<'a, T>>` |
-//! | a set | `Option<SetRef<'a, T>>` |
-//! | a map | `Option<MapRef<'a, K, V>>` |
+//! | `HashSet<T>`, `BTreeSet<T>`, `SetOf<T>` | `Option<SetRef<'a, T>>` |
+//! | `HashMap<K, V>`, `BTreeMap<K, V>`, `MapOf<K, V>` | `Option<MapRef<'a, K, V>>` |
 //! | `Option<X>`, `Box<X>`, `Arc<X>` | as `X` |
 //!
 //! Getters return the stored value; [`read_owned`](HollowType::read_owned)
@@ -389,7 +388,7 @@ pub use describe::{Describe, FieldDescribe, FieldOptions, ObjectDescribe, Object
 pub use error::Error;
 pub use handles::{EnumRef, ListRef, MapRef, SetRef};
 pub use index::{HashIndex, PrimaryKeyIndex, UniqueIndex};
-pub use mode::{Inline, Map, Mode, Set, Standard};
+pub use mode::{Inline, Mode, Standard};
 pub use view::{Model, View};
 
 /// A Rust type that maps to a Hollow type of its own: a record of it can be
@@ -479,7 +478,7 @@ pub trait HollowType: Sized + 'static {
 
 /// A Rust type that can be a field of a derived struct, in the mapping mode
 /// `M` its options select: [`Standard`] by default, [`Inline`] with
-/// `inline`, [`Set`] with `set`, [`Map`] with `map`.
+/// `inline`.
 ///
 /// Implemented by this crate for the field types of the
 /// [mapping](self#object-fields), and by `#[derive(Hollow)]` for each
@@ -490,7 +489,7 @@ pub trait HollowType: Sized + 'static {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be a Hollow field in mode `{M}`",
     label = "unsupported field type for these options",
-    note = "`inline` applies to strings and `Option`s of scalars, `set` to `Vec<T>`, `map` to `Vec<(K, V)>`; see the mapping table of `hollow_native::model`"
+    note = "`inline` applies to strings and `Option`s of scalars; see the mapping table of `hollow_native::model`"
 )]
 pub trait Field<M: Mode = Standard>: Sized {
     /// The field bound to one read state: its column, and for a reference
@@ -551,20 +550,8 @@ pub mod mode {
     #[derive(Debug)]
     pub enum Inline {}
 
-    /// `#[hollow(set)]`: a `Vec<T>` mapped to a set type, added in `Vec`
-    /// order, for elements without a total order.
-    #[derive(Debug)]
-    pub enum Set {}
-
-    /// `#[hollow(map)]`: a `Vec<(K, V)>` mapped to a map type, added in
-    /// `Vec` order, for keys without a total order.
-    #[derive(Debug)]
-    pub enum Map {}
-
     impl Mode for Standard {}
     impl Mode for Inline {}
-    impl Mode for Set {}
-    impl Mode for Map {}
 
     /// The sealed-trait pattern: [`Mode`] cannot be implemented outside this
     /// crate.
@@ -576,8 +563,6 @@ pub mod mode {
         pub trait Sealed {}
         impl Sealed for super::Standard {}
         impl Sealed for super::Inline {}
-        impl Sealed for super::Set {}
-        impl Sealed for super::Map {}
     }
 }
 
@@ -618,6 +603,22 @@ pub trait HollowEnum: HollowType + Copy {
     fn from_name(name: HollowStr<'_>) -> Option<Self>;
 }
 
+/// A set whose elements are added in the order of the `Vec`: Java's
+/// `Set<T>` for element types without a total order (structs with float
+/// fields), which `HashSet` and `BTreeSet` need. It maps to
+/// `SetOf<T> Set<T>` with `T`'s default hash key, as a field, an element, a
+/// key or a value, and as the root of a [`Model`]. Elements given twice are
+/// stored once; read back, they come in the set's bucket order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SetOf<T>(pub Vec<T>);
+
+/// A map whose entries are added in the order of the `Vec`: Java's
+/// `Map<K, V>` for key types without a total order, as [`SetOf`] is for
+/// sets. It maps to `MapOf<K>To<V> Map<K, V>` with `K`'s default hash key.
+/// Give each key once; read back, entries come in the map's bucket order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MapOf<K, V>(pub Vec<(K, V)>);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -629,6 +630,8 @@ mod tests {
         check::<Model<String>>();
         check::<View<String>>();
         check::<View<Vec<i64>>>();
+        check::<View<SetOf<f64>>>();
+        check::<View<MapOf<String, f32>>>();
         check::<ListRef<'static, String>>();
         check::<SetRef<'static, i32>>();
         check::<MapRef<'static, String, i64>>();

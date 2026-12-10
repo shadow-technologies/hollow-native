@@ -84,8 +84,8 @@
 //!     pub lead: Option<Actor>,
 //!     #[hollow(type_name = "CastList")]
 //!     pub cast: Option<Vec<Actor>>,
-//!     #[hollow(set, hash_key = "name")]
-//!     pub tags: Option<Vec<Tag>>,
+//!     #[hollow(hash_key = "name")]
+//!     pub tags: Option<::hollow_native::model::SetOf<Tag>>,
 //! }
 //!
 //! #[derive(Clone, Debug, PartialEq, ::hollow_native_derive::Hollow)]
@@ -110,10 +110,12 @@
 //!   `bool`, `f32`, `f64` and `String`; `bytes` is `Option<Vec<u8>>`; a
 //!   reference to an object type is an `Option` of its struct.
 //! - A reference to a **list** type is an `Option<Vec<E>>`, to a **set**
-//!   type an `Option<Vec<E>>` with `set`, to a **map** type an
-//!   `Option<Vec<(K, V)>>` with `map`, so that no element needs `Ord` or
-//!   `Hash`; `type_name` names the collection type when its name is not the
-//!   default one, and a set's or map's `hash_key` is always given.
+//!   type an `Option<SetOf<E>>`, to a **map** type an `Option<MapOf<K, V>>`
+//!   ([`SetOf`](crate::model::SetOf), [`MapOf`](crate::model::MapOf), named
+//!   by path), so that no element needs `Ord` or `Hash`, and collections
+//!   nest as the schemas nest (`Vec<SetOf<Tag>>`); `type_name` names the
+//!   collection type when its name is not the default one, and a set's or
+//!   map's `hash_key` is always given.
 //! - **Field names** are the Hollow names in snake case (`releaseYear` is
 //!   `release_year`), raw identifiers for Rust keywords (`r#type`), with
 //!   `name` wherever the derive's default would not give the Hollow name
@@ -132,13 +134,14 @@
 //! # Limits
 //!
 //! Field options name the collection a field references and that
-//! collection's element types, not the elements' own options, so
-//! [`generate`] refuses with [`Error::Unsupported`] a collection whose
-//! element, key or value type is a set or a map, or a list of lists of
-//! lists not named by default. A collection type that no object field
-//! references has no item of its own; read it through a
+//! collection's element types, not the options of collections nested
+//! inside, so [`generate`] refuses with [`Error::Unsupported`] a nested
+//! collection (an element, key or value that is itself a collection) whose
+//! name or hash key is not the default one. A collection type has no item
+//! of its own; read all its records through a
 //! [`Model`](crate::model::Model) of its Rust form
-//! (`Model::<Vec<Actor>>::with_options(FieldOptions::new().with_type_name("CastList"))`).
+//! (`Model::<SetOf<Tag>>::with_options(FieldOptions::new().with_type_name("TagSet"))`),
+//! and each through the fields that reference it.
 //!
 //! # Coming from Java and Go
 //!
