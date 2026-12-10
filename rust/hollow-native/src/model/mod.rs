@@ -14,7 +14,7 @@
 //!   value and every record it references, depth first, and returns its
 //!   ordinal (Java's `HollowObjectMapper.add`);
 //! - **the typed read API**: a [`View`] binds the type to one
-//!   [`ReadState`] and hands out `Copy` handles (`MovieRef<'a>`) whose
+//!   [`ReadState`](crate::read::ReadState) and hands out `Copy` handles (`MovieRef<'a>`) whose
 //!   getters read fields in place (Java's generated `MovieAPI` and `Movie`),
 //!   [typed indexes](PrimaryKeyIndex) return handles, and
 //!   [`read_owned`](HollowType::read_owned) turns a handle back into a value
@@ -190,7 +190,7 @@
 //! ## What is null, and values that are refused
 //!
 //! Only `None` is written as null. Values Hollow would read back as
-//! something else are refused with [`write::Error::Value`](crate::write::Error::Value)
+//! something else are refused with [`write::Error::Value`]
 //! rather than stored:
 //!
 //! - `i32::MIN` in any field, element, key or value stored as an `int`, and
@@ -303,7 +303,7 @@
 //! # Typed reads
 //!
 //! A [`View`] binds a type, and every type it references, to one
-//! [`ReadState`] once: it finds each type state and resolves each field's
+//! [`ReadState`](crate::read::ReadState) once: it finds each type state and resolves each field's
 //! position and type ([`Column`](crate::read::Column)s). A handle is then an
 //! ordinal and a reference to its type's bound view (two words, `Copy`), a
 //! field read is a column read (no lookup, no allocation, no type check), a
@@ -516,7 +516,7 @@ pub trait Field<M: Mode = Standard>: Sized {
     ///
     /// # Errors
     ///
-    /// [`write::Error::Value`](crate::write::Error::Value) for a value the
+    /// [`write::Error::Value`] for a value the
     /// mapping refuses, and the errors of adding referenced records.
     fn write(&self, out: &mut FieldWriter<'_, '_>) -> Result<(), write::Error>;
 

@@ -44,6 +44,7 @@ pub mod blob;
 pub mod consumer;
 pub mod index;
 pub mod model;
+pub mod producer;
 pub mod read;
 pub mod schema;
 pub mod write;
