@@ -1,0 +1,529 @@
+{
+ "name": "spike-mixed",
+ "schema": "Item @PrimaryKey(id) {\n    long id;\n    int i;\n    float f;\n    double d;\n    boolean b;\n    string s;\n    bytes y;\n    String name;\n    ListOfString tags;\n    SetOfString genres;\n    MapOfStringToString attrs;\n}\nString {\n    string value;\n}\nListOfString List<String>;\nSetOfString Set<String> @HashKey(value);\nMapOfStringToString Map<String,String> @HashKey(value);\n",
+ "numShards": {
+  "Item": 4,
+  "String": 2,
+  "ListOfString": 2,
+  "SetOfString": 2,
+  "MapOfStringToString": 2
+ },
+ "cycles": [
+  {
+   "version": 1,
+   "records": [
+    {
+     "type": "Item",
+     "data": {
+      "id": -7,
+      "i": -2147483647,
+      "f": 1.5,
+      "d": 2.5,
+      "b": true,
+      "s": "",
+      "y": "",
+      "name": {
+       "value": "héllo"
+      },
+      "tags": [],
+      "genres": [],
+      "attrs": []
+     }
+    },
+    {
+     "type": "Item",
+     "data": {
+      "id": 999996,
+      "i": -1,
+      "f": -0.0,
+      "d": "-Infinity",
+      "b": false,
+      "s": "a",
+      "y": "00",
+      "name": {
+       "value": "日本語"
+      },
+      "tags": [
+       {
+        "value": "a"
+       }
+      ],
+      "genres": [
+       {
+        "value": "g1"
+       }
+      ],
+      "attrs": [
+       [
+        {
+         "value": "k0"
+        },
+        {
+         "value": ""
+        }
+       ]
+      ]
+     }
+    },
+    {
+     "type": "Item",
+     "data": {
+      "id": 1999999,
+      "i": 0,
+      "f": "NaN",
+      "d": 1e+300,
+      "b": false,
+      "s": "plain ascii text",
+      "y": "0001",
+      "name": {
+       "value": "emoji 😀"
+      },
+      "tags": [
+       {
+        "value": "plain ascii text"
+       },
+       {
+        "value": "héllo"
+       }
+      ],
+      "genres": [
+       {
+        "value": "g2"
+       },
+       {
+        "value": "g3"
+       }
+      ],
+      "attrs": [
+       [
+        {
+         "value": "k0"
+        },
+        {
+         "value": ""
+        }
+       ],
+       [
+        {
+         "value": "k1"
+        },
+        {
+         "value": "plain ascii text"
+        }
+       ]
+      ]
+     }
+    },
+    {
+     "type": "Item",
+     "data": {
+      "id": 3000002,
+      "i": 1,
+      "f": "Infinity",
+      "d": -7.0,
+      "b": true,
+      "s": "héllo",
+      "y": "000102",
+      "name": {
+       "value": "xxxxxxxxxxxxxxxxxxxx"
+      },
+      "tags": [
+       {
+        "value": "héllo"
+       },
+       {
+        "value": "日本語"
+       },
+       {
+        "value": "emoji 😀"
+       }
+      ],
+      "genres": [
+       {
+        "value": "g3"
+       },
+       {
+        "value": "g4"
+       },
+       {
+        "value": "g5"
+       }
+      ],
+      "attrs": [
+       [
+        {
+         "value": "k0"
+        },
+        {
+         "value": ""
+        }
+       ],
+       [
+        {
+         "value": "k1"
+        },
+        {
+         "value": "héllo"
+        }
+       ],
+       [
+        {
+         "value": "k2"
+        },
+        {
+         "value": "xxxxxxxxxxxxxxxxxxxx"
+        }
+       ]
+      ]
+     }
+    },
+    {
+     "type": "Item",
+     "data": {
+      "id": 4000005,
+      "d": 2.5,
+      "tags": [],
+      "genres": [
+       {
+        "value": "g4"
+       },
+       {
+        "value": "g5"
+       },
+       {
+        "value": "g6"
+       },
+       {
+        "value": "g0"
+       }
+      ],
+      "attrs": []
+     }
+    },
+    {
+     "type": "Item",
+     "data": {
+      "id": 5000008,
+      "i": 42,
+      "f": 1.5,
+      "d": "-Infinity",
+      "b": false,
+      "s": "emoji 😀",
+      "y": "",
+      "name": {
+       "value": ""
+      },
+      "tags": [
+       {
+        "value": "emoji 😀"
+       }
+      ],
+      "genres": [],
+      "attrs": [
+       [
+        {
+         "value": "k0"
+        },
+        {
+         "value": ""
+        }
+       ]
+      ]
+     }
+    },
+    {
+     "type": "Item",
+     "data": {
+      "id": 6000011,
+      "i": -2147483647,
+      "f": -0.0,
+      "b": true,
+      "s": "xxxxxxxxxxxxxxxxxxxx",
+      "y": "00",
+      "name": {
+       "value": "a"
+      },
+      "genres": [
+       {
+        "value": "g6"
+       }
+      ]
+     }
+    },
+    {
+     "type": "Item",
+     "data": {
+      "id": 7000014,
+      "i": -1,
+      "f": "NaN",
+      "d": -7.0,
+      "b": false,
+      "s": "Ünïcödé ✓",
+      "y": "0001",
+      "name": {
+       "value": "plain ascii text"
+      },
+      "tags": [
+       {
+        "value": "Ünïcödé ✓"
+       },
+       {
+        "value": ""
+       },
+       {
+        "value": "a"
+       }
+      ],
+      "genres": [
+       {
+        "value": "g0"
+       },
+       {
+        "value": "g1"
+       }
+      ],
+      "attrs": [
+       [
+        {
+         "value": "k0"
+        },
+        {
+         "value": ""
+        }
+       ],
+       [
+        {
+         "value": "k1"
+        },
+        {
+         "value": "Ünïcödé ✓"
+        }
+       ],
+       [
+        {
+         "value": "k2"
+        },
+        {
+         "value": "xxxxxxxxxxxxxxxxxxxx"
+        }
+       ]
+      ]
+     }
+    },
+    {
+     "type": "Item",
+     "data": {
+      "id": 8000017,
+      "i": 0,
+      "f": "Infinity",
+      "d": 2.5,
+      "b": false,
+      "s": "",
+      "y": "000102",
+      "name": {
+       "value": "héllo"
+      },
+      "tags": [],
+      "genres": [
+       {
+        "value": "g1"
+       },
+       {
+        "value": "g2"
+       },
+       {
+        "value": "g3"
+       }
+      ],
+      "attrs": []
+     }
+    },
+    {
+     "type": "Item",
+     "data": {
+      "id": 9000020,
+      "d": "-Infinity",
+      "tags": [
+       {
+        "value": "a"
+       }
+      ],
+      "genres": [
+       {
+        "value": "g2"
+       },
+       {
+        "value": "g3"
+       },
+       {
+        "value": "g4"
+       },
+       {
+        "value": "g5"
+       }
+      ],
+      "attrs": [
+       [
+        {
+         "value": "k0"
+        },
+        {
+         "value": ""
+        }
+       ]
+      ]
+     }
+    },
+    {
+     "type": "Item",
+     "data": {
+      "id": 10000023,
+      "i": 2147483647,
+      "f": 1.5,
+      "d": 1e+300,
+      "b": false,
+      "s": "plain ascii text",
+      "y": "",
+      "name": {
+       "value": "emoji 😀"
+      },
+      "tags": [
+       {
+        "value": "plain ascii text"
+       },
+       {
+        "value": "héllo"
+       }
+      ],
+      "genres": [],
+      "attrs": [
+       [
+        {
+         "value": "k0"
+        },
+        {
+         "value": ""
+        }
+       ],
+       [
+        {
+         "value": "k1"
+        },
+        {
+         "value": "plain ascii text"
+        }
+       ]
+      ]
+     }
+    },
+    {
+     "type": "Item",
+     "data": {
+      "id": 11000026,
+      "i": 42,
+      "f": -0.0,
+      "d": -7.0,
+      "b": false,
+      "s": "héllo",
+      "y": "00",
+      "name": {
+       "value": "xxxxxxxxxxxxxxxxxxxx"
+      },
+      "tags": [
+       {
+        "value": "héllo"
+       },
+       {
+        "value": "日本語"
+       },
+       {
+        "value": "emoji 😀"
+       }
+      ],
+      "genres": [
+       {
+        "value": "g4"
+       }
+      ],
+      "attrs": [
+       [
+        {
+         "value": "k0"
+        },
+        {
+         "value": ""
+        }
+       ],
+       [
+        {
+         "value": "k1"
+        },
+        {
+         "value": "héllo"
+        }
+       ],
+       [
+        {
+         "value": "k2"
+        },
+        {
+         "value": "xxxxxxxxxxxxxxxxxxxx"
+        }
+       ]
+      ]
+     }
+    },
+    {
+     "type": "Item",
+     "data": {
+      "id": 12000029,
+      "i": -2147483647,
+      "f": "NaN",
+      "d": 2.5,
+      "b": true,
+      "s": "日本語",
+      "y": "0001",
+      "name": {
+       "value": "Ünïcödé ✓"
+      },
+      "tags": [],
+      "genres": [
+       {
+        "value": "g5"
+       },
+       {
+        "value": "g6"
+       }
+      ],
+      "attrs": []
+     }
+    },
+    {
+     "type": "Item",
+     "data": {
+      "id": 13000032,
+      "i": -1,
+      "f": "Infinity",
+      "b": false,
+      "s": "emoji 😀",
+      "y": "000102",
+      "name": {
+       "value": ""
+      },
+      "genres": [
+       {
+        "value": "g6"
+       },
+       {
+        "value": "g0"
+       },
+       {
+        "value": "g1"
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}
