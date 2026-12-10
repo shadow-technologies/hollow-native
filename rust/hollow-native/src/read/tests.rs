@@ -509,7 +509,7 @@ fn a_populated_ordinal_needs_a_record_in_its_shard() {
                 out.write_vint(max).unwrap();
                 out.write_vint(8).unwrap();
                 out.write_vlong(1).unwrap();
-                out.write_words(&[0x0302_01]).unwrap();
+                out.write_words(&[0x0003_0201]).unwrap();
                 out.write_vlong(0).unwrap();
             }
             out.write_i32(1).unwrap();
