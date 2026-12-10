@@ -19,7 +19,32 @@ defaults:
     # fails the step.
     shell: bash
 
+# Jobs run only when what they check changed (tools/ci/changed-areas.sh): a
+# pull request that edits only documentation builds the site and runs the
+# documentation tests, and one that touches neither code nor documentation
+# (the release workflow, a template) runs nothing but the first and last
+# jobs. A change to this file runs everything. The last job, all-checks, is
+# the one to require in branch protection: it always runs, and fails when a
+# job that ran failed.
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.areas.outputs.code }}
+      docs: ${{ steps.areas.outputs.docs }}
+      fixtures: ${{ steps.areas.outputs.fixtures }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # A pull request is checked out as its merge into the base branch, so
+      # the first parent is the base; a push to main is compared with the
+      # commit main was at before.
+      - id: areas
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: tools/ci/changed-areas.sh "$BASE" HEAD | tee -a "$GITHUB_OUTPUT"
+
   # The Go module on the Go releases it supports (RELEASING.md, "Supported Go
   # versions"): the minimum, which is the go directive of go/go.mod, the
   # previous stable release (a version in between) and the latest stable
@@ -27,6 +52,8 @@ jobs:
   # another toolchain, so each job really tests the version it names.
   go:
     name: go (${{ matrix.go }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -87,6 +114,8 @@ jobs:
   # rest: code samples, API links, pages missing from the navigation, and
   # the structure of docs/project/blueprint.md.
   docs:
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -98,9 +127,29 @@ jobs:
       - run: pip install -r docs/requirements.txt
       - run: zensical build --strict
 
+  # The tests that tie the documentation and the project files to the code
+  # (code samples, API links, the README, package comments, license
+  # headers), for a change that does not run the go job, which includes them.
+  guards:
+    needs: changes
+    if: needs.changes.outputs.code != 'true' && (needs.changes.outputs.docs == 'true' || needs.changes.outputs.fixtures == 'true')
+    runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache-dependency-path: go/go.mod
+      - run: go test -count=1 ./internal/docsite ./internal/readme ./internal/doccheck ./internal/licensecheck
+        working-directory: go
+
   # The suite must agree with itself: Java compared against Java is a clean
   # sweep, or a check (not an implementation) is wrong.
   parity-self-check:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     env:
       GOTOOLCHAIN: local
@@ -126,7 +175,9 @@ jobs:
   performance:
     runs-on: ubuntu-latest
     needs:
+      - changes
       - go
+    if: needs.changes.outputs.code == 'true'
     env:
       GOTOOLCHAIN: local
     steps:
@@ -151,7 +202,9 @@ jobs:
   public-fakedata:
     runs-on: ubuntu-latest
     needs:
+      - changes
       - go
+    if: needs.changes.outputs.code == 'true'
     env:
       GOTOOLCHAIN: local
     steps:
@@ -180,6 +233,8 @@ jobs:
           HOLLOW_PARITY_REQUIRE_JAVA: "1"
 
   java-fixtures:
+    needs: changes
+    if: needs.changes.outputs.fixtures == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -190,3 +245,27 @@ jobs:
           distribution: temurin
           java-version: "17"
       - run: tools/java-fixtures/generate.sh
+
+  # One result for the whole workflow, whatever ran: a job skipped because
+  # its area did not change counts as passed.
+  all-checks:
+    if: always()
+    needs:
+      - changes
+      - go
+      - docs
+      - guards
+      - parity-self-check
+      - performance
+      - public-fakedata
+      - java-fixtures
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS"
+          if ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || needs.changes.result != 'success' }}; then
+            echo "error: a job failed, was cancelled, or the changed areas could not be worked out" >&2
+            exit 1
+          fi

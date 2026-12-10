@@ -155,7 +155,9 @@ Rust procedure will be added with the Rust implementation.
       security settings, as [SECURITY.md](SECURITY.md) tells reporters to use
       it.
 - [ ] The default branch is protected: changes land through pull requests
-      whose `ci` workflow passed.
+      whose `all-checks` check passed (the last job of the `ci` workflow,
+      which always runs; the other jobs are skipped when what they check did
+      not change, so they cannot be required one by one).
 - [ ] Tags matching `go/v*` are protected (a tag ruleset), so that only
       maintainers can create them and nobody can move or delete one.
 

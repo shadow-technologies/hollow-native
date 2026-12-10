@@ -29,7 +29,8 @@ exist, a link to a heading that does not exist, or an unused or missing
 footnote fails it. The tests of `go/internal/docsite` check what Zensical
 does not: that every page is in the navigation in `mkdocs.yml`, that every
 reference link is a defined API link, and that every redirect leads to a
-page. Continuous integration runs the build and the tests on every change.
+page. Continuous integration runs the build and the tests on every change
+to the documentation or the code.
 Nothing is deployed.
 
 Pages that moved when the site was reorganised are listed under the

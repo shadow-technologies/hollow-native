@@ -161,7 +161,10 @@ Apache-2.0` followed by a blank line (Java files too);
 - Continuous integration (`.github/workflows/ci.yml`) must pass: build, vet,
   `gofmt`, the tests on the minimum, a middle and the latest Go version, the
   race detector, the parity suite with a JDK required, the self-check, the
-  documentation build and the license checks.
+  documentation build and the license checks. Each job runs only when what
+  it checks changed (`tools/ci/changed-areas.sh`): a change to documentation
+  alone builds the site and runs the documentation tests, not the test
+  suites.
 - A maintainer reviews and merges. Releases are made by maintainers,
   following [RELEASING.md](RELEASING.md).
 
