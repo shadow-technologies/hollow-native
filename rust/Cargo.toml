@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+
+[workspace]
+resolver = "3"
+members = ["hollow-native", "hollow-parity"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# The oldest Rust the code needs (RELEASING.md, "Supported Rust versions").
+rust-version = "1.85"
+license = "Apache-2.0"
+repository = "https://github.com/shadow-technologies/hollow-native"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+# The parity driver is measured against the JVM and the Go driver as a
+# release build; one codegen unit and thin LTO are what an application that
+# cares about read latency would ship with.
+codegen-units = 1
+lto = "thin"
+debug = "line-tables-only"
+
+[profile.dev]
+debug = "line-tables-only"

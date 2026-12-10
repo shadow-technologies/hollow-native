@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "hollow-native"
+description = "A native Rust implementation of Netflix Hollow: reads and writes the blobs Java Hollow reads and writes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["hollow", "dataset", "in-memory", "snapshot", "delta"]
+categories = ["data-structures", "encoding"]
+
+# No dependencies, and no dev-dependencies: the library and its tests need
+# only the standard library.
+[dependencies]
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
