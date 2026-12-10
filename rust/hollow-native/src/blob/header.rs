@@ -272,10 +272,12 @@ mod tests {
             header.write_to(Vec::new()).unwrap_err().kind(),
             io::ErrorKind::InvalidInput
         );
-        let mut header = BlobHeader::default();
-        header.tags = (0..32_768)
-            .map(|i| (i.to_string(), String::new()))
-            .collect();
+        let mut header = BlobHeader {
+            tags: (0..32_768)
+                .map(|i| (i.to_string(), String::new()))
+                .collect(),
+            ..BlobHeader::default()
+        };
         assert_eq!(
             header.write_to(Vec::new()).unwrap_err().kind(),
             io::ErrorKind::InvalidInput

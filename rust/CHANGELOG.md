@@ -11,3 +11,18 @@ the API; a patch release never does. The release policy is in
 ## [Unreleased]
 
 The Rust implementation is under construction and has not been released.
+
+### Added
+
+- `schema`: the data model of Hollow types (`Schema`, `ObjectSchema`,
+  `ListSchema`, `SetSchema`, `MapSchema`, `Field`, `FieldType`,
+  `SchemaKind`), valid by construction (`SchemaError`); the schema language
+  (`Schema::parse`, `parse_all`, `Display` as Java's `HollowSchema.toString`,
+  `ParseError` with line and column); the binary form inside blobs
+  (`Schema::read_binary`, `Schema::write_binary`); and the common and union
+  of two object schemas (`ObjectSchema::common`, `ObjectSchema::union`).
+- `blob`: the blob header (`BlobHeader::read_from`, `BlobHeader::write_to`,
+  `HEADER_VERSION`), `DecodeError`, blob kinds and file names (`BlobKind`,
+  `local_name`, `local_path`), compression hooks (`Compressor`,
+  `CompressWriter`, `NoCompression`) and the announcement file
+  (`ANNOUNCEMENT_FILE`, `read_announcement`, `write_announcement`).

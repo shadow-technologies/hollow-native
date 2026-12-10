@@ -48,34 +48,45 @@ pub(crate) fn width_mask(width: u32) -> u64 {
     }
 }
 
-/// The two words starting at word `i`: the word of a value's first bit and
-/// the one after it.
+/// The word of bit `off` and the word after it. On 64-bit targets `off >> 6`
+/// converts without a check and is below 2^58, so `i + 2` cannot overflow,
+/// and the slice's length is known to be 2: the only check left is
+/// `i + 2 <= words.len()`.
 #[inline]
-fn word_pair(words: &[u64], i: usize) -> &[u64; 2] {
-    match words.get(i..).and_then(<[u64]>::first_chunk) {
+fn word_pair(words: &[u64], off: u64) -> &[u64; 2] {
+    let Ok(i) = usize::try_from(off >> 6) else {
+        out_of_bounds(off)
+    };
+    match words.get(i..i + 2).and_then(|pair| pair.try_into().ok()) {
         Some(pair) => pair,
-        None => out_of_bounds(i),
+        None => out_of_bounds(off),
     }
 }
 
 #[inline]
-fn word_pair_mut(words: &mut [u64], i: usize) -> &mut [u64; 2] {
-    match words.get_mut(i..).and_then(<[u64]>::first_chunk_mut) {
+fn word_pair_mut(words: &mut [u64], off: u64) -> &mut [u64; 2] {
+    let Ok(i) = usize::try_from(off >> 6) else {
+        out_of_bounds(off)
+    };
+    match words
+        .get_mut(i..i + 2)
+        .and_then(|pair| pair.try_into().ok())
+    {
         Some(pair) => pair,
-        None => out_of_bounds(i),
+        None => out_of_bounds(off),
     }
 }
 
 #[cold]
 #[inline(never)]
-fn out_of_bounds(word: usize) -> ! {
-    panic!("bit offset in word {word} is beyond the packed array")
+fn out_of_bounds(off: u64) -> ! {
+    panic!("bit offset {off} is beyond the packed array")
 }
 
 /// Reads the `width`-bit value at bit `off` of padded words.
 #[inline]
 fn get_bits(words: &[u64], off: u64, width: u32) -> u64 {
-    let pair = word_pair(words, (off >> 6) as usize);
+    let pair = word_pair(words, off);
     let shift = (off & 63) as u32;
     // The high word's bits move up by 64 - shift, which is 64 when shift is
     // 0; shifting by 1 and then 63 - shift keeps every shift below 64 and
@@ -194,7 +205,7 @@ impl PackedArrayMut {
         let mask = width_mask(width);
         let value = value & mask;
         let shift = (off & 63) as u32;
-        let pair = word_pair_mut(&mut self.words, (off >> 6) as usize);
+        let pair = word_pair_mut(&mut self.words, off);
         pair[0] = (pair[0] & !(mask << shift)) | (value << shift);
         // The bits that spill into the next word: none when the value fits
         // (both shifts total 64 - shift, kept below 64 as in get_bits).
