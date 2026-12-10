@@ -66,8 +66,9 @@ pub enum KeyValue<'a> {
 ///
 /// - the scalars `i32`, `i64`, `bool`, `f32`, `f64`, `str`, `String`,
 ///   `[u8]` and `Vec<u8>`, each a key of one field;
-/// - [`Ordinal`] (`u32`), a reference: Hollow has no unsigned field type, so
-///   a `u32` is always an ordinal;
+/// - a reference is given explicitly, as [`KeyValue::Ref`]: a bare `u32`
+///   is not a key, because it would read as a number where it means an
+///   ordinal;
 /// - [`KeyValue`], one field of any type;
 /// - `[KeyValue]`, a key of as many fields as the slice is long, for keys
 ///   built at run time;
@@ -153,7 +154,6 @@ scalar_key! {
     bool => |v| KeyValue::Bool(*v);
     f32 => |v| KeyValue::Float(*v);
     f64 => |v| KeyValue::Double(*v);
-    u32 => |v| KeyValue::Ref(*v);
     str => |v| KeyValue::String(v);
     String => |v| KeyValue::String(v);
     [u8] => |v| KeyValue::Bytes(v);
