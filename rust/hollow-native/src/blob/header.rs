@@ -311,6 +311,18 @@ mod tests {
         }
     }
 
+    /// A blob is read by one input from start to end: after the header of
+    /// a Java snapshot come the number of type states and the first state,
+    /// which starts with its schema.
+    #[test]
+    fn java_snapshot_continues_after_header() {
+        let blob = include_bytes!("../../tests/data/edge-dedup-snapshot-1.blob");
+        let mut input = BlobInput::with_buffer_size(&blob[..], 64);
+        let header = BlobHeader::decode(&mut input).unwrap();
+        assert_eq!(input.read_vint().unwrap(), 3);
+        assert_eq!(Schema::decode(&mut input).unwrap(), header.schemas[0]);
+    }
+
     #[test]
     fn huge_counts_fail_at_end_of_data() {
         let mut bytes = vec![0, 0, 0x04, 0x06];
