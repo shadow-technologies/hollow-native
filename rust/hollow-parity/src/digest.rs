@@ -139,7 +139,11 @@ mod tests {
     fn read_all_digest_matches_java_and_go() {
         for (name, digest, values) in [
             ("edge-dedup-snapshot-1.blob", 7_444_841_885_158_217_024, 21),
-            ("spike-mixed-snapshot-1.blob", 9_853_099_743_502_953_425, 240),
+            (
+                "spike-mixed-snapshot-1.blob",
+                9_853_099_743_502_953_425,
+                240,
+            ),
         ] {
             assert_eq!(read_all(&load(name)), (digest, values), "{name}");
         }

@@ -328,8 +328,7 @@ impl Resolved {
                             .insert(field.name().to_owned(), a);
                     }
                     let below = field_action.filter(|a| a.recursive()).or(recursive);
-                    if let (Some(below), FieldType::Reference(target)) =
-                        (below, field.field_type())
+                    if let (Some(below), FieldType::Reference(target)) = (below, field.field_type())
                     {
                         descend(self, target, below);
                     }
@@ -422,11 +421,21 @@ mod tests {
     #[test]
     fn type_rules_apply_in_order() {
         assert_eq!(
-            kept(TypeFilter::new().exclude_all().include("Movie").include("String")),
+            kept(
+                TypeFilter::new()
+                    .exclude_all()
+                    .include("Movie")
+                    .include("String")
+            ),
             ["Movie(id,title,actors,awards)", "String(value)"]
         );
         assert_eq!(
-            kept(TypeFilter::new().exclude("Unrelated").exclude("Award").include("Award")),
+            kept(
+                TypeFilter::new()
+                    .exclude("Unrelated")
+                    .exclude("Award")
+                    .include("Award")
+            ),
             &ALL[..7]
         );
         // A rule naming a type the model lacks, or an empty name, matches
@@ -451,7 +460,11 @@ mod tests {
         );
         // Maps lead to their keys and values.
         assert_eq!(
-            kept(TypeFilter::new().exclude_all().include_recursive("MapOfStringToAward")),
+            kept(
+                TypeFilter::new()
+                    .exclude_all()
+                    .include_recursive("MapOfStringToAward")
+            ),
             ["String(value)", "MapOfStringToAward", "Award(year)"]
         );
     }

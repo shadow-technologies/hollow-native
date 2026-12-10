@@ -111,7 +111,8 @@ impl Session<'_> {
         match kind {
             "snapshot" => {
                 let path = self.blobs.join(format!("snapshot-{arg}"));
-                let file = File::open(&path).map_err(|e| format!("open {}: {e}", path.display()))?;
+                let file =
+                    File::open(&path).map_err(|e| format!("open {}: {e}", path.display()))?;
                 let reader = BufReader::with_capacity(1 << 16, file);
                 catch_panic(|| self.options.read_snapshot(reader))?
                     .map_err(|e| format!("read {}: {e}", path.display()))
@@ -143,8 +144,7 @@ fn write_file(
     write: impl FnOnce(&mut BufWriter<File>) -> io::Result<()>,
 ) -> Result<(), Box<dyn Error>> {
     let mut w = BufWriter::with_capacity(1 << 16, File::create(path)?);
-    catch_panic(|| write(&mut w))
-        .map_err(|e| format!("{}: {e}", path.display()))??;
+    catch_panic(|| write(&mut w)).map_err(|e| format!("{}: {e}", path.display()))??;
     w.into_inner().map_err(io::IntoInnerError::into_error)?;
     Ok(())
 }
@@ -384,7 +384,13 @@ impl<'s> Logical<'s> {
                 .map(|ordinal| self.render(t, ordinal))
                 .collect();
             rendered.sort_unstable();
-            writeln!(w, "type {} {} count={}", t.name(), kind_name(t), rendered.len())?;
+            writeln!(
+                w,
+                "type {} {} count={}",
+                t.name(),
+                kind_name(t),
+                rendered.len()
+            )?;
             writeln!(w, "schema {}", schema_line(t.schema()))?;
             for r in &rendered {
                 w.write_all(r.as_bytes())?;
@@ -478,7 +484,12 @@ impl<'s> Logical<'s> {
 }
 
 /// Appends `open`, the parts separated by commas, and `close`.
-fn push_joined<'p>(out: &mut String, open: char, parts: impl Iterator<Item = &'p str>, close: char) {
+fn push_joined<'p>(
+    out: &mut String,
+    open: char,
+    parts: impl Iterator<Item = &'p str>,
+    close: char,
+) {
     out.push(open);
     for (i, part) in parts.enumerate() {
         if i > 0 {
@@ -542,7 +553,10 @@ fn filter_rules(text: &str) -> Result<Vec<FilterRule>, String> {
     let Json::Object(members) = value else {
         return Err("not a JSON object".into());
     };
-    let Some(Json::Array(rules)) = members.into_iter().find(|(k, _)| k == "rules").map(|(_, v)| v)
+    let Some(Json::Array(rules)) = members
+        .into_iter()
+        .find(|(k, _)| k == "rules")
+        .map(|(_, v)| v)
     else {
         return Err("no \"rules\" array".into());
     };
@@ -588,7 +602,11 @@ struct MiniJson<'t> {
 
 impl MiniJson<'_> {
     fn skip_ws(&mut self) {
-        while self.bytes.get(self.pos).is_some_and(u8::is_ascii_whitespace) {
+        while self
+            .bytes
+            .get(self.pos)
+            .is_some_and(u8::is_ascii_whitespace)
+        {
             self.pos += 1;
         }
     }
@@ -763,10 +781,19 @@ mod tests {
             ]
         );
         assert_eq!(
-            filter_rules(r#"{"rules":[{"op":"x","type":"\ud83d\ude00é\n"}]}"#).unwrap()[0].type_name,
+            filter_rules(r#"{"rules":[{"op":"x","type":"\ud83d\ude00é\n"}]}"#).unwrap()[0]
+                .type_name,
             Some("😀é\n".into())
         );
-        for bad in ["", "[]", "{\"rules\": 1}", "{\"rules\": [1]}", "{\"rules\": [", "{} x", "{\"a\" 1}"] {
+        for bad in [
+            "",
+            "[]",
+            "{\"rules\": 1}",
+            "{\"rules\": [1]}",
+            "{\"rules\": [",
+            "{} x",
+            "{\"a\" 1}",
+        ] {
             assert!(filter_rules(bad).is_err(), "{bad:?}");
         }
     }
@@ -782,12 +809,17 @@ mod tests {
     /// implemented yet fails cleanly, and ends the command.
     #[test]
     fn unimplemented_steps_write_an_error_file() {
-        let dir = std::env::temp_dir().join(format!("hollow-parity-dump-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("hollow-parity-dump-test-{}", std::process::id()));
         let blobs = dir.join("blobs");
         let out = dir.join("out");
         fs::create_dir_all(&blobs).unwrap();
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hollow-native/tests/data");
-        fs::copy(data.join("edge-dedup-snapshot-1.blob"), blobs.join("snapshot-1")).unwrap();
+        fs::copy(
+            data.join("edge-dedup-snapshot-1.blob"),
+            blobs.join("snapshot-1"),
+        )
+        .unwrap();
         let args = Args::parse(
             [
                 "--blobs",
@@ -809,7 +841,10 @@ mod tests {
         assert!(error.contains("not implemented yet"), "{error}");
         assert!(!step_file(&out, 2, "ordinal.dump").exists());
         let checksum = fs::read_to_string(step_file(&out, 0, "checksum.dump")).unwrap();
-        assert_eq!(checksum, "#hollow-parity-dump v1 checksum\nchecksum -1941499162\n");
+        assert_eq!(
+            checksum,
+            "#hollow-parity-dump v1 checksum\nchecksum -1941499162\n"
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 }

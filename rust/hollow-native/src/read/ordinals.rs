@@ -56,7 +56,12 @@ impl OrdinalSet {
 
     /// The highest ordinal in the set, or `None` when it is empty.
     pub fn last(&self) -> Option<Ordinal> {
-        let (i, w) = self.words.iter().enumerate().rev().find(|(_, w)| **w != 0)?;
+        let (i, w) = self
+            .words
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, w)| **w != 0)?;
         // A set has at most 2^32 bits: the ordinal fits.
         Some((i as u32) << 6 | (63 - w.leading_zeros()))
     }
@@ -79,7 +84,11 @@ impl OrdinalSet {
 
     /// The words without the zero words at the end.
     fn significant_words(&self) -> &[u64] {
-        let n = self.words.iter().rposition(|&w| w != 0).map_or(0, |i| i + 1);
+        let n = self
+            .words
+            .iter()
+            .rposition(|&w| w != 0)
+            .map_or(0, |i| i + 1);
         &self.words[..n]
     }
 }

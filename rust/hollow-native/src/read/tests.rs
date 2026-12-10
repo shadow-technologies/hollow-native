@@ -96,7 +96,10 @@ pub(crate) fn read_everything(state: &ReadState) -> usize {
                     let elements: Vec<u32> = set.iter().collect();
                     assert!(elements.len() <= set.len());
                     for &e in elements.iter().take(20) {
-                        assert!(set.contains(e) || state_is_corrupt(), "{e} in set {ordinal}");
+                        assert!(
+                            set.contains(e) || state_is_corrupt(),
+                            "{e} in set {ordinal}"
+                        );
                     }
                     let _ = set.contains(u32::MAX);
                     let _ = format!("{set:?}");
@@ -163,7 +166,10 @@ fn read_field(o: &ObjectState, ordinal: Ordinal, f: usize) -> usize {
     if let Some(r) = record {
         assert_eq!(r.ordinal(), ordinal);
         assert_eq!(r.is_null(f), null);
-        assert_eq!(r.read_value(f).map(|v| format!("{v:?}")), value.map(|v| format!("{v:?}")));
+        assert_eq!(
+            r.read_value(f).map(|v| format!("{v:?}")),
+            value.map(|v| format!("{v:?}"))
+        );
     }
     match value {
         Some(FieldValue::String(s)) => {

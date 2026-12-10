@@ -117,9 +117,10 @@ fn object_checksum(ours: &ObjectState, theirs: &ObjectState) -> i32 {
         .iter()
         .enumerate()
         .filter(|(_, f)| {
-            their_fields
-                .iter()
-                .any(|t| t.name() == f.name() && FieldKind::of(t.field_type()) == FieldKind::of(f.field_type()))
+            their_fields.iter().any(|t| {
+                t.name() == f.name()
+                    && FieldKind::of(t.field_type()) == FieldKind::of(f.field_type())
+            })
         })
         .map(|(i, f)| (f.name(), i))
         .collect();
@@ -170,18 +171,14 @@ fn var_hash(shard: &ObjectShard, field: usize, layout: &FieldLayout, base: u64) 
 
 fn list_checksum(coll: &CollState) -> i32 {
     let mut c = Checksum::default();
-    for_each_by_shard(
-        coll.populated(),
-        coll.shards(),
-        |shard, ordinal, so| {
-            c.apply_int(ordinal as i32);
-            let (start, count) = shard.span(so);
-            let bits = u64::from(shard.unit_bits);
-            for i in 0..count {
-                c.apply_int(shard.units.get((start + i) * bits, shard.unit_bits) as i32);
-            }
-        },
-    );
+    for_each_by_shard(coll.populated(), coll.shards(), |shard, ordinal, so| {
+        c.apply_int(ordinal as i32);
+        let (start, count) = shard.span(so);
+        let bits = u64::from(shard.unit_bits);
+        for i in 0..count {
+            c.apply_int(shard.units.get((start + i) * bits, shard.unit_bits) as i32);
+        }
+    });
     c.0
 }
 

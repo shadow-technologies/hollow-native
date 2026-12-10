@@ -496,8 +496,7 @@ impl<'a> ObjectRecord<'a> {
     #[inline]
     fn int_at(&self, layout: &FieldLayout) -> Option<i32> {
         // A width beyond 32 bits keeps the low 32, as in Java.
-        self.non_null(layout)
-            .map(|v| zigzag_decode_int(v as u32))
+        self.non_null(layout).map(|v| zigzag_decode_int(v as u32))
     }
 
     #[inline]
@@ -541,7 +540,10 @@ impl<'a> ObjectRecord<'a> {
         };
         // The loader checked that the offsets never decrease and stay
         // within the bytes, so this never fails on a loaded state.
-        self.shard.var_data.get(field)?.get(start as usize..end as usize)
+        self.shard
+            .var_data
+            .get(field)?
+            .get(start as usize..end as usize)
     }
 }
 

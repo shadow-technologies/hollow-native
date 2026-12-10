@@ -433,7 +433,12 @@ impl SetState {
     }
 
     #[inline]
-    fn set_record<'a>(&'a self, ordinal: Ordinal, shard: &CollShard, units: Units<'a>) -> SetRecord<'a> {
+    fn set_record<'a>(
+        &'a self,
+        ordinal: Ordinal,
+        shard: &CollShard,
+        units: Units<'a>,
+    ) -> SetRecord<'a> {
         SetRecord {
             state: self,
             units,
@@ -692,7 +697,12 @@ impl MapState {
     }
 
     #[inline]
-    fn map_record<'a>(&'a self, ordinal: Ordinal, shard: &CollShard, units: Units<'a>) -> MapRecord<'a> {
+    fn map_record<'a>(
+        &'a self,
+        ordinal: Ordinal,
+        shard: &CollShard,
+        units: Units<'a>,
+    ) -> MapRecord<'a> {
         MapRecord {
             state: self,
             units,

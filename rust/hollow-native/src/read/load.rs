@@ -59,14 +59,21 @@ pub(crate) fn read_snapshot<R: Read>(
             return Err(DecodeError::Corrupt("a type appears twice"));
         }
         let shards = read_shard_count(&mut input)?;
-        if filter.as_ref().is_some_and(|f| !f.includes_type(schema.name())) {
+        if filter
+            .as_ref()
+            .is_some_and(|f| !f.includes_type(schema.name()))
+        {
             skip_type(&mut input, &schema, shards)?;
         } else {
             types.push(read_type(&mut input, schema, shards, filter.as_ref())?);
         }
     }
     types.sort_unstable_by(|a, b| a.name().cmp(b.name()));
-    Ok(ReadState::new(header, types.into_boxed_slice(), options.clone()))
+    Ok(ReadState::new(
+        header,
+        types.into_boxed_slice(),
+        options.clone(),
+    ))
 }
 
 /// Reads a type's shard count, a power of two.
@@ -179,7 +186,10 @@ fn kept_fields(schema: &ObjectSchema, filter: Option<&Resolved>) -> Option<Vec<b
 
 /// The schema of the state: the blob's, without the fields `kept` drops.
 /// The primary key stays, as in Java and Go.
-fn filtered_schema(schema: &ObjectSchema, kept: Option<&[bool]>) -> Result<ObjectSchema, DecodeError> {
+fn filtered_schema(
+    schema: &ObjectSchema,
+    kept: Option<&[bool]>,
+) -> Result<ObjectSchema, DecodeError> {
     let Some(kept) = kept else {
         return Ok(schema.clone());
     };

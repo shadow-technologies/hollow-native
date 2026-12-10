@@ -465,14 +465,18 @@ mod tests {
             assert_eq!(format!("{s:?}"), format!("{text:?}"));
             assert_eq!(format!("{s:>30}"), format!("{text:>30}"));
             assert_eq!(s.as_ascii_str(), text.is_ascii().then_some(text));
-            assert_eq!(s.code_units().collect::<Vec<_>>(), text.encode_utf16().collect::<Vec<_>>());
+            assert_eq!(
+                s.code_units().collect::<Vec<_>>(),
+                text.encode_utf16().collect::<Vec<_>>()
+            );
             let mut buf = String::from(">");
             s.push_to(&mut buf);
             assert_eq!(buf, format!(">{text}"));
             assert!(s == *text, "{text}");
             assert!(s == text);
             assert!(text == s);
-            assert!(s == text.to_owned());
+            let owned = String::from(text);
+            assert!(s == owned, "PartialEq<String>");
             assert!(s != *format!("{text}x"));
             assert_eq!(s.is_empty(), text.is_empty());
         }
@@ -533,7 +537,11 @@ mod tests {
         assert_eq!(s.chars().count(), 2);
         assert!(s != "a");
         // Every iterator stops on every input.
-        for bytes in [&[0x81u8, 0x81, 0x81, 0x81, 0x81][..], &[0xff; 7], &[0x80, 0, 0x80]] {
+        for bytes in [
+            &[0x81u8, 0x81, 0x81, 0x81, 0x81][..],
+            &[0xff; 7],
+            &[0x80, 0, 0x80],
+        ] {
             let s = HollowStr::from_stored(bytes);
             assert!(s.chars().count() <= bytes.len());
             assert!(s.code_units().count() <= bytes.len());
