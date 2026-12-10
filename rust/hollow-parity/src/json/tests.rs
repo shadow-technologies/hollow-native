@@ -680,7 +680,7 @@ fn line_reader() {
     assert!(lines.next().is_none());
 
     // An error names its line and the reader carries on with the next one.
-    let mut lines = JsonLines::new(Cursor::new("1\n[1,\n3\n"));
+    let mut lines = JsonLines::new(Cursor::new("1\n[1,x]\n3\n"));
     assert!(lines.next().unwrap().is_ok());
     match lines.next().unwrap() {
         Err(LinesError::Json { line, error }) => {
