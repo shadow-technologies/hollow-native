@@ -1,0 +1,39 @@
+# Acknowledged parity gaps of the Rust implementation against Java Hollow.
+#
+# Format: <scenario>/<check> pattern (shell globs), then the reason.
+# "!pattern" carves an exception out of a later, broader entry: those checks
+# must pass. The first matching line wins.
+#
+# This file is a ratchet. `go test ./parity` fails when a check differs from
+# the reference without being listed here, and also when every check an entry
+# covers passes (delete the entry). Shrinking this file to nothing is the
+# definition of functional parity. See parity/README.md.
+#
+# Run it from go/, after `cargo build --release -p hollow-parity` in rust/:
+#   go test ./parity -run TestParity -parity.impl "rust=$PWD/../rust/target/release/hollow-parity"
+#
+# The driver is a stub for now: every command fails, so every check is listed,
+# one line per check, to be deleted one by one as the implementation lands.
+
+*/consume/snapshots                 not implemented yet: reading snapshots (blob reader)
+*/consume/delta-chain               not implemented yet: applying deltas
+*/consume/reverse-chain             not implemented yet: applying reverse deltas
+*/consume/round-trip                not implemented yet: applying deltas and reverse deltas
+*/consume/checksum                  not implemented yet: state checksum
+*/consume/refresh                   not implemented yet: consumer API and update planning
+*/consume/filter                    not implemented yet: type and field filters
+*/consume/query                     not implemented yet: primary-key and hash indexes
+*/consume/hash-key-lookup           not implemented yet: hash-key lookups in sets and maps
+*/consume/generated-api             not implemented yet: generated typed API
+*/consume/reject-foreign-delta      not implemented yet: reading snapshots and deltas
+*/consume/reject-corrupt            not implemented yet: reading snapshots
+*/produce/published-blobs           not implemented yet: producer
+*/produce/snapshots-readable        not implemented yet: producer
+*/produce/snapshots-equivalent      not implemented yet: producer
+*/produce/shard-counts              not implemented yet: producer
+*/produce/delta-chain               not implemented yet: producer deltas
+*/produce/reverse-chain             not implemented yet: producer reverse deltas
+*/produce/incremental               not implemented yet: incremental producer
+*/mixed/impl-continues-reference    not implemented yet: producer restore
+*/mixed/reference-continues-impl    not implemented yet: producer
+object-mapper/produce/object-mapper not implemented yet: object mapper
