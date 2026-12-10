@@ -25,7 +25,7 @@
 //!   follow a state.
 //! - [`consumer`]: refreshing from a blob store, and publishing each version
 //!   as a bundle of its state and the values attached to it.
-//! - [`write`]: the write state, which records are added to from any number
+//! - [`write`](mod@write): the write state, which records are added to from any number
 //!   of threads and which writes snapshots, deltas and reverse deltas.
 //! - [`producer`]: producer cycles (populate, publish, check, validate,
 //!   announce), the incremental producer, listeners and validators.
