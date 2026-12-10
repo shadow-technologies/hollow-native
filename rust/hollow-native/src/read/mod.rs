@@ -9,8 +9,13 @@
 //! the data model, which reads the type's records in place, in Hollow's
 //! packed layout, without decoding them into Rust values first.
 //!
-//! **API draft.** The items of this module are declared and documented but
-//! not implemented yet: their bodies panic with `todo!()`.
+//! **Under construction.** Reading snapshots, filtering them, reading
+//! their records and computing their checksum work. Applying deltas
+//! ([`ReadState::apply_delta`], [`ReadState::changes_since`]) and
+//! hash-key lookups ([`SetRecord::find`], [`MapRecord::find`],
+//! [`SetState::hash_key_types`], [`MapState::hash_key_types`]) are
+//! declared and documented but not implemented yet: they panic with
+//! `todo!()`.
 //!
 //! # Hollow concepts
 //!
@@ -41,7 +46,9 @@
 //! [`read_str`](ObjectState::read_str), ...) take an ordinal and that
 //! position. They are the fast path: a read is a bit-field extraction from
 //! the packed data, plus the checks that make every read safe (the ordinal
-//! is populated, the position is a field of the expected type). A
+//! is populated, the position is a field of the expected type). An
+//! [`ObjectRecord`] ([`ObjectState::record`], [`ObjectState::records`])
+//! locates a record once for reads of several of its fields. A
 //! [`Column`] goes one step further: it checks once that a field exists
 //! with the expected type, and then reads it by ordinal with a static Rust
 //! type, which is what typed code (and the derive macro) uses.
@@ -101,7 +108,7 @@
 //! | `HollowReadStateEngine` | [`ReadState`] |
 //! | `HollowBlobReader.readSnapshot`, `applyDelta` | [`ReadState::read_snapshot`], [`ReadOptions::read_snapshot`], [`ReadState::apply_delta`] |
 //! | `getTypeState(name)`, `getTypeStates()` | [`ReadState::type_state`], [`ReadState::types`] |
-//! | `HollowObjectTypeReadState`, `GenericHollowObject` | [`ObjectState`] |
+//! | `HollowObjectTypeReadState`, `GenericHollowObject` | [`ObjectState`], [`ObjectRecord`] |
 //! | `HollowList/Set/MapTypeReadState`, `GenericHollowList/Set/Map` | [`ListState`], [`SetState`], [`MapState`] and their record views |
 //! | `getPopulatedOrdinals()` | [`TypeState::populated_ordinals`], an [`OrdinalSet`] |
 //! | `readInt`, `readString`, ... (null sentinels) | [`ObjectState::read_int`], [`ObjectState::read_str`], ... (`Option`) |
@@ -119,43 +126,42 @@
 //!
 //! # Example
 //!
-//! ```no_run
+//! ```
 //! use std::fs::File;
 //! use std::io::BufReader;
 //!
-//! use hollow_native::read::{Column, ReadState};
+//! use hollow_native::read::{Column, Ordinal, ReadState};
 //!
-//! let state = ReadState::read_snapshot(BufReader::new(File::open("snapshot-1")?))?;
+//! # let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/edge-dedup-snapshot-1.blob");
+//! let state = ReadState::read_snapshot(BufReader::new(File::open(path)?))?;
 //! let movies = state.object_type("Movie").ok_or("no movies")?;
-//! let title: Column<str> = Column::new(movies, "title")?;
+//! let strings = state.object_type("String").ok_or("no strings")?;
+//! let title: Column<Ordinal> = Column::new(movies, "title")?;
+//! let text: Column<str> = Column::new(strings, "value")?;
+//! let mut titles = Vec::new();
 //! for ordinal in movies.populated_ordinals() {
-//!     if let Some(title) = title.get(ordinal) {
-//!         println!("{ordinal}: {title}");
+//!     if let Some(title) = title.get(ordinal).and_then(|t| text.get(t)) {
+//!         titles.push(title.to_string());
 //!     }
 //! }
-//! let state = state.apply_delta(BufReader::new(File::open("delta-1-2")?))?;
+//! titles.sort();
+//! assert_eq!(titles, ["other", "same", "same"]);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
-// The bodies of this module are `todo!()` until the read engine is built:
-// parameters and private fields are unused until then. This allowance goes
-// away when the bodies arrive.
-#![allow(
-    unused_variables,
-    dead_code,
-    clippy::unused_self,
-    clippy::needless_pass_by_value,
-    clippy::ptr_arg
-)]
-
+mod checksum;
 mod collection;
 mod error;
 mod filter;
 mod key;
+mod load;
 mod object;
 mod ordinals;
 mod state;
 mod string;
+
+#[cfg(test)]
+mod tests;
 
 pub use collection::{
     ListIter, ListRecord, ListState, MapIter, MapRecord, MapState, SetIter, SetRecord, SetState,
@@ -163,7 +169,7 @@ pub use collection::{
 pub use error::Error;
 pub use filter::TypeFilter;
 pub use key::{Key, KeyValue};
-pub use object::{Column, ColumnType, FieldValue, ObjectState};
+pub use object::{Column, ColumnType, FieldValue, ObjectRecord, ObjectState};
 pub use ordinals::{OrdinalSet, Ordinals};
 pub use state::{ReadOptions, ReadState, StateChanges, TypeChanges, TypeState};
 pub use string::HollowStr;
@@ -178,7 +184,7 @@ pub use string::HollowStr;
 pub type Ordinal = u32;
 
 #[cfg(test)]
-mod tests {
+mod send_sync {
     use super::*;
 
     /// Every type of the module can be shared between threads.
@@ -196,6 +202,10 @@ mod tests {
         check::<Column<i64>>();
         check::<Column<Ordinal>>();
         check::<HollowStr<'static>>();
+        check::<ObjectRecord<'static>>();
+        check::<ListRecord<'static>>();
+        check::<SetRecord<'static>>();
+        check::<MapRecord<'static>>();
         check::<FieldValue<'static>>();
         check::<KeyValue<'static>>();
         check::<OrdinalSet>();

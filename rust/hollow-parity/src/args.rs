@@ -67,9 +67,24 @@ impl Args {
     }
 
     /// The positional arguments.
-    #[allow(dead_code, reason = "used by the dump and query commands")]
     pub(crate) fn positional(&self) -> &[String] {
         &self.positional
+    }
+
+    /// Refuses a flag the command does not know, so that a misspelt flag
+    /// fails the command instead of being ignored.
+    pub(crate) fn allow_only(&self, known: &[&str]) -> Result<(), ArgError> {
+        let mut unknown: Vec<&str> = self
+            .flags
+            .keys()
+            .map(String::as_str)
+            .filter(|name| !known.contains(name))
+            .collect();
+        unknown.sort_unstable();
+        match unknown.first() {
+            None => Ok(()),
+            Some(name) => Err(ArgError(format!("unknown flag --{name}"))),
+        }
     }
 }
 
@@ -106,6 +121,11 @@ mod tests {
         assert_eq!(
             parse(&["--out"]).unwrap_err().to_string(),
             "missing value for --out"
+        );
+        assert!(a.allow_only(&["blobs", "iterations"]).is_ok());
+        assert_eq!(
+            a.allow_only(&["blobs"]).unwrap_err().to_string(),
+            "unknown flag --iterations"
         );
         assert_eq!(
             parse(&["--a", "1", "--a", "2"])

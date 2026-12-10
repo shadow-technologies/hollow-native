@@ -9,6 +9,8 @@
 mod alloc;
 mod args;
 mod bench;
+mod digest;
+mod dump;
 
 use std::process::ExitCode;
 
@@ -29,7 +31,8 @@ fn main() -> ExitCode {
     };
     let result = match command.as_deref() {
         Some("bench") => bench::run(&args),
-        Some(command @ ("produce" | "produce-mapped" | "dump" | "query")) => {
+        Some("dump") => dump::run(&args),
+        Some(command @ ("produce" | "produce-mapped" | "query")) => {
             Err(format!("{command} is not implemented yet").into())
         }
         _ => {
