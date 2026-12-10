@@ -447,7 +447,7 @@ fn generated_scenario_loads() {
     let c1 = records(&s.cycles[0]);
     let long = c1[0].data.get("l").unwrap();
     assert_eq!(long.as_i64(), Some(i64::MAX));
-    assert!(i64::MAX > 1 << 53);
+    assert!(long.as_i64().unwrap() > 1 << 53, "beyond what an f64 holds");
     assert_eq!(c1[0].data.get("id").and_then(Value::as_i64), Some(7));
     // Go writes a double as its shortest text, with an exponent sign.
     assert_eq!(
