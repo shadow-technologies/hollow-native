@@ -9,6 +9,7 @@
 mod alloc;
 mod args;
 mod bench;
+mod json;
 
 use std::process::ExitCode;
 
