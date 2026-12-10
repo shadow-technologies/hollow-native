@@ -9,7 +9,11 @@
 mod alloc;
 mod args;
 mod bench;
+mod filter;
+mod input;
 mod json;
+mod queries;
+mod scenario;
 
 use std::process::ExitCode;
 

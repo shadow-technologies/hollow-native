@@ -177,6 +177,13 @@ impl Object {
         }
     }
 
+    /// Removes a member and returns its value, so that a large value can be
+    /// taken out of a parsed document rather than cloned.
+    pub(crate) fn take(&mut self, key: &str) -> Option<Value> {
+        let at = self.entries.iter().position(|(k, _)| k == key)?;
+        Some(self.entries.remove(at).1)
+    }
+
     /// The members in order.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&str, &Value)> {
         self.entries.iter().map(|(k, v)| (k.as_str(), v))
@@ -227,6 +234,14 @@ impl Value {
         match self {
             Value::String(s) => Some(s),
             _ => None,
+        }
+    }
+
+    /// The members of an object, by value.
+    pub(crate) fn into_object(self) -> Result<Object, Value> {
+        match self {
+            Value::Object(o) => Ok(o),
+            other => Err(other),
         }
     }
 
