@@ -1,0 +1,418 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! The state of a whole data set ([`ReadState`]), the options it is read
+//! with, the state of one type ([`TypeState`]), and what changed between
+//! two states of one delta chain.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::io::Read;
+use std::sync::Arc;
+
+use super::{
+    Error, ListState, MapState, ObjectState, Ordinal, OrdinalSet, SetState, TypeFilter,
+};
+use crate::schema::{Schema, SchemaKind};
+
+/// A Hollow data set at one version: Java's `HollowReadStateEngine`, as an
+/// immutable value.
+///
+/// A state is read from a snapshot blob ([`ReadState::read_snapshot`]) and
+/// turned into the next one with a delta or reverse delta blob
+/// ([`ReadState::apply_delta`]), which returns a new state and leaves this
+/// one unchanged. It holds one [`TypeState`] per type of the data model
+/// (less the types a [`TypeFilter`] left out) and the header of the last
+/// blob read.
+///
+/// # Sharing and cost
+///
+/// Cloning a state is cheap: a state is a reference-counted handle. A state
+/// derived by a delta shares with its origin every type, and every shard of
+/// a type, that the delta did not change; [`TypeState::ptr_eq`] tells
+/// whether two states share a type. Keeping an old state alive keeps the
+/// types changed since then in memory twice, so readers should hold a state
+/// for the length of a task (a request), not indefinitely.
+///
+/// A state also keeps, for as long as it is alive, a record of the deltas
+/// applied after it: the ordinals each one removed and added, not their
+/// data. That is what [`changes_since`](ReadState::changes_since) reads,
+/// and it costs a few bits per changed record per delta.
+///
+/// # Threading
+///
+/// `ReadState` is `Send + Sync`; every read through it, and through the type
+/// states it holds, is lock-free and may run on any number of threads.
+///
+/// ```no_run
+/// use hollow_native::read::ReadState;
+///
+/// let snapshot = std::fs::read("blobs/snapshot-1")?;
+/// let state = ReadState::read_snapshot(&snapshot[..])?;
+/// for t in state.types() {
+///     println!("{}: {} records", t.name(), t.populated_ordinals().len());
+/// }
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Clone)]
+#[must_use = "a ReadState is immutable: apply_delta returns the new state rather than changing this one"]
+pub struct ReadState {
+    inner: Arc<StateInner>,
+}
+
+/// What a [`ReadState`] holds: its type states sorted by name, the header
+/// of its last blob, the options it was read with, and its place in its
+/// delta chain. Designed by the implementation.
+struct StateInner {}
+
+impl ReadState {
+    /// Reads a snapshot blob into a new state, with the default
+    /// [`ReadOptions`] (every type, the default number of threads). Java's
+    /// `HollowBlobReader.readSnapshot` into a new `HollowReadStateEngine`.
+    ///
+    /// The reader is consumed to the end of the blob. It need not be
+    /// buffered: the blob is read through a buffer of its own.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Decode`] when the blob is truncated or corrupt, is of
+    /// another format version, or the reader fails. Nothing in the blob can
+    /// make this function panic or allocate far beyond the data it actually
+    /// contains.
+    pub fn read_snapshot<R: Read>(reader: R) -> Result<ReadState, Error> {
+        ReadOptions::new().read_snapshot(reader)
+    }
+
+    /// The state of no types, which a consumer holds before it loads
+    /// anything. It is also [`ReadState::default`].
+    pub fn empty() -> ReadState {
+        todo!()
+    }
+
+    /// Applies a delta or reverse delta blob and returns the state it leads
+    /// to. Java's `HollowBlobReader.applyDelta`, without changing `self`.
+    ///
+    /// The delta must start from this state: its origin tag must be this
+    /// state's [`randomized_tag`](ReadState::randomized_tag). Forward and
+    /// reverse deltas are applied alike. The new state shares, through
+    /// [`Arc`], every type and shard the delta does not change, keeps the
+    /// [`ReadOptions`] this state was read with (its filter stays in force,
+    /// for types and fields), and skips the types this state does not hold.
+    ///
+    /// Work is spread over up to [`ReadOptions::max_threads`] threads, the
+    /// calling one included.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::DeltaMismatch`] when the delta starts from another state;
+    ///   nothing is read past the blob's header.
+    /// - [`Error::Decode`] when the blob is truncated or corrupt, or the
+    ///   reader fails.
+    ///
+    /// Either way `self` is unchanged, as it always is, and nothing of the
+    /// partial work is visible anywhere.
+    pub fn apply_delta<R: Read>(&self, reader: R) -> Result<ReadState, Error> {
+        todo!()
+    }
+
+    /// The state of the type named `name`, or `None` when the state holds no
+    /// such type (it is not in the data model, or a filter left it out).
+    /// Java's `getTypeState`.
+    ///
+    /// The lookup hashes the name; code that reads a type in a loop looks it
+    /// up once.
+    pub fn type_state(&self, name: &str) -> Option<&TypeState> {
+        todo!()
+    }
+
+    /// The states of every type, sorted by type name (Java's
+    /// `getTypeStates`, in a defined order). Name order is the order
+    /// Hollow's checksum folds types in, and the order of the parity
+    /// suite's dumps.
+    pub fn types(&self) -> &[TypeState] {
+        todo!()
+    }
+
+    /// The header tags of the last blob read or applied (Java's
+    /// `getHeaderTags`): metadata the producer recorded, such as
+    /// `hollow.blob.to.version` or `hollow.schema.hash`.
+    pub fn header_tags(&self) -> &BTreeMap<String, String> {
+        todo!()
+    }
+
+    /// The randomized tag that identifies this state (Java's
+    /// `getCurrentRandomizedTag`): a delta applies to this state only if its
+    /// header names this tag as its origin.
+    pub fn randomized_tag(&self) -> i64 {
+        todo!()
+    }
+
+    /// Hollow's checksum of the state: Java's
+    /// `HollowChecksum.forStateEngineWithCommonSchemas(this, this).intValue()`,
+    /// folded over every type in name order. It depends on ordinals: two
+    /// states with the same checksum hold, with overwhelming likelihood, the
+    /// same records at the same ordinals.
+    ///
+    /// Computing it reads every record: O(size of the state).
+    pub fn checksum(&self) -> i32 {
+        todo!()
+    }
+
+    /// Hollow's checksum of the types and fields this state has in common
+    /// with `other`: Java's
+    /// `HollowChecksum.forStateEngineWithCommonSchemas(this, other)`. It is
+    /// what a producer's integrity check compares when the data model
+    /// changed between the two states.
+    pub fn checksum_with_common_schemas(&self, other: &ReadState) -> i32 {
+        todo!()
+    }
+
+    /// The records removed and added between `ancestor` and this state,
+    /// when this state was derived from `ancestor` by one or more deltas;
+    /// `None` when it was not (another delta chain, a snapshot loaded in
+    /// between, or `ancestor` is not older than this state).
+    ///
+    /// This is what Java's version holds compute (`HollowVersionDiff`) and
+    /// what an index needs to update itself from one state to the next.
+    /// The changes are net: an ordinal whose record was removed and whose
+    /// ordinal was then reused is both removed (read it in `ancestor`) and
+    /// added (read it in this state). Removed ordinals are ordinals of
+    /// `ancestor`; added ordinals are ordinals of this state.
+    ///
+    /// It works because a state records the changes of the deltas applied
+    /// after it for as long as it is alive (see [`ReadState`]): the cost is
+    /// O(changed records), not O(size of the state).
+    pub fn changes_since(&self, ancestor: &ReadState) -> Option<StateChanges> {
+        todo!()
+    }
+}
+
+impl Default for ReadState {
+    /// [`ReadState::empty`].
+    fn default() -> ReadState {
+        ReadState::empty()
+    }
+}
+
+impl fmt::Debug for ReadState {
+    /// A summary: the randomized tag and each type's name, kind and record
+    /// count. Records are not printed.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        todo!()
+    }
+}
+
+/// How a snapshot is read, and how the states derived from it by deltas
+/// are: the type filter and a bound on threads.
+///
+/// Options are given once, when the snapshot is read
+/// ([`ReadOptions::read_snapshot`]), and every state derived from it by
+/// [`ReadState::apply_delta`] inherits them. A consumer takes them from
+/// [`ConsumerBuilder::read_options`](crate::consumer::ConsumerBuilder::read_options)
+/// (Java's `withTypeFilter` and `withFilterConfig`).
+///
+/// ```no_run
+/// use hollow_native::read::{ReadOptions, TypeFilter};
+///
+/// let options = ReadOptions::new()
+///     .filter(TypeFilter::new().exclude_field_recursive("Movie", "actors"))
+///     .max_threads(2);
+/// let snapshot = std::fs::read("blobs/snapshot-1")?;
+/// let state = options.read_snapshot(&snapshot[..])?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Clone, Debug, Default)]
+pub struct ReadOptions {
+    filter: TypeFilter,
+    max_threads: Option<usize>,
+}
+
+impl ReadOptions {
+    /// The defaults: every type and field is kept, and work is spread over
+    /// as many threads as [`std::thread::available_parallelism`] reports.
+    pub fn new() -> ReadOptions {
+        ReadOptions::default()
+    }
+
+    /// Keeps only the types and fields `filter` selects, in the snapshot and
+    /// in every delta applied to the states derived from it.
+    pub fn filter(mut self, filter: TypeFilter) -> ReadOptions {
+        self.filter = filter;
+        self
+    }
+
+    /// Spreads the work of reading a snapshot and applying a delta (types
+    /// and shards are independent) over at most `n` threads, the calling
+    /// thread included. `0` and `1` do all the work on the calling thread.
+    /// Threads are scoped to the call: none outlives it, and no pool is
+    /// kept.
+    pub fn max_threads(mut self, n: usize) -> ReadOptions {
+        self.max_threads = Some(n);
+        self
+    }
+
+    /// Reads a snapshot blob into a new state with these options: Java's
+    /// `HollowBlobReader.readSnapshot` with a filter configured.
+    ///
+    /// # Errors
+    ///
+    /// As [`ReadState::read_snapshot`].
+    pub fn read_snapshot<R: Read>(&self, reader: R) -> Result<ReadState, Error> {
+        todo!()
+    }
+}
+
+/// The state of one type: its schema and records, in one variant per kind of
+/// type. Java's `HollowTypeReadState` and its four subclasses.
+///
+/// Each variant holds its state in an [`Arc`]: cloning a `TypeState` is
+/// cheap, and a type a delta did not change is the same allocation in both
+/// states ([`TypeState::ptr_eq`]). The accessors common to every kind are
+/// methods of this enum; the kind-specific reads are methods of the
+/// variant's state.
+#[derive(Clone, Debug)]
+pub enum TypeState {
+    /// An object type: records with named fields.
+    Object(Arc<ObjectState>),
+    /// A list type: ordered element ordinals.
+    List(Arc<ListState>),
+    /// A set type: distinct element ordinals in a hash table.
+    Set(Arc<SetState>),
+    /// A map type: key and value ordinals in a hash table.
+    Map(Arc<MapState>),
+}
+
+impl TypeState {
+    /// The type's name.
+    pub fn name(&self) -> &str {
+        todo!()
+    }
+
+    /// The type's kind.
+    pub fn kind(&self) -> SchemaKind {
+        todo!()
+    }
+
+    /// The type's schema, without the fields a filter excluded (see
+    /// [`TypeFilter`]). Java's `getSchema`.
+    pub fn schema(&self) -> &Schema {
+        todo!()
+    }
+
+    /// The ordinals that hold a record in this state (Java's
+    /// `getPopulatedOrdinals`), in ascending order when iterated.
+    pub fn populated_ordinals(&self) -> &OrdinalSet {
+        todo!()
+    }
+
+    /// The highest ordinal the type has room for (Java's `maxOrdinal`), or
+    /// `None` when it has none. It may exceed the highest populated ordinal
+    /// ([`OrdinalSet::last`]), never the reverse.
+    pub fn max_ordinal(&self) -> Option<Ordinal> {
+        todo!()
+    }
+
+    /// The number of shards the type's records are split into (Java's
+    /// `numShards`): a power of two. Shards are invisible when reading by
+    /// ordinal; they bound the memory of applying a delta.
+    pub fn shard_count(&self) -> u32 {
+        todo!()
+    }
+
+    /// Whether `self` and `other` are the same type state: the same
+    /// allocation, which two states of one delta chain share when no delta
+    /// between them changed the type. Indexes and other values derived from
+    /// a type use it to skip work when a delta left the type alone. Two
+    /// equal type states that are not the same allocation (loaded
+    /// separately) compare false.
+    pub fn ptr_eq(&self, other: &TypeState) -> bool {
+        match (self, other) {
+            (TypeState::Object(a), TypeState::Object(b)) => Arc::ptr_eq(a, b),
+            (TypeState::List(a), TypeState::List(b)) => Arc::ptr_eq(a, b),
+            (TypeState::Set(a), TypeState::Set(b)) => Arc::ptr_eq(a, b),
+            (TypeState::Map(a), TypeState::Map(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
+    /// The object state, if this is an object type.
+    pub fn as_object(&self) -> Option<&Arc<ObjectState>> {
+        match self {
+            TypeState::Object(state) => Some(state),
+            _ => None,
+        }
+    }
+
+    /// The list state, if this is a list type.
+    pub fn as_list(&self) -> Option<&Arc<ListState>> {
+        match self {
+            TypeState::List(state) => Some(state),
+            _ => None,
+        }
+    }
+
+    /// The set state, if this is a set type.
+    pub fn as_set(&self) -> Option<&Arc<SetState>> {
+        match self {
+            TypeState::Set(state) => Some(state),
+            _ => None,
+        }
+    }
+
+    /// The map state, if this is a map type.
+    pub fn as_map(&self) -> Option<&Arc<MapState>> {
+        match self {
+            TypeState::Map(state) => Some(state),
+            _ => None,
+        }
+    }
+}
+
+/// The records removed and added between two states of one delta chain
+/// ([`ReadState::changes_since`]): Java's `HollowVersionDiff`.
+///
+/// Only types with changes are listed. A type the two states share
+/// ([`TypeState::ptr_eq`]) has none.
+#[derive(Clone, Debug, Default)]
+pub struct StateChanges {
+    types: BTreeMap<String, TypeChanges>,
+    delta_count: usize,
+}
+
+impl StateChanges {
+    /// The number of deltas between the two states.
+    pub fn delta_count(&self) -> usize {
+        self.delta_count
+    }
+
+    /// The changes of the type named `type_name`, or `None` when it has
+    /// none (or the states have no such type).
+    pub fn get(&self, type_name: &str) -> Option<&TypeChanges> {
+        self.types.get(type_name)
+    }
+
+    /// The types with changes, sorted by name, with their changes.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &TypeChanges)> {
+        self.types.iter().map(|(name, changes)| (name.as_str(), changes))
+    }
+}
+
+/// The records of one type removed and added between two states.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TypeChanges {
+    removed: OrdinalSet,
+    added: OrdinalSet,
+}
+
+impl TypeChanges {
+    /// The ordinals whose records the older state holds and the newer one
+    /// does not. They are ordinals of the older state: read them there.
+    pub fn removed(&self) -> &OrdinalSet {
+        &self.removed
+    }
+
+    /// The ordinals whose records the newer state holds and the older one
+    /// does not. They are ordinals of the newer state.
+    pub fn added(&self) -> &OrdinalSet {
+        &self.added
+    }
+}

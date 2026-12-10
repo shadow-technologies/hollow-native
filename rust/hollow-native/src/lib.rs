@@ -30,6 +30,9 @@
 #![warn(missing_docs)]
 
 pub mod blob;
+pub mod consumer;
+pub mod index;
+pub mod read;
 pub mod schema;
 
 // The crate-private foundations below are what the read engine, the delta
