@@ -61,7 +61,11 @@ impl UniqueKeyIndex {
     /// - [`Error::NullKeyField`]: a record's key path crosses a null
     ///   reference, which Java cannot index either (it throws a
     ///   `NullPointerException`).
-    pub fn new<I>(state: &ReadState, type_name: &str, field_paths: I) -> Result<UniqueKeyIndex, Error>
+    pub fn new<I>(
+        state: &ReadState,
+        type_name: &str,
+        field_paths: I,
+    ) -> Result<UniqueKeyIndex, Error>
     where
         I: IntoIterator,
         I::Item: AsRef<str>,

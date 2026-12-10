@@ -73,7 +73,10 @@ impl fmt::Display for Error {
                 "no update plan: version {requested} or any qualifying previous version could not be retrieved"
             ),
             Error::KnownFailedTransition { blob } => {
-                write!(f, "update plan contains a transition that failed before: {blob}")
+                write!(
+                    f,
+                    "update plan contains a transition that failed before: {blob}"
+                )
             }
             Error::Watcher(err) => write!(f, "reading the announcement: {err}"),
             Error::Retriever(err) => write!(f, "querying the blob store: {err}"),

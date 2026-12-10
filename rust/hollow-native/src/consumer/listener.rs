@@ -96,7 +96,14 @@ pub trait RefreshListener: Send + Sync {
 
     /// The refresh failed; `after` is the version the consumer is left at
     /// (Java's `refreshFailed`).
-    fn refresh_failed(&self, before: Option<i64>, after: Option<i64>, requested: i64, error: &Error) {}
+    fn refresh_failed(
+        &self,
+        before: Option<i64>,
+        after: Option<i64>,
+        requested: i64,
+        error: &Error,
+    ) {
+    }
 }
 
 /// A shared listener is a listener, so that the code that registers one can
@@ -138,7 +145,13 @@ impl<L: RefreshListener + ?Sized> RefreshListener for Arc<L> {
         (**self).refresh_successful(before, after, requested);
     }
 
-    fn refresh_failed(&self, before: Option<i64>, after: Option<i64>, requested: i64, error: &Error) {
+    fn refresh_failed(
+        &self,
+        before: Option<i64>,
+        after: Option<i64>,
+        requested: i64,
+        error: &Error,
+    ) {
         (**self).refresh_failed(before, after, requested, error);
     }
 }

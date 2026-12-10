@@ -9,9 +9,7 @@ use std::fmt;
 use std::io::Read;
 use std::sync::Arc;
 
-use super::{
-    Error, ListState, MapState, ObjectState, Ordinal, OrdinalSet, SetState, TypeFilter,
-};
+use super::{Error, ListState, MapState, ObjectState, Ordinal, OrdinalSet, SetState, TypeFilter};
 use crate::schema::{Schema, SchemaKind};
 
 /// A Hollow data set at one version: Java's `HollowReadStateEngine`, as an
@@ -392,7 +390,9 @@ impl StateChanges {
 
     /// The types with changes, sorted by name, with their changes.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &TypeChanges)> {
-        self.types.iter().map(|(name, changes)| (name.as_str(), changes))
+        self.types
+            .iter()
+            .map(|(name, changes)| (name.as_str(), changes))
     }
 }
 

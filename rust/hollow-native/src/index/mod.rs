@@ -38,7 +38,7 @@
 //!
 //! # Indexes are values
 //!
-//! An index is immutable and built over one [`ReadState`](crate::read::ReadState),
+//! An index is immutable and built over one [`ReadState`],
 //! which it holds (a cheap clone): every ordinal it returns is an ordinal of
 //! [`state()`](UniqueKeyIndex::state), the state the answer was found in,
 //! however a consumer has moved on since. To follow a consumer, an index is

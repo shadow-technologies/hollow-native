@@ -333,7 +333,10 @@ impl ConsumerBuilder {
 
     /// Passes the consumer's [`Metrics`] to `collector` after every refresh
     /// that succeeds or fails.
-    pub fn metrics_collector(mut self, collector: impl MetricsCollector + 'static) -> ConsumerBuilder {
+    pub fn metrics_collector(
+        mut self,
+        collector: impl MetricsCollector + 'static,
+    ) -> ConsumerBuilder {
         self.metrics_collector = Some(Box::new(collector));
         self
     }

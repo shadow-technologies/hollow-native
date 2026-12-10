@@ -71,7 +71,11 @@ impl fmt::Display for Blob {
     /// Writes the blob's name in Hollow's filesystem layout.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let from = self.from_version().unwrap_or(i64::MIN);
-        f.write_str(&crate::blob::local_name(self.kind(), from, self.to_version()))
+        f.write_str(&crate::blob::local_name(
+            self.kind(),
+            from,
+            self.to_version(),
+        ))
     }
 }
 
@@ -97,7 +101,7 @@ impl fmt::Display for Blob {
 /// adapter over an async client blocks on its runtime (e.g. tokio's
 /// `Handle::block_on`), since refreshes run on blocking threads anyway.
 /// Errors are [`io::Error`]s: wrap a client's error with
-/// [`io::Error::other`].
+/// `io::Error::other`.
 pub trait BlobRetriever: Send + Sync {
     /// The snapshot of `desired_version` or, when there is none, of the
     /// newest version before it (Java's `retrieveSnapshotBlob`).
