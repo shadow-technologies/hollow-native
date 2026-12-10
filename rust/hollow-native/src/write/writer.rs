@@ -80,8 +80,9 @@ impl<'a> Writer<'a> {
     /// Starts a record of the object type `ty`, with every field null. Set
     /// its fields by position (the positions of
     /// [`ObjectType::schema`]'s fields, looked up once with
-    /// [`ObjectType::field_index`]) and add it with [`ObjectRecord::add`];
-    /// dropping it instead discards it.
+    /// [`ObjectType::field_index`]) and add it with [`ObjectRecord::add`],
+    /// which clears it for the next record; dropping it discards what was
+    /// set since the last add.
     ///
     /// While the record is open, [`ObjectRecord::writer`] adds the records
     /// it refers to, through this writer.
@@ -258,13 +259,27 @@ impl<'w, 'a> ObjectRecord<'w, 'a> {
     /// identical record if this cycle already holds one, the ordinal it had
     /// in the previous cycle if it held one, and a free ordinal otherwise.
     ///
+    /// The record is then cleared, every field null and the recorded error
+    /// forgotten, whether the add succeeded or not, so that one record
+    /// builds many without allocating:
+    ///
+    /// ```no_run
+    /// # use hollow_native::write::{ObjectType, Writer};
+    /// # fn f(writer: &mut Writer<'_>, actor: &ObjectType, actors: &[(i64, &str)]) -> Result<(), hollow_native::write::Error> {
+    /// let mut record = writer.object(actor);
+    /// for &(id, name) in actors {
+    ///     record.set_long(0, id).set_str(1, name).add()?;
+    /// }
+    /// # Ok(()) }
+    /// ```
+    ///
     /// # Errors
     ///
     /// The first error a setter recorded ([`Error::NoSuchField`],
     /// [`Error::WrongFieldType`], [`Error::OrdinalOutOfRange`]), then
     /// [`Error::ForeignHandle`], [`Error::TooManyRecords`] and
     /// [`Error::CycleWritten`].
-    pub fn add(self) -> Result<Ordinal, Error> {
+    pub fn add(&mut self) -> Result<Ordinal, Error> {
         todo!()
     }
 }

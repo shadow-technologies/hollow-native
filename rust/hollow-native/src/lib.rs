@@ -41,6 +41,7 @@
 #![warn(missing_docs)]
 
 pub mod blob;
+pub mod codegen;
 pub mod consumer;
 pub mod index;
 pub mod model;
