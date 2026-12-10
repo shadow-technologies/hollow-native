@@ -155,10 +155,7 @@ fn read_all(args: &Args, iterations: usize, r: &mut BenchResult) -> Result<(), B
     };
     for _ in 0..iterations {
         let start = Instant::now();
-        let (d, ops) = match args.get("spike-scan") {
-            Some(variant) => crate::spike_scans::scan(std::hint::black_box(&state), variant),
-            None => digest::read_all(std::hint::black_box(&state)),
-        };
+        let (d, ops) = digest::read_all(std::hint::black_box(&state));
         phase.ns.push(start.elapsed().as_nanos());
         r.digest = d;
         phase.ops = ops;
