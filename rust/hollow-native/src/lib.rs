@@ -46,5 +46,14 @@ mod encoding;
 )]
 mod packed;
 
+mod spike;
+
+/// The read path spike (`spike`), for the parity driver's measurements.
+/// Not part of the API: it moves under the `read` module.
+#[doc(hidden)]
+pub mod __spike {
+    pub use crate::spike::*;
+}
+
 #[cfg(test)]
 mod test_util;
