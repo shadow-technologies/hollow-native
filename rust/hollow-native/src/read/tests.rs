@@ -6,7 +6,9 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::schema::SchemaKind;
+use crate::blob::{BlobHeader, DecodeError};
+use crate::encoding::BlobOutput;
+use crate::schema::{Schema, SchemaKind};
 use crate::test_util::{flip_bit, proper_prefixes};
 
 pub(crate) fn data(name: &str) -> Vec<u8> {
@@ -416,5 +418,119 @@ fn overwritten_bytes_never_panic() {
                 }
             }
         }
+    }
+}
+
+/// A snapshot of one type written by hand: the header, the type's schema
+/// and one shard, then what `body` writes (the shard's data and the
+/// populated ordinals).
+fn hand_written(
+    schema: &str,
+    shard_count: i32,
+    body: impl FnOnce(&mut BlobOutput<&mut Vec<u8>>),
+) -> Vec<u8> {
+    let schema = Schema::parse(schema).unwrap();
+    let mut blob = Vec::new();
+    let mut out = BlobOutput::new(&mut blob);
+    let header = BlobHeader {
+        schemas: vec![schema.clone()],
+        ..BlobHeader::default()
+    };
+    header.encode(&mut out).unwrap();
+    out.write_vint(1).unwrap();
+    schema.encode(&mut out).unwrap();
+    if shard_count == 1 {
+        out.write_vint(0).unwrap();
+    } else {
+        // Sharded: a forward-compatibility byte count, then the count.
+        out.write_vint(1).unwrap();
+        out.write_vint(0).unwrap();
+        out.write_vint(shard_count).unwrap();
+    }
+    body(&mut out);
+    out.finish().unwrap();
+    blob
+}
+
+/// Records of 0 bits cost no data, so their max ordinal is not bounded by
+/// the blob's size: a few dozen bytes can claim 2^31 records. Loading,
+/// reading and the checksum must cost what the data holds, not what the
+/// max ordinal claims (each used to loop over every claimed record).
+#[test]
+fn records_of_zero_bits_cost_nothing_per_claimed_record() {
+    let blob = hand_written("T { int x; string s; }", 1, |out| {
+        out.write_vint(i32::MAX - 1).unwrap(); // max ordinal
+        out.write_vint(0).unwrap(); // x: 0 bits
+        out.write_vint(0).unwrap(); // s: 0 bits
+        out.write_vlong(0).unwrap(); // no fixed-length words
+        out.write_vlong(0).unwrap(); // no bytes for x
+        out.write_vlong(0).unwrap(); // no bytes for s
+        out.write_i32(1).unwrap(); // populated: one word
+        out.write_words(&[0b10_0001]).unwrap();
+    });
+    let state = ReadState::read_snapshot(&blob[..]).unwrap();
+    let t = state.object_type("T").unwrap();
+    assert_eq!(t.max_ordinal(), Some(i32::MAX as u32 - 1));
+    assert_eq!(t.populated_ordinals().iter().collect::<Vec<_>>(), [0, 5]);
+    // An int of 0 bits is all ones of its width: null. A string of 0 bits
+    // ends at 0: empty.
+    assert_eq!(t.read_int(5, 0), None);
+    assert_eq!(t.read_str(5, 1).map(|s| s.is_empty()), Some(true));
+    let _ = state.checksum();
+    read_everything(&state);
+
+    // The same for collection headers of 0 bits.
+    let blob = hand_written("L List<T>;", 1, |out| {
+        out.write_vint(i32::MAX - 1).unwrap(); // max ordinal
+        out.write_vint(0).unwrap(); // pointer bits
+        out.write_vint(0).unwrap(); // element bits
+        out.write_vlong(0).unwrap(); // total elements
+        out.write_vlong(0).unwrap(); // header words
+        out.write_vlong(0).unwrap(); // element words
+        out.write_i32(1).unwrap();
+        out.write_words(&[0b11]).unwrap();
+    });
+    let state = ReadState::read_snapshot(&blob[..]).unwrap();
+    let lists = state.list_type("L").unwrap();
+    assert_eq!(lists.record(1).map(|l| l.len()), Some(0));
+    let _ = state.checksum();
+}
+
+/// Ordinal `o` of a type of `n` shards is record `o / n` of shard `o % n`:
+/// a populated ordinal beyond its shard's records is refused, whatever the
+/// type's max ordinal says (Go's `checkShardBounds`).
+#[test]
+fn a_populated_ordinal_needs_a_record_in_its_shard() {
+    let snapshot = |populated: u64| {
+        hand_written("T { int x; }", 2, |out| {
+            out.write_vint(5).unwrap(); // the type's max ordinal
+            for max in [2, 0] {
+                // Shard 0 holds ordinals 0, 2 and 4; shard 1 only 1.
+                out.write_vint(max).unwrap();
+                out.write_vint(8).unwrap();
+                out.write_vlong(1).unwrap();
+                out.write_words(&[0x0302_01]).unwrap();
+                out.write_vlong(0).unwrap();
+            }
+            out.write_i32(1).unwrap();
+            out.write_words(&[populated]).unwrap();
+        })
+    };
+    let state = ReadState::read_snapshot(&snapshot(0b1_0111)[..]).unwrap();
+    let t = state.object_type("T").unwrap();
+    // Ordinal 4 is record 2 of shard 0; ordinal 1 record 0 of shard 1.
+    let values: Vec<_> = t
+        .populated_ordinals()
+        .iter()
+        .map(|o| t.read_int(o, 0))
+        .collect();
+    // Each shard's records hold 1, 2 and 3: zig-zag -1, 1 and -2.
+    assert_eq!(values, [Some(-1), Some(-1), Some(1), Some(-2)]);
+    // Ordinal 3 would be record 1 of shard 1, which has one record.
+    match ReadState::read_snapshot(&snapshot(0b1001)[..]) {
+        Err(Error::Decode(DecodeError::Corrupt(what))) => {
+            assert_eq!(what, "a populated ordinal has no record");
+        }
+        other => panic!("{other:?}"),
     }
 }
