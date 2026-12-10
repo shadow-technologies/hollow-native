@@ -181,11 +181,18 @@ impl Blob {
                 .skip(1)
                 .find(|&(i, c)| c == '-' && versions.as_bytes()[i - 1].is_ascii_digit())?
                 .0;
-            Some((versions[..at].parse().ok()?, versions[at + 1..].parse().ok()?))
+            Some((
+                versions[..at].parse().ok()?,
+                versions[at + 1..].parse().ok()?,
+            ))
         };
         match kind {
-            "snapshot" => Some(Blob::Snapshot { version: versions.parse().ok()? }),
-            "header" => Some(Blob::Header { version: versions.parse().ok()? }),
+            "snapshot" => Some(Blob::Snapshot {
+                version: versions.parse().ok()?,
+            }),
+            "header" => Some(Blob::Header {
+                version: versions.parse().ok()?,
+            }),
             "delta" => two().map(|(from, to)| Blob::Delta { from, to }),
             "reversedelta" => two().map(|(from, to)| Blob::ReverseDelta { from, to }),
             _ => None,
@@ -347,8 +354,10 @@ pub trait Compressor: Send + Sync {
     ///
     /// When the compressed stream cannot be started, such as a header that
     /// cannot be written.
-    fn compress<'a>(&self, sink: Box<dyn Write + Send + 'a>)
-    -> io::Result<Box<dyn CompressWriter + 'a>>;
+    fn compress<'a>(
+        &self,
+        sink: Box<dyn Write + Send + 'a>,
+    ) -> io::Result<Box<dyn CompressWriter + 'a>>;
 
     /// A reader of the data that `source` holds compressed.
     ///
@@ -356,8 +365,10 @@ pub trait Compressor: Send + Sync {
     ///
     /// When the compressed stream cannot be opened, such as a header that
     /// does not decode. Errors while reading are the returned reader's.
-    fn decompress<'a>(&self, source: Box<dyn Read + Send + 'a>)
-    -> io::Result<Box<dyn Read + Send + 'a>>;
+    fn decompress<'a>(
+        &self,
+        source: Box<dyn Read + Send + 'a>,
+    ) -> io::Result<Box<dyn Read + Send + 'a>>;
 }
 
 /// The writer a [`Compressor`] compresses through.
@@ -450,7 +461,14 @@ mod tests {
             assert_eq!(blob.to_string(), name);
             assert_eq!(Blob::from_local_name(name), Some(blob));
         }
-        for name in ["delta-1", "snapshot-", "snapshot-1-2", "delta-1-2x", "x-1", "header"] {
+        for name in [
+            "delta-1",
+            "snapshot-",
+            "snapshot-1-2",
+            "delta-1-2x",
+            "x-1",
+            "header",
+        ] {
             assert_eq!(Blob::from_local_name(name), None, "{name}");
         }
     }

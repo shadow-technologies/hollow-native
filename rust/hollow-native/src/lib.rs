@@ -43,8 +43,10 @@
 pub mod blob;
 pub mod consumer;
 pub mod index;
+pub mod model;
 pub mod read;
 pub mod schema;
+pub mod write;
 
 // The crate-private foundations below are what the read engine, the delta
 // applier and the write engine are built from; until those land, parts of
