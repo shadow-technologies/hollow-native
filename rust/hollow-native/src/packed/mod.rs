@@ -72,6 +72,11 @@ fn byte_index(off: u64) -> usize {
 /// The `N` bytes from byte `i`, with one bounds check.
 #[inline]
 fn window<const N: usize>(bytes: &[u8], i: usize, off: u64) -> &[u8; N] {
+    #[cfg(spike_unchecked)]
+    #[allow(unsafe_code)]
+    // SAFETY: measurement only; the loader keeps reads within the data.
+    return unsafe { &*(bytes.as_ptr().add(i) as *const [u8; N]) };
+    #[cfg(not(spike_unchecked))]
     match bytes.get(i..i + N).and_then(|w| w.try_into().ok()) {
         Some(w) => w,
         None => out_of_bounds(off),

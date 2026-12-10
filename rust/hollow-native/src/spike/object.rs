@@ -150,6 +150,11 @@ impl ObjectState {
         if !self.populated.contains(ordinal) {
             return None;
         }
+        #[cfg(spike_unchecked)]
+        #[allow(unsafe_code)]
+        // SAFETY: measurement only; the mask is below the shard count.
+        let shard = unsafe { self.shards.get_unchecked((ordinal & self.shard_mask) as usize) };
+        #[cfg(not(spike_unchecked))]
         let shard = &self.shards[(ordinal & self.shard_mask) as usize];
         let shard_ordinal = ordinal >> self.shard_shift;
         Some(Record {
@@ -224,6 +229,11 @@ impl<'a> Record<'a> {
     /// The layout of field `field` when it is of kind `kind`.
     #[inline]
     fn layout(&self, field: usize, kind: FieldKind) -> Option<&'a FieldLayout> {
+        #[cfg(spike_unchecked)]
+        #[allow(unsafe_code)]
+        // SAFETY: measurement only, with in-range fields.
+        let layout = unsafe { self.shard.fields.get_unchecked(field) };
+        #[cfg(not(spike_unchecked))]
         let layout = self.shard.fields.get(field)?;
         if layout.kind != kind {
             return None;
@@ -326,6 +336,16 @@ impl<'a> Record<'a> {
         };
         // The loader checked that the offsets never decrease and stay
         // within the bytes, so this never fails.
+        #[cfg(spike_unchecked)]
+        #[allow(unsafe_code)]
+        // SAFETY: measurement only; the loader checked the offsets.
+        return Some(unsafe {
+            self.shard
+                .var_data
+                .get_unchecked(field)
+                .get_unchecked(start as usize..end as usize)
+        });
+        #[cfg(not(spike_unchecked))]
         self.shard.var_data[field].get(start as usize..end as usize)
     }
 }
