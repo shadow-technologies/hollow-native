@@ -150,7 +150,8 @@ pub use client::{
 };
 pub use error::Error;
 pub use listener::RefreshListener;
-pub use retriever::{Blob, BlobRetriever, FilesystemRetriever, choose_delta};
+pub use crate::blob::Blob;
+pub use retriever::{BlobRetriever, FilesystemRetriever, choose_delta};
 pub use watcher::{AnnouncementWatcher, FilesystemAnnouncementWatcher, Follower};
 
 /// The version a refresh heads for when it is to reach the newest version
