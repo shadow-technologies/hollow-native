@@ -161,7 +161,7 @@ mod state;
 mod string;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use collection::{
     ListIter, ListRecord, ListState, MapIter, MapRecord, MapState, SetIter, SetRecord, SetState,

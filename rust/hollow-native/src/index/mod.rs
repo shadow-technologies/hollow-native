@@ -4,9 +4,6 @@
 //! `HollowPrimaryKeyIndex` ([`UniqueKeyIndex`]) and `HollowHashIndex`
 //! ([`HashIndex`]).
 //!
-//! **API draft.** The items of this module are declared and documented but
-//! not implemented yet: their bodies panic with `todo!()`.
-//!
 //! # Starting points
 //!
 //! - [`UniqueKeyIndex::primary_key`] indexes an object type by the primary
@@ -111,20 +108,21 @@
 //! # }
 //! ```
 
-// The bodies of this module are `todo!()` until the indexes are built:
-// parameters and private fields are unused until then. This allowance goes
-// away when the bodies arrive.
-#![allow(unused_variables, dead_code, clippy::needless_pass_by_value)]
-
 mod error;
+#[cfg(test)]
+mod golden;
 mod hash;
+mod table;
 mod unique;
+mod value;
 
 pub use error::Error;
 pub use hash::{HashIndex, MatchIter, Matches};
 pub use unique::{DuplicateKey, UniqueKeyIndex};
 
-use crate::read::ReadState;
+use std::sync::Arc;
+
+use crate::read::{ObjectState, ReadState, TypeState};
 
 /// An index that can be updated from one state to the next: what
 /// [`Consumer::attach_index`](crate::consumer::Consumer::attach_index)
@@ -140,6 +138,20 @@ pub trait Updatable: Sized + Send + Sync + 'static {
     ///
     /// The errors of building the index over `next`.
     fn updated(&self, next: &ReadState) -> Result<Self, Error>;
+}
+
+/// The object state named `type_name` of `state`.
+fn object_type<'s>(state: &'s ReadState, type_name: &str) -> Result<&'s Arc<ObjectState>, Error> {
+    match state.type_state(type_name) {
+        None => Err(Error::NoSuchType {
+            type_name: type_name.to_owned(),
+        }),
+        Some(TypeState::Object(root)) => Ok(root),
+        Some(other) => Err(Error::NotAnObjectType {
+            type_name: type_name.to_owned(),
+            kind: other.kind(),
+        }),
+    }
 }
 
 #[cfg(test)]

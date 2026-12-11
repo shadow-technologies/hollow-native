@@ -297,10 +297,6 @@ impl KeyPath {
         &self.field_type
     }
 
-    /// Whether the path has no reference to follow.
-    pub(crate) fn is_direct(&self) -> bool {
-        self.refs.is_empty()
-    }
 
     /// The record holding the value for the record at `ordinal` of the
     /// path's first type, and the value's position; `None` when a reference

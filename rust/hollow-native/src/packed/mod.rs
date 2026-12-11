@@ -41,7 +41,7 @@ use crate::encoding::{BlobInput, BlobOutput, EAGER_ALLOC_LIMIT};
 pub(crate) mod bitset;
 
 /// The number of zero words after the data of every array.
-const PADDING_WORDS: usize = 2;
+pub(crate) const PADDING_WORDS: usize = 2;
 /// The padding in bytes.
 const PADDING_BYTES: usize = PADDING_WORDS * 8;
 
@@ -147,6 +147,11 @@ impl PackedArray {
     /// The number of data bits, a multiple of 64.
     pub(crate) fn bit_len(&self) -> u64 {
         self.data().len() as u64 * 8
+    }
+
+    /// The bytes the array holds, padding included.
+    pub(crate) fn heap_size(&self) -> usize {
+        self.bytes.len()
     }
 
     /// Returns the `width`-bit value (`width` at most 64) at bit `off`.
