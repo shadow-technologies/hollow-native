@@ -1,3 +1,77 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! The items the documentation site links to (generated).
+//! The items of `hollow-native` that the documentation site links to on
+//! docs.rs, generated from `docs/.includes/api-links.md` by
+//! `go test ./internal/docsite -run TestDocsAPILinks -update` (from `go/`):
+//! do not edit. This crate compiles only when every linked item exists (the
+//! `use` items below), and its documentation builds with
+//! `RUSTDOCFLAGS="-D warnings"` only when every linked method and variant
+//! exists too (the links below).
+//!
+//! - [`hollow_native::blob`]
+//! - [`hollow_native::codegen`]
+//! - [`hollow_native::codegen::generate`]
+//! - [`hollow_native::consumer`]
+//! - [`hollow_native::consumer::AnnouncementWatcher`]
+//! - [`hollow_native::consumer::BlobRetriever`]
+//! - [`hollow_native::consumer::Bundle`]
+//! - [`hollow_native::consumer::Consumer::current`]
+//! - [`hollow_native::consumer::Consumer::refresh`]
+//! - [`hollow_native::consumer::FilesystemAnnouncementWatcher`]
+//! - [`hollow_native::consumer::FilesystemRetriever`]
+//! - [`hollow_native::consumer::Follower`]
+//! - [`hollow_native::consumer::RefreshListener`]
+//! - [`hollow_native::index`]
+//! - [`hollow_native::model`]
+//! - [`hollow_native::model::Model`]
+//! - [`hollow_native::model::PrimaryKeyIndex`]
+//! - [`hollow_native::model::View`]
+//! - [`hollow_native::producer`]
+//! - [`hollow_native::producer::Announcer`]
+//! - [`hollow_native::producer::Error::Populate`]
+//! - [`hollow_native::producer::Producer::restore`]
+//! - [`hollow_native::producer::Producer::run_cycle`]
+//! - [`hollow_native::producer::ProducerBuilder::build_incremental`]
+//! - [`hollow_native::producer::Publisher`]
+//! - [`hollow_native::producer::validation`]
+//! - [`hollow_native::read`]
+//! - [`hollow_native::read::HollowStr`]
+//! - [`hollow_native::read::ReadState`]
+//! - [`hollow_native::schema`]
+//! - [`hollow_native::write`]
+//! - [`hollow_native::write::Mutations`]
+//! - [`hollow_native::write::Writer`]
+
+#![allow(unused_imports)]
+
+use hollow_native::blob as _;
+use hollow_native::codegen as _;
+use hollow_native::codegen::generate as _;
+use hollow_native::consumer as _;
+use hollow_native::consumer::AnnouncementWatcher as _;
+use hollow_native::consumer::BlobRetriever as _;
+use hollow_native::consumer::Bundle as _;
+use hollow_native::consumer::Consumer as _;
+use hollow_native::consumer::FilesystemAnnouncementWatcher as _;
+use hollow_native::consumer::FilesystemRetriever as _;
+use hollow_native::consumer::Follower as _;
+use hollow_native::consumer::RefreshListener as _;
+use hollow_native::index as _;
+use hollow_native::model as _;
+use hollow_native::model::Model as _;
+use hollow_native::model::PrimaryKeyIndex as _;
+use hollow_native::model::View as _;
+use hollow_native::producer as _;
+use hollow_native::producer::Announcer as _;
+use hollow_native::producer::Error as _;
+use hollow_native::producer::Producer as _;
+use hollow_native::producer::ProducerBuilder as _;
+use hollow_native::producer::Publisher as _;
+use hollow_native::producer::validation as _;
+use hollow_native::read as _;
+use hollow_native::read::HollowStr as _;
+use hollow_native::read::ReadState as _;
+use hollow_native::schema as _;
+use hollow_native::write as _;
+use hollow_native::write::Mutations as _;
+use hollow_native::write::Writer as _;

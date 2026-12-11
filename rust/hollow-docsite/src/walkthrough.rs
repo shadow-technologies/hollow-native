@@ -24,25 +24,63 @@ use crate::movie_api;
 /// The first data set.
 fn movies() -> Vec<Movie> {
     vec![
-        Movie { id: 1, title: "The Matrix".into(), release_year: 1999, actors: HashSet::new() },
-        Movie { id: 2, title: "Beasts of No Nation".into(), release_year: 2015, actors: HashSet::new() },
-        Movie { id: 3, title: "Pulp Fiction".into(), release_year: 1994, actors: HashSet::new() },
+        Movie {
+            id: 1,
+            title: "The Matrix".into(),
+            release_year: 1999,
+            actors: HashSet::new(),
+        },
+        Movie {
+            id: 2,
+            title: "Beasts of No Nation".into(),
+            release_year: 2015,
+            actors: HashSet::new(),
+        },
+        Movie {
+            id: 3,
+            title: "Pulp Fiction".into(),
+            release_year: 1994,
+            actors: HashSet::new(),
+        },
     ]
 }
 
 /// The data set later: movie 3 is gone, movies 4 and 5 are new.
 fn updated_movies() -> Vec<Movie> {
     vec![
-        Movie { id: 1, title: "The Matrix".into(), release_year: 1999, actors: HashSet::new() },
-        Movie { id: 2, title: "Beasts of No Nation".into(), release_year: 2015, actors: HashSet::new() },
-        Movie { id: 4, title: "Goodfellas".into(), release_year: 1990, actors: HashSet::new() },
-        Movie { id: 5, title: "Inception".into(), release_year: 2010, actors: HashSet::new() },
+        Movie {
+            id: 1,
+            title: "The Matrix".into(),
+            release_year: 1999,
+            actors: HashSet::new(),
+        },
+        Movie {
+            id: 2,
+            title: "Beasts of No Nation".into(),
+            release_year: 2015,
+            actors: HashSet::new(),
+        },
+        Movie {
+            id: 4,
+            title: "Goodfellas".into(),
+            release_year: 1990,
+            actors: HashSet::new(),
+        },
+        Movie {
+            id: 5,
+            title: "Inception".into(),
+            release_year: 2010,
+            actors: HashSet::new(),
+        },
     ]
 }
 
 /// Movies that reference their actors.
 fn movies_with_actors() -> Vec<Movie> {
-    let actor = |actor_id, name: &str| Actor { actor_id, actor_name: name.into() };
+    let actor = |actor_id, name: &str| Actor {
+        actor_id,
+        actor_name: name.into(),
+    };
     vec![
         Movie {
             id: 1,
@@ -70,7 +108,10 @@ fn new_producer(publish_dir: &Path) -> Result<Producer, producer::Error> {
         .build()
 }
 
-fn publish_movies(producer: &mut Producer, movies: &[Movie]) -> Result<Option<i64>, producer::Error> {
+fn publish_movies(
+    producer: &mut Producer,
+    movies: &[Movie],
+) -> Result<Option<i64>, producer::Error> {
     producer.run_cycle(|cycle| {
         let mut writer = cycle.writer();
         for movie in movies {
@@ -87,12 +128,14 @@ fn write_schema_file(path: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// A consumer of the movie data set, with the generated structs' typed view
-/// attached: every version the consumer publishes carries a view bound to
-/// its state.
+/// A consumer of the movie data set, and the values attached to it: every
+/// version the consumer publishes carries a typed view bound to its state
+/// and two primary key indexes built for it.
 struct Movies {
     consumer: Arc<Consumer>,
     view: Attachment<View<movie_api::Movie>>,
+    by_id: Attachment<PrimaryKeyIndex<movie_api::Movie>>,
+    actors_by_id: Attachment<PrimaryKeyIndex<movie_api::Actor>>,
 }
 
 fn new_consumer(publish_dir: &Path) -> Result<Movies, Box<dyn Error>> {
@@ -101,9 +144,21 @@ fn new_consumer(publish_dir: &Path) -> Result<Movies, Box<dyn Error>> {
             .announcement_watcher(FilesystemAnnouncementWatcher::new(publish_dir))
             .build(),
     );
-    let view = consumer.attach(Model::<movie_api::Movie>::new()?);
+    // Described once, and checked against Java's mapping rules.
+    let movies = Model::<movie_api::Movie>::new()?;
+    let actors = Model::<movie_api::Actor>::new()?;
+    // Attach before the first refresh, so that every version carries them.
+    let view = consumer.attach(movies.clone());
+    let by_id = consumer.attach_index(move |state| PrimaryKeyIndex::new(&movies, state));
+    let actors_by_id = consumer.attach_index(move |state| PrimaryKeyIndex::new(&actors, state));
+
     consumer.refresh()?;
-    Ok(Movies { consumer, view })
+    Ok(Movies {
+        consumer,
+        view,
+        by_id,
+        actors_by_id,
+    })
 }
 
 fn print_movies(out: &mut impl Write, movies: &Movies) -> Result<(), Box<dyn Error>> {
@@ -135,22 +190,17 @@ fn publish_changes(
 }
 
 fn find_movie(out: &mut impl Write, movies: &Movies) -> Result<(), Box<dyn Error>> {
-    let model = Model::<movie_api::Movie>::new()?;
-    let by_id = movies.consumer.attach_index(move |state| PrimaryKeyIndex::new(&model, state));
-
     let bundle = movies.consumer.current();
-    if let Some(title) = bundle.get(&by_id)?.find(2).and_then(|movie| movie.title()) {
+    let by_id = bundle.get(&movies.by_id)?;
+    if let Some(title) = by_id.find(2).and_then(|movie| movie.title()) {
         writeln!(out, "Found movie: {title}")?;
     }
     Ok(())
 }
 
 fn find_actor(out: &mut impl Write, movies: &Movies) -> Result<(), Box<dyn Error>> {
-    let model = Model::<movie_api::Actor>::new()?;
-    let by_id = movies.consumer.attach_index(move |state| PrimaryKeyIndex::new(&model, state));
-
     let bundle = movies.consumer.current();
-    let actors = bundle.get(&by_id)?;
+    let actors = bundle.get(&movies.actors_by_id)?;
     if let Some(name) = actors.find(102).and_then(|actor| actor.actor_name()) {
         writeln!(out, "Found actor: {name}")?;
     }
@@ -195,7 +245,10 @@ mod tests {
         let mut producer = new_producer(dir.path()).unwrap();
         let first = publish_movies(&mut producer, &movies()).unwrap();
         assert!(first.is_some());
-        assert_eq!(files(dir.path()), ["announced.version", "header", "snapshot"]);
+        assert_eq!(
+            files(dir.path()),
+            ["announced.version", "header", "snapshot"]
+        );
 
         let movies_consumer = new_consumer(dir.path()).unwrap();
         print_movies(&mut out, &movies_consumer).unwrap();
@@ -228,11 +281,20 @@ mod tests {
         let movies = new_consumer(dir.path()).unwrap();
         let mut out = Vec::new();
         print_movies(&mut out, &movies).unwrap();
-        let mut lines: Vec<_> = String::from_utf8(out).unwrap().lines().map(String::from).collect();
+        let mut lines: Vec<_> = String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(String::from)
+            .collect();
         lines.sort();
         assert_eq!(
             lines,
-            ["1, The Matrix, 1999", "2, Beasts of No Nation, 2015", "4, Goodfellas, 1990", "5, Inception, 2010"]
+            [
+                "1, The Matrix, 1999",
+                "2, Beasts of No Nation, 2015",
+                "4, Goodfellas, 1990",
+                "5, Inception, 2010"
+            ]
         );
     }
 
@@ -245,7 +307,9 @@ mod tests {
         drop(first);
         let mut second = start_producer(dir.path()).unwrap();
         assert_eq!(second.version(), Some(v1));
-        let v2 = publish_movies(&mut second, &updated_movies()).unwrap().unwrap();
+        let v2 = publish_movies(&mut second, &updated_movies())
+            .unwrap()
+            .unwrap();
         assert!(dir.path().join(format!("delta-{v1}-{v2}")).exists());
     }
 

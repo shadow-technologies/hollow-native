@@ -92,11 +92,8 @@ pub fn run(
             }
             Ok::<(), write::Error>(())
         })?;
-        writeln!(
-            out,
-            "producer: cycle {cycle} published {} movies",
-            movies.len()
-        )?;
+        let count = movies.len();
+        writeln!(out, "producer: cycle {cycle} published {count} movies")?;
         // Wait until the consumer has followed the announcement.
         for (reached, line) in &updates {
             writeln!(out, "{line}")?;
@@ -131,15 +128,14 @@ struct Printer {
 
 impl RefreshListener for Printer {
     fn snapshot_update_occurred(&self, version: i64, state: &ReadState) {
-        let line = format!(
-            "consumer: loaded a snapshot, {} movies",
-            count_movies(state)
-        );
+        let movies = count_movies(state);
+        let line = format!("consumer: loaded a snapshot, {movies} movies");
         let _ = self.updates.send((version, line));
     }
 
     fn delta_update_occurred(&self, version: i64, state: &ReadState) {
-        let line = format!("consumer: applied a delta, {} movies", count_movies(state));
+        let movies = count_movies(state);
+        let line = format!("consumer: applied a delta, {movies} movies");
         let _ = self.updates.send((version, line));
     }
 }

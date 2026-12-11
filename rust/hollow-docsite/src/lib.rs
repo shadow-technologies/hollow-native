@@ -33,6 +33,7 @@
 
 #![deny(unsafe_code)]
 
+#[rustfmt::skip] // generated, in the order of the links
 pub mod api_links;
 pub mod movie;
 pub mod movie_api;
