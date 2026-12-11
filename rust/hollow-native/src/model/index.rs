@@ -3,10 +3,10 @@
 //! Typed indexes: the indexes of [`crate::index`], returning handles.
 
 use std::fmt;
-use std::sync::Arc;
 
-use super::{HollowType, Model, PrimaryKey};
+use super::{HollowType, Model, PrimaryKey, View};
 use crate::index::{self, Updatable};
+use crate::read::path::{self, PathRules};
 use crate::read::{Key, ReadState};
 
 /// Finds a record of `T` by its primary key, with the key's type checked at
@@ -39,8 +39,7 @@ use crate::read::{Key, ReadState};
 /// ```
 pub struct PrimaryKeyIndex<T: HollowType> {
     index: index::UniqueKeyIndex,
-    view: Arc<T::TypeView>,
-    model: Model<T>,
+    view: View<T>,
 }
 
 impl<T: PrimaryKey> PrimaryKeyIndex<T> {
@@ -52,13 +51,16 @@ impl<T: PrimaryKey> PrimaryKeyIndex<T> {
     /// type must declare the key (the state may come from a producer whose
     /// model differs).
     pub fn new(model: &Model<T>, state: &ReadState) -> Result<PrimaryKeyIndex<T>, index::Error> {
-        todo!()
+        Ok(PrimaryKeyIndex {
+            index: index::UniqueKeyIndex::primary_key(state, model.type_name())?,
+            view: model.bind(state),
+        })
     }
 
     /// The record whose key is `key` (Java's `findMatch`), or `None`.
     /// O(1) expected; allocates nothing.
     pub fn find(&self, key: T::Key<'_>) -> Option<T::Value<'_>> {
-        todo!()
+        self.view.get(self.index.find(key)?)
     }
 }
 
@@ -69,6 +71,11 @@ impl<T: HollowType> PrimaryKeyIndex<T> {
     pub fn index(&self) -> &index::UniqueKeyIndex {
         &self.index
     }
+
+    /// The view the records found are read in, bound to the index's state.
+    pub fn view(&self) -> &View<T> {
+        &self.view
+    }
 }
 
 /// Updates the index and rebinds the view for the next state, as
@@ -76,7 +83,10 @@ impl<T: HollowType> PrimaryKeyIndex<T> {
 /// do.
 impl<T: PrimaryKey> Updatable for PrimaryKeyIndex<T> {
     fn updated(&self, next: &ReadState) -> Result<PrimaryKeyIndex<T>, index::Error> {
-        todo!()
+        Ok(PrimaryKeyIndex {
+            index: self.index.updated(next)?,
+            view: self.view.updated(next),
+        })
     }
 }
 
@@ -93,8 +103,7 @@ impl<T: HollowType> fmt::Debug for PrimaryKeyIndex<T> {
 /// [`index::UniqueKeyIndex::find`]; a key that does not fit finds nothing.
 pub struct UniqueIndex<T: HollowType> {
     index: index::UniqueKeyIndex,
-    view: Arc<T::TypeView>,
-    model: Model<T>,
+    view: View<T>,
 }
 
 impl<T: HollowType> UniqueIndex<T> {
@@ -109,7 +118,10 @@ impl<T: HollowType> UniqueIndex<T> {
         I: IntoIterator,
         I::Item: AsRef<str>,
     {
-        todo!()
+        Ok(UniqueIndex {
+            index: index::UniqueKeyIndex::new(state, model.type_name(), field_paths)?,
+            view: model.bind(state),
+        })
     }
 
     /// Indexes `T`'s type in `state` by the primary key the state's schema
@@ -120,23 +132,34 @@ impl<T: HollowType> UniqueIndex<T> {
     ///
     /// As [`index::UniqueKeyIndex::primary_key`].
     pub fn primary_key(model: &Model<T>, state: &ReadState) -> Result<Self, index::Error> {
-        todo!()
+        Ok(UniqueIndex {
+            index: index::UniqueKeyIndex::primary_key(state, model.type_name())?,
+            view: model.bind(state),
+        })
     }
 
     /// The record whose key fields equal `key`, or `None`.
     pub fn find<K: Key>(&self, key: K) -> Option<T::Value<'_>> {
-        todo!()
+        self.view.get(self.index.find(key)?)
     }
 
     /// The untyped index.
     pub fn index(&self) -> &index::UniqueKeyIndex {
         &self.index
     }
+
+    /// The view the records found are read in, bound to the index's state.
+    pub fn view(&self) -> &View<T> {
+        &self.view
+    }
 }
 
 impl<T: HollowType> Updatable for UniqueIndex<T> {
     fn updated(&self, next: &ReadState) -> Result<UniqueIndex<T>, index::Error> {
-        todo!()
+        Ok(UniqueIndex {
+            index: self.index.updated(next)?,
+            view: self.view.updated(next),
+        })
     }
 }
 
@@ -157,9 +180,8 @@ impl<T: HollowType> fmt::Debug for UniqueIndex<T> {
 /// checked when the index is built.
 pub struct HashIndex<T: HollowType, S: HollowType = T> {
     index: index::HashIndex,
-    view: Arc<S::TypeView>,
+    view: View<S>,
     model: Model<T>,
-    selected: Model<S>,
 }
 
 impl<T: HollowType, S: HollowType> HashIndex<T, S> {
@@ -182,7 +204,35 @@ impl<T: HollowType, S: HollowType> HashIndex<T, S> {
         I: IntoIterator,
         I::Item: AsRef<str>,
     {
-        todo!()
+        let index = index::HashIndex::new(state, model.type_name(), select_path, match_paths)?;
+        let selects = if select_path.is_empty() {
+            Some(model.type_name())
+        } else {
+            path::resolve(
+                state.types(),
+                model.type_name(),
+                select_path,
+                PathRules::HASH_INDEX,
+            )
+            .ok()
+            .and_then(|segments| segments.last().and_then(|s| s.leads_to()))
+        };
+        if selects != Some(selected.type_name()) {
+            return Err(index::Error::InvalidFieldPath {
+                type_name: model.type_name().to_owned(),
+                path: select_path.to_owned(),
+                reason: format!(
+                    "the select path leads to {}, not to {}, the type selected",
+                    selects.unwrap_or("a value"),
+                    selected.type_name()
+                ),
+            });
+        }
+        Ok(HashIndex {
+            index,
+            view: selected.bind(state),
+            model: model.clone(),
+        })
     }
 
     /// The records selected by the records whose match fields equal `key`,
@@ -194,18 +244,33 @@ impl<T: HollowType, S: HollowType> HashIndex<T, S> {
         self.index
             .find_matches(key)
             .into_iter()
-            .filter_map(|ordinal| S::get(&self.view, ordinal))
+            .filter_map(|ordinal| self.view.get(ordinal))
     }
 
     /// The untyped index.
     pub fn index(&self) -> &index::HashIndex {
         &self.index
     }
+
+    /// The model of the indexed type.
+    pub fn model(&self) -> &Model<T> {
+        &self.model
+    }
+
+    /// The view the selected records are read in, bound to the index's
+    /// state.
+    pub fn view(&self) -> &View<S> {
+        &self.view
+    }
 }
 
 impl<T: HollowType, S: HollowType> Updatable for HashIndex<T, S> {
     fn updated(&self, next: &ReadState) -> Result<HashIndex<T, S>, index::Error> {
-        todo!()
+        Ok(HashIndex {
+            index: self.index.updated(next)?,
+            view: self.view.updated(next),
+            model: self.model.clone(),
+        })
     }
 }
 

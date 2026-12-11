@@ -470,6 +470,15 @@ impl<'a> ObjectRecord<'a> {
             .and_then(|l| self.var_at(field, l))
     }
 
+    /// Reads a field as `T` (see [`Column`]): `None` when it is null, when
+    /// `field` is not a position of the schema, and when the field is not of
+    /// `T`'s type. What the typed layer's bound views read through.
+    #[inline]
+    pub(crate) fn read_as<T: ColumnType + ?Sized>(&self, field: usize) -> Option<T::Value<'a>> {
+        let layout = self.layout(field, T::KIND)?;
+        T::read(*self, field, layout)
+    }
+
     /// Reads a field of any type as a [`FieldValue`] of the field's type.
     #[inline]
     pub fn read_value(&self, field: usize) -> Option<FieldValue<'a>> {
@@ -732,6 +741,11 @@ pub trait ColumnType: sealed::Sealed {
     /// What [`Column::get`] returns for a non-null field, borrowing the
     /// state for `'a` when the value is stored out of line.
     type Value<'a>;
+}
+
+/// Whether a field of type `field_type` is read as `T`.
+pub(crate) fn reads_as<T: ColumnType + ?Sized>(field_type: &FieldType) -> bool {
+    FieldKind::of(field_type) == T::KIND
 }
 
 /// The sealed-trait pattern: [`ColumnType`] cannot be implemented outside

@@ -3,15 +3,17 @@
 //! Writers, the records they build, and the type handles they build them
 //! for.
 
+use std::any::TypeId;
 use std::fmt;
 use std::sync::Arc;
 
+use super::mapped::WritePlan;
 use super::ordinal_map::{Full, MAX_ORDINAL};
 use super::record::{self, Kind};
 use super::state::StateInner;
 use super::types::TypeInfo;
 use super::{Error, Ordinal};
-use crate::model::HollowType;
+use crate::model::{AddContext, HollowType};
 use crate::schema::{ListSchema, MapSchema, ObjectSchema, Schema, SetSchema};
 
 /// Adds records to a [`WriteState`](super::WriteState) from one thread:
@@ -70,6 +72,20 @@ struct WriterInner<'a> {
     record: Vec<u8>,
     elements: Vec<u32>,
     entries: Vec<(u32, u32)>,
+    /// The object mapper's plans this writer used, by Rust type: a few, so
+    /// a scan finds one faster than a hash would.
+    plans: Vec<(TypeId, Arc<WritePlan>)>,
+    /// The element ordinals of the collections the object mapper is adding,
+    /// as a stack: each collection pushes its elements' ordinals above those
+    /// of the collections it is nested in, and pops them when it is added.
+    stack: Vec<Ordinal>,
+    /// The same for the entries of maps.
+    entry_stack: Vec<(Ordinal, Ordinal)>,
+    /// Buffers the object mapper sorts unordered collections in, emptied,
+    /// one per nesting depth in use, reused so that adds allocate nothing
+    /// once they have grown.
+    sort_buffers: Vec<Vec<usize>>,
+    pair_buffers: Vec<Vec<(usize, usize)>>,
 }
 
 /// The fields of one open object record: each set field's encoded value is
@@ -130,6 +146,11 @@ impl<'a> Writer<'a> {
                 record: Vec::new(),
                 elements: Vec::new(),
                 entries: Vec::new(),
+                plans: Vec::new(),
+                stack: Vec::new(),
+                entry_stack: Vec::new(),
+                sort_buffers: Vec::new(),
+                pair_buffers: Vec::new(),
             },
         }
     }
@@ -205,9 +226,18 @@ impl<'a> Writer<'a> {
     /// - [`Error::TooManyRecords`], [`Error::CycleWritten`].
     ///
     /// Records added before the failure stay added.
-    #[allow(unused_variables, reason = "implemented with the typed layer")]
     pub fn add<T: HollowType>(&mut self, value: &T) -> Result<Ordinal, Error> {
-        todo!()
+        let id = TypeId::of::<T>();
+        // The plan is moved out while the value is added, so that the add
+        // borrows the writer mutably and the plan without a reference
+        // count, which threads adding the same type would contend on.
+        let plan = match self.inner.plans.iter().position(|(t, _)| *t == id) {
+            Some(i) => self.inner.plans.swap_remove(i).1,
+            None => self.inner.state.mapped_plan::<T>()?,
+        };
+        let result = value.add(&mut AddContext::new(self, &plan, plan.root));
+        self.inner.plans.push((id, plan));
+        result
     }
 
     /// Starts a record of the object type `ty`, with every field null. Set
@@ -295,6 +325,236 @@ impl<'a> Writer<'a> {
         w.record.clear();
         record::push_map(&mut w.record, &mut w.entries);
         w.add_record(&ty.inner)
+    }
+}
+
+/// The object mapper's access to a writer ([`crate::model`]'s
+/// `AddContext` and the writers it hands out): object records built in the
+/// writer's levels as [`ObjectRecord`] builds them, by a level index rather
+/// than a borrow, with each value's kind checked against the field's; and
+/// collections added from the writer's stacks of element ordinals.
+impl Writer<'_> {
+    /// Whether the state accepts records.
+    pub(crate) fn mapped_accepting(&self) -> bool {
+        self.inner.accepting
+    }
+
+    /// Starts a record of `ty` at the current depth, every field null, and
+    /// returns its level.
+    pub(crate) fn mapped_begin(&mut self, ty: &ObjectType) -> usize {
+        let level = self.inner.depth;
+        if self.inner.levels.len() <= level {
+            self.inner.levels.resize_with(level + 1, Level::default);
+        }
+        self.inner.levels[level].reset(ty.inner.kinds.len());
+        level
+    }
+
+    /// Sets `field`, of kind `kind`, of the record of `ty` at `level` to
+    /// the value `encode` appends; records an error for a field of another
+    /// kind (a bug in a hand-written mapping), which
+    /// [`mapped_finish`](Writer::mapped_finish) returns.
+    #[inline]
+    fn mapped_set(
+        &mut self,
+        ty: &ObjectType,
+        level: usize,
+        field: usize,
+        kind: Kind,
+        encode: impl FnOnce(&mut Vec<u8>),
+    ) {
+        let level = &mut self.inner.levels[level];
+        if ty.inner.kinds.get(field) != Some(&kind) {
+            if level.error.is_none() {
+                level.error = Some(match ty.schema().fields().get(field) {
+                    Some(f) => Error::WrongFieldType {
+                        type_name: ty.name().to_owned(),
+                        field: f.name().to_owned(),
+                        given: kind.name(),
+                        found: f.field_type().clone(),
+                    },
+                    None => Error::NoSuchField {
+                        type_name: ty.name().to_owned(),
+                        position: field,
+                    },
+                });
+            }
+            return;
+        }
+        let start = level.buf.len();
+        encode(&mut level.buf);
+        level.spans[field] = Span {
+            start: start as u32,
+            end: level.buf.len() as u32,
+        };
+    }
+
+    /// Sets an `int` field; the caller refused `i32::MIN`.
+    pub(crate) fn mapped_int(&mut self, ty: &ObjectType, level: usize, field: usize, v: i32) {
+        self.mapped_set(ty, level, field, Kind::Int, |b| {
+            record::push_var(b, u64::from(record::zigzag_int(v)));
+        });
+    }
+
+    /// Sets a `long` field; the caller refused `i64::MIN`.
+    pub(crate) fn mapped_long(&mut self, ty: &ObjectType, level: usize, field: usize, v: i64) {
+        self.mapped_set(ty, level, field, Kind::Long, |b| {
+            record::push_var(b, record::zigzag_long(v));
+        });
+    }
+
+    /// Sets a `float` field, NaN as Java's canonical NaN.
+    pub(crate) fn mapped_float(&mut self, ty: &ObjectType, level: usize, field: usize, v: f32) {
+        self.mapped_set(ty, level, field, Kind::Float, |b| {
+            b.extend_from_slice(&record::float_bits(v).to_be_bytes());
+        });
+    }
+
+    /// Sets a `double` field, NaN as Java's canonical NaN.
+    pub(crate) fn mapped_double(&mut self, ty: &ObjectType, level: usize, field: usize, v: f64) {
+        self.mapped_set(ty, level, field, Kind::Double, |b| {
+            b.extend_from_slice(&record::double_bits(v).to_be_bytes());
+        });
+    }
+
+    /// Sets a `boolean` field.
+    pub(crate) fn mapped_bool(&mut self, ty: &ObjectType, level: usize, field: usize, v: bool) {
+        self.mapped_set(ty, level, field, Kind::Boolean, |b| b.push(u8::from(v)));
+    }
+
+    /// Sets a `string` field.
+    pub(crate) fn mapped_str(&mut self, ty: &ObjectType, level: usize, field: usize, v: &str) {
+        self.mapped_set(ty, level, field, Kind::String, |b| {
+            record::push_string(b, v);
+        });
+    }
+
+    /// Sets a `bytes` field.
+    pub(crate) fn mapped_bytes(&mut self, ty: &ObjectType, level: usize, field: usize, v: &[u8]) {
+        self.mapped_set(ty, level, field, Kind::Bytes, |b| b.extend_from_slice(v));
+    }
+
+    /// Sets a reference field to the ordinal of a record added before.
+    pub(crate) fn mapped_ref(&mut self, ty: &ObjectType, level: usize, field: usize, v: Ordinal) {
+        self.mapped_set(ty, level, field, Kind::Reference, |b| {
+            record::push_var(b, u64::from(v));
+        });
+    }
+
+    /// Sets a field back to null.
+    pub(crate) fn mapped_null(&mut self, level: usize, field: usize) {
+        if let Some(span) = self.inner.levels[level].spans.get_mut(field) {
+            *span = NULL_SPAN;
+        }
+    }
+
+    /// Starts adding the records the record at `level` refers to, in the
+    /// levels below it.
+    pub(crate) fn mapped_nest(&mut self, level: usize) {
+        self.inner.depth = level + 1;
+    }
+
+    /// Ends adding the records the record at `level` refers to.
+    pub(crate) fn mapped_unnest(&mut self, level: usize) {
+        self.inner.depth = level;
+    }
+
+    /// Adds the record of `ty` built at `level` and returns its ordinal; the
+    /// level is cleared whether the add succeeds or not.
+    pub(crate) fn mapped_finish(&mut self, ty: &ObjectType, level: usize) -> Result<Ordinal, Error> {
+        let info = &ty.inner;
+        let w = &mut self.inner;
+        w.depth = level;
+        let check = w.check(info);
+        let lv = &mut w.levels[level];
+        let result = match lv.error.take() {
+            Some(err) => Err(err),
+            None => check.map(|()| lv.serialize(&info.kinds, &mut w.record)),
+        };
+        lv.reset(info.kinds.len());
+        result?;
+        w.add_record(info)
+    }
+
+    /// The stack of element ordinals: a collection notes its length, pushes
+    /// its elements' ordinals, and adds itself from there.
+    pub(crate) fn mapped_stack(&mut self) -> &mut Vec<Ordinal> {
+        &mut self.inner.stack
+    }
+
+    /// The stack of map entries, as [`mapped_stack`](Writer::mapped_stack).
+    pub(crate) fn mapped_entry_stack(&mut self) -> &mut Vec<(Ordinal, Ordinal)> {
+        &mut self.inner.entry_stack
+    }
+
+    /// Adds the list of the ordinals above `start` on the stack, in order,
+    /// and pops them.
+    pub(crate) fn mapped_list(&mut self, ty: &ListType, start: usize) -> Result<Ordinal, Error> {
+        let w = &mut self.inner;
+        let result = w.check(&ty.inner).map(|()| {
+            w.record.clear();
+            record::push_list(&mut w.record, &w.stack[start..]);
+        });
+        w.stack.truncate(start);
+        result?;
+        w.add_record(&ty.inner)
+    }
+
+    /// Adds the set of the ordinals above `start` on the stack, each once,
+    /// and pops them.
+    pub(crate) fn mapped_set_record(&mut self, ty: &SetType, start: usize) -> Result<Ordinal, Error> {
+        let w = &mut self.inner;
+        let result = w.check(&ty.inner).map(|()| {
+            let elements = &mut w.stack[start..];
+            elements.sort_unstable();
+            let mut unique = 0;
+            for i in 0..elements.len() {
+                if i == 0 || elements[i] != elements[unique - 1] {
+                    elements[unique] = elements[i];
+                    unique += 1;
+                }
+            }
+            w.record.clear();
+            record::push_set(&mut w.record, &mut elements[..unique]);
+        });
+        w.stack.truncate(start);
+        result?;
+        w.add_record(&ty.inner)
+    }
+
+    /// Adds the map of the entries above `start` on the entry stack, and
+    /// pops them.
+    pub(crate) fn mapped_map(&mut self, ty: &MapType, start: usize) -> Result<Ordinal, Error> {
+        let w = &mut self.inner;
+        let result = w.check(&ty.inner).map(|()| {
+            w.record.clear();
+            record::push_map(&mut w.record, &mut w.entry_stack[start..]);
+        });
+        w.entry_stack.truncate(start);
+        result?;
+        w.add_record(&ty.inner)
+    }
+
+    /// An empty buffer to sort the elements of a set in.
+    pub(crate) fn mapped_sort_buffer(&mut self) -> Vec<usize> {
+        self.inner.sort_buffers.pop().unwrap_or_default()
+    }
+
+    /// Gives back a buffer of [`mapped_sort_buffer`](Writer::mapped_sort_buffer).
+    pub(crate) fn mapped_return_sort_buffer(&mut self, mut buffer: Vec<usize>) {
+        buffer.clear();
+        self.inner.sort_buffers.push(buffer);
+    }
+
+    /// An empty buffer to sort the entries of a map in.
+    pub(crate) fn mapped_pair_buffer(&mut self) -> Vec<(usize, usize)> {
+        self.inner.pair_buffers.pop().unwrap_or_default()
+    }
+
+    /// Gives back a buffer of [`mapped_pair_buffer`](Writer::mapped_pair_buffer).
+    pub(crate) fn mapped_return_pair_buffer(&mut self, mut buffer: Vec<(usize, usize)>) {
+        buffer.clear();
+        self.inner.pair_buffers.push(buffer);
     }
 }
 

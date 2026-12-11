@@ -174,6 +174,7 @@
 mod blob;
 mod error;
 mod hash_key;
+pub(crate) mod mapped;
 mod mutations;
 mod ordinal_map;
 mod plan;

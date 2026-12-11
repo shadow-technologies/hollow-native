@@ -356,19 +356,9 @@
 //! | `HollowList`, `HollowSet`, `HollowMap` | generated list, set and map types | [`ListRef`], [`SetRef`], [`MapRef`] |
 //! | `MoviePrimaryKeyIndex`, `UniqueKeyIndex`, `HashIndex` | `NewMoviePrimaryKeyIndex`, ... | [`PrimaryKeyIndex`], [`UniqueIndex`], [`HashIndex`] |
 
-// The bodies of this module are `todo!()` until the typed layer is built:
-// parameters and private fields are unused until then. This allowance goes
-// away when the bodies arrive.
-#![allow(
-    unused_variables,
-    dead_code,
-    clippy::needless_pass_by_value,
-    clippy::new_without_default
-)]
-
 use std::borrow::Cow;
 
-use crate::read::{HollowStr, Key, Ordinal, OrdinalSet};
+use crate::read::{HollowStr, Key, ObjectRecord, Ordinal, OrdinalSet};
 use crate::write;
 
 mod add;
@@ -382,8 +372,10 @@ mod view;
 
 pub use add::{AddContext, FieldWriter, ObjectWriter};
 pub use bind::{
-    BindContext, BoxedView, FieldBind, ListView, MapView, ObjectBind, ObjectView, RefView, SetView,
+    BindContext, BoxedView, FieldBind, InlineView, ListView, MapView, ObjectBind, ObjectView,
+    RefView, SetView,
 };
+pub(crate) use describe::{Described, Shape};
 pub use describe::{Describe, FieldDescribe, FieldOptions, ObjectDescribe, ObjectOptions};
 pub use error::Error;
 pub use handles::{EnumRef, ListRef, MapRef, SetRef};
@@ -522,10 +514,11 @@ pub trait Field<M: Mode = Standard>: Sized {
     /// Binds the field to the read state of the object type that holds it.
     fn bind(cx: &mut FieldBind<'_>) -> Self::View;
 
-    /// Reads the field of the record at `ordinal`: `None` when it is null,
-    /// when the record or the field is not in the state, or when the
-    /// referenced record cannot be read.
-    fn get(view: &Self::View, ordinal: Ordinal) -> Option<Self::Value<'_>>;
+    /// Reads the field of `record`, a record of the object type that holds
+    /// it, located once by the handle's getter
+    /// ([`ObjectView::record`]): `None` when the field is null or not in
+    /// the state, or when the referenced record cannot be read.
+    fn get<'a>(view: &'a Self::View, record: ObjectRecord<'a>) -> Option<Self::Value<'a>>;
 
     /// Converts what [`get`](Field::get) read back to the field's Rust type:
     /// `None` is `Ok(None)` for an `Option` and [`Error::Null`] otherwise.

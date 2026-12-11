@@ -24,6 +24,11 @@ pub struct ListRef<'a, T: HollowType> {
 }
 
 impl<'a, T: HollowType> ListRef<'a, T> {
+    /// The list `record`, its elements read in `element`.
+    pub(crate) fn new(record: ListRecord<'a>, element: &'a T::TypeView) -> ListRef<'a, T> {
+        ListRef { record, element }
+    }
+
     /// The list's ordinal.
     pub fn ordinal(self) -> Ordinal {
         self.record.ordinal()
@@ -42,12 +47,15 @@ impl<'a, T: HollowType> ListRef<'a, T> {
     /// The element at `index` (Java's `get`), or `None` when `index` is not
     /// below [`len`](ListRef::len) or the element cannot be read.
     pub fn get(self, index: usize) -> Option<T::Value<'a>> {
-        todo!()
+        T::get(self.element, self.record.get(index)?)
     }
 
     /// The elements, in order. Allocates nothing.
     pub fn iter(self) -> impl Iterator<Item = T::Value<'a>> + 'a {
-        std::iter::from_fn(move || -> Option<T::Value<'a>> { todo!() })
+        let element = self.element;
+        self.record
+            .iter()
+            .filter_map(move |ordinal| T::get(element, ordinal))
     }
 
     /// The record as stored: its element ordinals, in the element type's
@@ -65,7 +73,22 @@ impl<'a, T: HollowType> ListRef<'a, T> {
     /// [`Error::MissingRecord`](super::Error::MissingRecord) for an element
     /// that cannot be read.
     pub fn read_owned(self) -> Result<Vec<T>, super::Error> {
-        todo!()
+        let element = self.element;
+        self.record
+            .iter()
+            .map(|ordinal| read_element::<T>(element, ordinal))
+            .collect()
+    }
+}
+
+/// Reads the element record at `ordinal` into an owned value.
+fn read_element<T: HollowType>(view: &T::TypeView, ordinal: Ordinal) -> Result<T, super::Error> {
+    match T::get(view, ordinal) {
+        Some(value) => T::read_owned(value),
+        None => Err(super::Error::MissingRecord {
+            type_name: T::type_name().into_owned(),
+            ordinal,
+        }),
     }
 }
 
@@ -93,6 +116,11 @@ pub struct SetRef<'a, T: HollowType> {
 }
 
 impl<'a, T: HollowType> SetRef<'a, T> {
+    /// The set `record`, its elements read in `element`.
+    pub(crate) fn new(record: SetRecord<'a>, element: &'a T::TypeView) -> SetRef<'a, T> {
+        SetRef { record, element }
+    }
+
     /// The set's ordinal.
     pub fn ordinal(self) -> Ordinal {
         self.record.ordinal()
@@ -110,7 +138,10 @@ impl<'a, T: HollowType> SetRef<'a, T> {
 
     /// The elements, in bucket order. Allocates nothing.
     pub fn iter(self) -> impl Iterator<Item = T::Value<'a>> + 'a {
-        std::iter::from_fn(move || -> Option<T::Value<'a>> { todo!() })
+        let element = self.element;
+        self.record
+            .iter()
+            .filter_map(move |ordinal| T::get(element, ordinal))
     }
 
     /// Whether the set holds the element record at `element` (Java's
@@ -122,7 +153,7 @@ impl<'a, T: HollowType> SetRef<'a, T> {
     /// The element whose hash key fields equal `key` (Java's
     /// `findElement`), as [`SetRecord::find`] finds it, read as a value.
     pub fn find<K: Key>(self, key: K) -> Option<T::Value<'a>> {
-        todo!()
+        T::get(self.element, self.record.find(key)?)
     }
 
     /// The record as stored.
@@ -138,7 +169,11 @@ impl<'a, T: HollowType> SetRef<'a, T> {
     ///
     /// As [`ListRef::read_owned`].
     pub fn read_owned(self) -> Result<Vec<T>, super::Error> {
-        todo!()
+        let element = self.element;
+        self.record
+            .iter()
+            .map(|ordinal| read_element::<T>(element, ordinal))
+            .collect()
     }
 }
 
@@ -167,6 +202,21 @@ pub struct MapRef<'a, K: HollowType, V: HollowType> {
 }
 
 impl<'a, K: HollowType, V: HollowType> MapRef<'a, K, V> {
+    /// The map `record`, its keys read in `key` and values in `value`.
+    pub(crate) fn new(
+        record: MapRecord<'a>,
+        key: &'a K::TypeView,
+        value: &'a V::TypeView,
+    ) -> MapRef<'a, K, V> {
+        MapRef { record, key, value }
+    }
+
+    /// The entry of the key and value records at `k` and `v`, read as
+    /// values.
+    fn entry(self, (k, v): (Ordinal, Ordinal)) -> Option<(K::Value<'a>, V::Value<'a>)> {
+        Some((K::get(self.key, k)?, V::get(self.value, v)?))
+    }
+
     /// The map's ordinal.
     pub fn ordinal(self) -> Ordinal {
         self.record.ordinal()
@@ -184,20 +234,20 @@ impl<'a, K: HollowType, V: HollowType> MapRef<'a, K, V> {
 
     /// The entries, in bucket order (Java's `entrySet`). Allocates nothing.
     pub fn iter(self) -> impl Iterator<Item = (K::Value<'a>, V::Value<'a>)> + 'a {
-        std::iter::from_fn(move || -> Option<(K::Value<'a>, V::Value<'a>)> { todo!() })
+        self.record.iter().filter_map(move |entry| self.entry(entry))
     }
 
     /// The value for the key record at `key` (Java's `get`); see
     /// [`MapRecord::get`].
     pub fn get(self, key: Ordinal) -> Option<V::Value<'a>> {
-        todo!()
+        V::get(self.value, self.record.get(key)?)
     }
 
     /// The entry whose key's hash key fields equal `key` (Java's
     /// `findEntry`; `findKey` and `findValue` are its halves), as
     /// [`MapRecord::find`] finds it.
     pub fn find<Q: Key>(self, key: Q) -> Option<(K::Value<'a>, V::Value<'a>)> {
-        todo!()
+        self.entry(self.record.find(key)?)
     }
 
     /// The record as stored.
@@ -211,7 +261,15 @@ impl<'a, K: HollowType, V: HollowType> MapRef<'a, K, V> {
     ///
     /// As [`ListRef::read_owned`].
     pub fn read_owned(self) -> Result<Vec<(K, V)>, super::Error> {
-        todo!()
+        self.record
+            .iter()
+            .map(|(k, v)| {
+                Ok((
+                    read_element::<K>(self.key, k)?,
+                    read_element::<V>(self.value, v)?,
+                ))
+            })
+            .collect()
     }
 }
 
@@ -272,7 +330,10 @@ impl<'a, E: HollowEnum> EnumRef<'a, E> {
     /// [`Error::Null`](super::Error::Null) and
     /// [`Error::UnknownEnumName`](super::Error::UnknownEnumName).
     pub fn read_owned(self) -> Result<E, super::Error> {
-        todo!()
+        let name = self.name().ok_or(super::Error::Null)?;
+        E::from_name(name).ok_or_else(|| super::Error::UnknownEnumName {
+            name: name.to_string(),
+        })
     }
 }
 
@@ -287,6 +348,9 @@ impl<E> Copy for EnumRef<'_, E> {}
 impl<E> fmt::Debug for EnumRef<'_, E> {
     /// The ordinal and the name.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        f.debug_struct("EnumRef")
+            .field("ordinal", &self.ordinal)
+            .field("name", &self.view.get(self.ordinal))
+            .finish()
     }
 }
