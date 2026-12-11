@@ -226,8 +226,10 @@ impl Consumer {
     /// # Cancellation
     ///
     /// `cancel` is checked while waiting for a refresh in progress, before
-    /// each lookup and transition, and on every read of a blob, so a
-    /// refresh stops within one read buffer of a cancellation. A cancelled
+    /// each lookup and transition, on every read of a blob, and before the
+    /// attachments are built for the state reached, so a refresh stops
+    /// within one read buffer of a cancellation (or one attachment build,
+    /// once the blobs are read). A cancelled
     /// refresh returns [`Error::Cancelled`] and publishes nothing: the
     /// consumer stays at the bundle it had. A cancellation is not a failure
     /// of the blob being read: it is not remembered as a failed transition,
@@ -524,11 +526,8 @@ impl Consumer {
             // A snapshot plan from a state is planned only when double
             // snapshots are allowed; from no state (or the empty state),
             // the first snapshot is loaded either way.
-            let state = self
-                .apply_snapshot_plan(&plan, cancel, &listeners)
-                .map_err(fail)?;
-            inner.force_double_snapshot.store(false, Ordering::Release);
-            state
+            self.apply_snapshot_plan(&plan, cancel, &listeners)
+                .map_err(fail)?
         } else {
             match self.apply_delta_plan(&current, &plan, cancel, &listeners) {
                 Ok(state) => state,
@@ -546,6 +545,14 @@ impl Consumer {
             }
         };
 
+        // The attachments may take longer than the blobs did: a refresh
+        // cancelled by now publishes nothing either.
+        if cancel.is_cancelled() {
+            return Err(fail(Error::Cancelled));
+        }
+        if plan::is_snapshot_plan(&plan) {
+            inner.force_double_snapshot.store(false, Ordering::Release);
+        }
         let bundle = self.publish_state(&current, Some(destination), state);
         inner.initialized.store(true, Ordering::Release);
         listeners.each(|l| l.refresh_successful(before, bundle.version(), requested));

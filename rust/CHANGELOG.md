@@ -145,3 +145,9 @@ The Rust implementation is under construction and has not been released.
   did (a set or map type whose hash key reads a type a delta changed is
   rebound with the same records); the hash index rebuilds otherwise, as
   Java's does.
+- `consumer`: a refresh checks its cancel token once more after its last
+  blob is read, before building the attachments: a refresh cancelled by
+  then publishes nothing, builds nothing, and a snapshot it was forced to
+  load stays forced. The documentation now says that attachments are built
+  in parallel on scoped threads when there are several (not in
+  registration order on the refreshing thread).

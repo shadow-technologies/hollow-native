@@ -724,3 +724,71 @@ fn double_snapshot_defaults_are_javas() {
     assert_eq!(config.max_deltas_before_double_snapshot, 32);
     assert!(!config.double_snapshot_on_schema_change);
 }
+
+/// Cancels a token when the plan's last transition is applied: after every
+/// blob is read, before the attachments are built.
+struct CancelAfter {
+    to: i64,
+    cancel: CancelToken,
+}
+
+impl RefreshListener for CancelAfter {
+    fn delta_applied(&self, _: i64, to: i64, _: &ReadState) {
+        if to == self.to {
+            self.cancel.cancel();
+        }
+    }
+
+    fn snapshot_applied(&self, version: i64, _: &ReadState) {
+        if version == self.to {
+            self.cancel.cancel();
+        }
+    }
+}
+
+/// A refresh cancelled once its blobs are read does not build the
+/// attachments, publishes nothing, and leaves a forced snapshot forced.
+#[test]
+fn a_refresh_cancelled_after_its_last_blob_publishes_nothing() {
+    let cancel = CancelToken::new();
+    let consumer = Consumer::builder(COLLECTIONS.store())
+        .listener(CancelAfter {
+            to: 4,
+            cancel: cancel.clone(),
+        })
+        .build();
+    let built = Arc::new(AtomicUsize::new(0));
+    let _count = consumer.attach({
+        let built = Arc::clone(&built);
+        move |_: &ReadState| Ok::<_, Error>(built.fetch_add(1, Ordering::SeqCst))
+    });
+    let before = consumer.refresh_to(1).unwrap();
+    assert_eq!(built.load(Ordering::SeqCst), 1);
+    let target = RefreshTarget::Version(VersionInfo::new(4));
+    assert!(matches!(
+        consumer.refresh_with(target.clone(), &cancel),
+        Err(Error::Cancelled)
+    ));
+    assert!(Arc::ptr_eq(&consumer.current(), &before));
+    assert_eq!(built.load(Ordering::SeqCst), 1, "attachments were built");
+    // A snapshot plan forced by `force_double_snapshot_next_update` and
+    // cancelled at its end stays forced.
+    let cancel = CancelToken::new();
+    let consumer2 = Consumer::builder(COLLECTIONS.store())
+        .listener(CancelAfter {
+            to: 4,
+            cancel: cancel.clone(),
+        })
+        .build();
+    consumer2.refresh_to(1).unwrap();
+    consumer2.force_double_snapshot_next_update();
+    assert!(matches!(
+        consumer2.refresh_with(target, &cancel),
+        Err(Error::Cancelled)
+    ));
+    assert_eq!(consumer2.current().version(), Some(1));
+    let recorder = Arc::new(Recorder::default());
+    consumer2.add_listener(Arc::clone(&recorder));
+    assert_version(&consumer2.refresh_to(4).unwrap(), &COLLECTIONS, 4);
+    assert!(transitions(&recorder.take()).starts_with("snapshot:"));
+}

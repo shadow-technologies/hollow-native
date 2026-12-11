@@ -185,9 +185,11 @@ impl<T> fmt::Debug for Attachment<T> {
 /// publishes after the value is attached, and for any version whose
 /// previous bundle has no value of it (the previous build failed); for
 /// every other version it calls [`update`](Attach::update) with the
-/// previous version's value. Both run on the refreshing thread, before the
-/// bundle is published, in the order attachments were registered; neither
-/// may call back into the consumer's refresh methods.
+/// previous version's value. Both run before the bundle is published: on
+/// the refreshing thread, and, when several values are attached, in
+/// parallel on scoped threads the refresh starts and joins, in no
+/// particular order. Neither may call back into the consumer's refresh or
+/// attach methods (they panic).
 ///
 /// Any `Fn(&ReadState) -> Result<T, E>` closure implements it, building
 /// from scratch every time. Implement it on a type of your own to update
