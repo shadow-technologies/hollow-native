@@ -33,6 +33,19 @@ impl OrdinalSet {
         OrdinalSet { words, len }
     }
 
+    /// The set of `ordinals`, which are ascending.
+    pub(crate) fn from_sorted(ordinals: &[Ordinal]) -> Self {
+        debug_assert!(ordinals.is_sorted());
+        let Some(&last) = ordinals.last() else {
+            return OrdinalSet::default();
+        };
+        let mut words = vec![0u64; (last >> 6) as usize + 1];
+        for &o in ordinals {
+            words[(o >> 6) as usize] |= 1 << (o & 63);
+        }
+        OrdinalSet::from_words(words.into_boxed_slice())
+    }
+
     /// Whether `ordinal` is in the set.
     #[inline]
     pub fn contains(&self, ordinal: Ordinal) -> bool {

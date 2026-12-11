@@ -149,14 +149,17 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod changes;
 mod checksum;
 mod collection;
+mod delta;
 mod error;
 mod filter;
 mod key;
 mod load;
 mod object;
 mod ordinals;
+mod parallel;
 mod state;
 mod string;
 
@@ -171,7 +174,8 @@ pub use filter::TypeFilter;
 pub use key::{Key, KeyValue};
 pub use object::{Column, ColumnType, FieldValue, ObjectRecord, ObjectState};
 pub use ordinals::{OrdinalSet, Ordinals};
-pub use state::{ReadOptions, ReadState, StateChanges, TypeChanges, TypeState};
+pub use changes::{StateChanges, TypeChanges};
+pub use state::{ReadOptions, ReadState, TypeState};
 pub use string::HollowStr;
 
 /// The identifier of a record within its type: Hollow's *ordinal*.

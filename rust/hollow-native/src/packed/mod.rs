@@ -205,6 +205,27 @@ impl PackedArrayMut {
         }
     }
 
+    /// A zeroed array able to hold `bit_len` bits, or `None` when the
+    /// memory cannot be had. Up to [`EAGER_ALLOC_LIMIT`] bytes it is
+    /// [`new`](PackedArrayMut::new) (an allocation of zeroed pages); a larger
+    /// one is reserved fallibly and then zeroed, so that a size read from
+    /// untrusted data cannot abort the process.
+    pub(crate) fn try_new(bit_len: u64) -> Option<Self> {
+        let data_bytes = usize::try_from(bit_len.div_ceil(64).checked_mul(8)?).ok()?;
+        let len = data_bytes.checked_add(PADDING_BYTES)?;
+        if len <= EAGER_ALLOC_LIMIT {
+            return Some(PackedArrayMut {
+                bytes: vec![0; len].into_boxed_slice(),
+            });
+        }
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(len).ok()?;
+        bytes.resize(len, 0);
+        Some(PackedArrayMut {
+            bytes: bytes.into_boxed_slice(),
+        })
+    }
+
     /// The number of data bits, a multiple of 64.
     pub(crate) fn bit_len(&self) -> u64 {
         (self.bytes.len() - PADDING_BYTES) as u64 * 8

@@ -1,0 +1,516 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Reading a delta blob into [`TypeDelta`]s: the first of the two phases of
+//! applying a delta, which reads and checks everything before anything is
+//! built.
+//!
+//! A delta is laid out as a snapshot is (header, type count, then each type
+//! with its schema and shards), except that each shard starts with the
+//! shard ordinals it removes and adds, its records are only the added ones
+//! (one per addition, in order), and no populated ordinals follow a type
+//! (Java's `HollowObjectTypeDataElements.readDelta` and its list, set and
+//! map counterparts).
+//!
+//! The checks here are what makes building the next state infallible but
+//! for memory, and bounded by the data: every added record is in the
+//! delta's data with consistent offsets, and the next state's max ordinal
+//! is no larger than the old state's populated ordinals and the added ones
+//! need (a Java invariant: a type's max ordinal is the highest ordinal of a
+//! record the producer held while writing the delta).
+
+use std::io::Read;
+
+use super::super::collection::CollShard;
+use super::super::load::{
+    self, Blob, CollWidths, EAGER_ENTRIES, MAX_FIELD_BITS, check_shard_bounds, check_var_ends,
+    read_coll_widths, read_length, read_max_ordinal, read_width, record_count,
+};
+use super::super::object::{FieldKind, FieldLayout};
+use super::super::ordinals::{self, OrdinalSet};
+use super::super::{Ordinal, TypeState};
+use crate::blob::DecodeError;
+use crate::encoding::BlobInput;
+use crate::packed::PackedArray;
+use crate::schema::{ObjectSchema, Schema};
+
+/// The delta of one type the state holds, read and checked.
+pub(super) struct TypeDelta {
+    /// The type's position in the state's types.
+    pub(super) index: usize,
+    pub(super) shards: ShardDeltas,
+    /// The type's max ordinal after the delta.
+    pub(super) max_ordinal: Option<Ordinal>,
+    /// The type's populated ordinals after the delta.
+    pub(super) populated: OrdinalSet,
+    /// The ordinals the delta removed or added (or both), ascending: what
+    /// [`ReadState::changes_since`](super::super::ReadState::changes_since)
+    /// composes.
+    pub(super) touched: Box<[Ordinal]>,
+    /// The highest populated ordinal of the state the delta applies to: the
+    /// records beyond it are holes, which a rebuild need not copy.
+    pub(super) old_last: Option<Ordinal>,
+}
+
+/// The shard deltas of a type: one per shard, as many as the delta has.
+pub(super) enum ShardDeltas {
+    Object(Vec<ObjectDelta>),
+    Coll(Vec<CollDelta>),
+}
+
+impl ShardDeltas {
+    pub(super) fn len(&self) -> usize {
+        match self {
+            ShardDeltas::Object(shards) => shards.len(),
+            ShardDeltas::Coll(shards) => shards.len(),
+        }
+    }
+
+    fn ordinals(&self, shard: usize) -> &Changed {
+        match self {
+            ShardDeltas::Object(shards) => &shards[shard].changed,
+            ShardDeltas::Coll(shards) => &shards[shard].changed,
+        }
+    }
+
+    fn records(&self, shard: usize) -> u32 {
+        match self {
+            ShardDeltas::Object(shards) => shards[shard].records,
+            ShardDeltas::Coll(shards) => shards[shard].records,
+        }
+    }
+}
+
+/// The shard ordinals a shard delta removes and adds, each list strictly
+/// ascending.
+pub(super) struct Changed {
+    pub(super) removed: Box<[u32]>,
+    pub(super) added: Box<[u32]>,
+}
+
+impl Changed {
+    /// The shard ordinals whose records are not copied from the old shard
+    /// (removed, added, or both), ascending and distinct.
+    pub(super) fn events(&self) -> Vec<u32> {
+        let (mut r, mut a) = (&self.removed[..], &self.added[..]);
+        let mut out = Vec::with_capacity(r.len() + a.len());
+        loop {
+            match (r.first(), a.first()) {
+                (Some(&x), Some(&y)) => {
+                    out.push(x.min(y));
+                    if x <= y {
+                        r = &r[1..];
+                    }
+                    if y <= x {
+                        a = &a[1..];
+                    }
+                }
+                (Some(_), None) => {
+                    out.extend_from_slice(r);
+                    break;
+                }
+                (None, _) => {
+                    out.extend_from_slice(a);
+                    break;
+                }
+            }
+        }
+        out
+    }
+
+    fn is_empty(&self) -> bool {
+        self.removed.is_empty() && self.added.is_empty()
+    }
+}
+
+/// The delta of one object shard: the ordinals it removes and adds and the
+/// added records, in the delta's record layout, mapped onto the state's
+/// fields.
+pub(super) struct ObjectDelta {
+    pub(super) changed: Changed,
+    /// The shard's record count after the delta (its max ordinal + 1).
+    pub(super) records: u32,
+    pub(super) bits_per_record: u64,
+    /// Per field of the state's schema: where it is in the delta's records,
+    /// or `None` when the delta does not carry it (the data model changed).
+    pub(super) fields: Box<[Option<FieldLayout>]>,
+    /// One record per addition.
+    pub(super) fixed: PackedArray,
+    /// Per field of the state's schema: the added records' bytes.
+    pub(super) var_data: Box<[Box<[u8]>]>,
+}
+
+/// The delta of one list, set or map shard: the ordinals it removes and
+/// adds and the added records, in a shard of their own.
+pub(super) struct CollDelta {
+    pub(super) changed: Changed,
+    /// The shard's record count after the delta (its max ordinal + 1).
+    pub(super) records: u32,
+    /// The added records, record `k` holding addition `k`; its `records`
+    /// is the number of additions.
+    pub(super) data: CollShard,
+}
+
+/// Reads the shard count and data of a type the state holds, whose state
+/// is `old` at position `index`, and checks them against it.
+pub(super) fn read_type<R: Read>(
+    input: &mut BlobInput<R>,
+    index: usize,
+    old: &TypeState,
+    schema: &Schema,
+    shard_count: usize,
+) -> Result<TypeDelta, DecodeError> {
+    if schema.kind() != old.kind() {
+        return Err(DecodeError::Corrupt("a delta changes the kind of a type"));
+    }
+    let type_max = if shard_count > 1 {
+        Some(read_max_ordinal(input)?)
+    } else {
+        None
+    };
+    let shards = match (schema, old) {
+        (Schema::Object(blob_schema), TypeState::Object(state)) => {
+            let map = field_map(blob_schema, state.schema());
+            let mut shards = Vec::with_capacity(shard_count.min(EAGER_ENTRIES));
+            for _ in 0..shard_count {
+                shards.push(read_object_shard(input, blob_schema, state.schema(), &map)?);
+            }
+            ShardDeltas::Object(shards)
+        }
+        _ => {
+            let mut shards = Vec::with_capacity(shard_count.min(EAGER_ENTRIES));
+            for _ in 0..shard_count {
+                shards.push(read_coll_shard(input, schema)?);
+            }
+            ShardDeltas::Coll(shards)
+        }
+    };
+    let max_ordinal = type_max.unwrap_or_else(|| shards.records(0).checked_sub(1));
+    finish(index, old, shards, max_ordinal)
+}
+
+/// Checks the shards' max ordinals against the type's and against what the
+/// old state and the additions need, and computes the populated ordinals
+/// after the delta.
+fn finish(
+    index: usize,
+    old: &TypeState,
+    shards: ShardDeltas,
+    max_ordinal: Option<Ordinal>,
+) -> Result<TypeDelta, DecodeError> {
+    let n = shards.len();
+    let shift = n.trailing_zeros();
+    let global = |shard: usize, o: u32| -> u64 { u64::from(o) << shift | shard as u64 };
+
+    // The highest ordinal the next state can need: an old record kept, or
+    // an added one. Java's max ordinal is the highest ordinal of a record
+    // its producer held when writing the delta, which is one of those.
+    let old_last = old.populated_ordinals().last();
+    let mut highest_added = None;
+    for i in 0..n {
+        if let Some(&last) = shards.ordinals(i).added.last() {
+            highest_added = highest_added.max(Some(global(i, last)));
+        }
+    }
+    let bound = highest_added.max(old_last.map(u64::from));
+    if max_ordinal.map(u64::from) > bound {
+        return Err(DecodeError::Corrupt(
+            "max ordinal beyond the records the delta keeps or adds",
+        ));
+    }
+    // Each shard has room for the type's ordinals that fall in it, and no
+    // more (Java writes exactly those).
+    let mut shard_records = Vec::with_capacity(n);
+    for i in 0..n {
+        let room = max_ordinal.map_or(0, |m| {
+            let m = u64::from(m);
+            if m >= i as u64 { ((m - i as u64) >> shift) + 1 } else { 0 }
+        });
+        let records = shards.records(i);
+        if u64::from(records) > room {
+            return Err(DecodeError::Corrupt(
+                "a shard's max ordinal is beyond its type's",
+            ));
+        }
+        shard_records.push(records);
+    }
+
+    // The populated ordinals: the old ones, less the removed, plus the
+    // added, as Java's populated-ordinal listener computes them.
+    let need = max_ordinal.map_or(0, |m| (m >> 6) as usize + 1);
+    let old_words = old.populated_ordinals().words();
+    let mut words = Vec::with_capacity(need.max(old_words.len()));
+    words.extend_from_slice(old_words);
+    words.resize(need.max(old_words.len()), 0);
+    let mut touched = Vec::new();
+    for i in 0..n {
+        let changed = shards.ordinals(i);
+        touched.reserve(changed.removed.len() + changed.added.len());
+        for &o in &changed.removed {
+            let g = global(i, o);
+            if let Some(w) = words.get_mut((g >> 6) as usize) {
+                *w &= !(1 << (g & 63));
+            }
+            // Ordinals beyond 2^32 hold no record anywhere.
+            if let Ok(g) = u32::try_from(g) {
+                touched.push(g);
+            }
+        }
+        for &o in &changed.added {
+            // Below the shard's record count, which is within the type's
+            // max ordinal: the word exists.
+            let g = global(i, o);
+            words[(g >> 6) as usize] |= 1 << (g & 63);
+            touched.push(g as u32);
+        }
+    }
+    // A record the delta neither removes nor keeps room for is corrupt
+    // data (Java's max ordinal covers every record it keeps).
+    let beyond_max = words[need..].iter().any(|&w| w != 0)
+        || max_ordinal.is_some_and(|m| {
+            let keep = (m & 63) + 1;
+            keep < 64 && words[need - 1] >> keep != 0
+        });
+    if beyond_max {
+        return Err(DecodeError::Corrupt(
+            "a record the delta keeps is beyond its type's max ordinal",
+        ));
+    }
+    let populated = OrdinalSet::from_words(ordinals::trim(words, max_ordinal));
+    check_shard_bounds(&populated, &shard_records)?;
+    touched.sort_unstable();
+    touched.dedup();
+    Ok(TypeDelta {
+        index,
+        shards,
+        max_ordinal,
+        populated,
+        touched: touched.into_boxed_slice(),
+        old_last,
+    })
+}
+
+/// For each field of the state's schema, the position of the field of the
+/// same name and type in the delta's schema, if any. A field the delta
+/// does not carry reads null in added records; a field only the delta has
+/// is dropped. References match whatever type they refer to, as in Go;
+/// Java matches by name alone.
+fn field_map(delta: &ObjectSchema, state: &ObjectSchema) -> Vec<Option<usize>> {
+    state
+        .fields()
+        .iter()
+        .map(|f| {
+            let i = delta.fields().iter().position(|d| d.name() == f.name())?;
+            let same = FieldKind::of(delta.fields()[i].field_type()) == FieldKind::of(f.field_type());
+            same.then_some(i)
+        })
+        .collect()
+}
+
+/// Reads a list of strictly ascending shard ordinals in Hollow's
+/// gap-encoded form (Java's `GapEncodedVariableLengthIntegerReader`): a
+/// byte count, then each ordinal's distance from the previous one (from 0
+/// for the first) as a variable-length integer.
+fn read_ordinals<R: Read>(input: &mut BlobInput<R>) -> Result<Box<[u32]>, DecodeError> {
+    let n = read_length(input)?;
+    let n = usize::try_from(n).map_err(|_| DecodeError::Corrupt("ordinal list too long"))?;
+    let bytes = input.read_bytes(n)?;
+    // Each ordinal ends with a byte whose high bit is clear.
+    let count = bytes.iter().filter(|&&b| b & 0x80 == 0).count();
+    let mut out = Vec::with_capacity(count);
+    let mut current: u64 = 0;
+    let mut gap: u64 = 0;
+    let mut len = 0;
+    for &b in &bytes {
+        gap = gap << 7 | u64::from(b & 0x7f);
+        len += 1;
+        if len > 5 {
+            return Err(DecodeError::Corrupt("malformed ordinal list"));
+        }
+        if b & 0x80 != 0 {
+            continue;
+        }
+        if gap == 0 && !out.is_empty() {
+            return Err(DecodeError::Corrupt("an ordinal list repeats an ordinal"));
+        }
+        current += gap;
+        if current > i32::MAX as u64 {
+            return Err(DecodeError::Corrupt("ordinal out of range"));
+        }
+        out.push(current as u32);
+        (gap, len) = (0, 0);
+    }
+    if len != 0 {
+        return Err(DecodeError::Corrupt("malformed ordinal list"));
+    }
+    Ok(out.into_boxed_slice())
+}
+
+/// Reads a shard's max ordinal and the ordinals it removes and adds; the
+/// added ones are within the max ordinal.
+fn read_shard_head<R: Read>(input: &mut BlobInput<R>) -> Result<(u32, Changed), DecodeError> {
+    let records = record_count(read_max_ordinal(input)?);
+    let removed = read_ordinals(input)?;
+    let added = read_ordinals(input)?;
+    if added.last().is_some_and(|&a| a >= records) {
+        return Err(DecodeError::Corrupt("an added ordinal beyond its shard's max ordinal"));
+    }
+    Ok((records, Changed { removed, added }))
+}
+
+/// Reads one object shard of a delta: `blob_schema` describes its records,
+/// `map` where each field of the state's schema is among them.
+fn read_object_shard<R: Read>(
+    input: &mut BlobInput<R>,
+    blob_schema: &ObjectSchema,
+    state_schema: &ObjectSchema,
+    map: &[Option<usize>],
+) -> Result<ObjectDelta, DecodeError> {
+    let (records, changed) = read_shard_head(input)?;
+    let added = changed.added.len() as u64;
+    let blob_fields = blob_schema.fields();
+    let mut widths = Vec::with_capacity(blob_fields.len());
+    let mut offsets = Vec::with_capacity(blob_fields.len());
+    let mut bits_per_record = 0u64;
+    for _ in blob_fields {
+        let w = read_width(input, MAX_FIELD_BITS)?;
+        widths.push(w);
+        offsets.push(bits_per_record);
+        bits_per_record += u64::from(w);
+    }
+    let fixed = PackedArray::read_from(input)?;
+    // At most 2^31 additions (the list's ordinals are distinct and below
+    // 2^31) of at most 64 * 2^15 bits: no overflow.
+    if added * bits_per_record > fixed.bit_len() {
+        return Err(DecodeError::Corrupt(
+            "fixed-length data shorter than its records",
+        ));
+    }
+    // Where each blob field goes in the state's schema.
+    let mut target = vec![None; blob_fields.len()];
+    for (state_field, blob_field) in map.iter().enumerate() {
+        if let Some(b) = *blob_field {
+            target[b] = Some(state_field);
+        }
+    }
+    let state_fields = state_schema.fields();
+    let mut fields = vec![None; state_fields.len()];
+    let mut var_data: Vec<Box<[u8]>> = vec![Box::default(); state_fields.len()];
+    for (b, &t) in target.iter().enumerate() {
+        let n = read_length(input)?;
+        let Some(t) = t else {
+            input.skip(n)?;
+            continue;
+        };
+        let kind = FieldKind::of(state_fields[t].field_type());
+        fields[t] = Some(FieldLayout::new(kind, offsets[b], widths[b]));
+        if kind.is_var() {
+            let n = usize::try_from(n)
+                .map_err(|_| DecodeError::Corrupt("variable-length data too large"))?;
+            var_data[t] = input.read_bytes(n)?.into_boxed_slice();
+        } else {
+            input.skip(n)?;
+        }
+    }
+    for (layout, data) in fields.iter().zip(&var_data) {
+        if let Some(layout) = layout {
+            check_var_ends(&fixed, bits_per_record, layout, data, added)?;
+        }
+    }
+    Ok(ObjectDelta {
+        changed,
+        records,
+        bits_per_record,
+        fields: fields.into(),
+        fixed,
+        var_data: var_data.into(),
+    })
+}
+
+/// Reads one list, set or map shard of a delta.
+fn read_coll_shard<R: Read>(
+    input: &mut BlobInput<R>,
+    schema: &Schema,
+) -> Result<CollDelta, DecodeError> {
+    let (records, changed) = read_shard_head(input)?;
+    let added = changed.added.len() as u64;
+    let CollWidths {
+        ptr_bits,
+        size_bits,
+        unit_bits,
+        key_bits,
+    } = read_coll_widths(input, schema)?;
+    // The total of the state after the delta, which the result does not
+    // need: it is counted from the kept and added records.
+    read_length(input)?;
+    let data = CollShard {
+        records: changed.added.len() as u32,
+        ptr_bits,
+        size_bits,
+        unit_bits,
+        key_bits,
+        headers: PackedArray::read_from(input)?,
+        units: PackedArray::read_from(input)?,
+    };
+    let header_bits = u64::from(ptr_bits + size_bits);
+    if added * header_bits > data.headers.bit_len() {
+        return Err(DecodeError::Corrupt(
+            "collection headers shorter than their records",
+        ));
+    }
+    // The pointers must not decrease and must stay within the units, and a
+    // set or map holds at most one element per bucket. The loop is bounded
+    // by the additions, each of which took a byte of the data.
+    let mut limit = data.units.bit_len();
+    if unit_bits > 0 {
+        limit /= u64::from(unit_bits);
+    }
+    let mut prev = 0;
+    for o in 0..changed.added.len() as u32 {
+        let end = data.end(o);
+        if end < prev || end > limit {
+            return Err(DecodeError::Corrupt(
+                "collection pointers out of order or beyond the data",
+            ));
+        }
+        if size_bits > 0 && data.size(o) > end - prev {
+            return Err(DecodeError::Corrupt(
+                "a set or map holds more elements than buckets",
+            ));
+        }
+        prev = end;
+    }
+    Ok(CollDelta {
+        changed,
+        records,
+        data,
+    })
+}
+
+/// Skips the data of a type the state does not hold.
+pub(super) fn skip_type<R: Read>(
+    input: &mut BlobInput<R>,
+    schema: &Schema,
+    shard_count: usize,
+) -> Result<(), DecodeError> {
+    load::skip_type(input, schema, shard_count, Blob::Delta)
+}
+
+/// Whether a type delta changes nothing: no shard removes or adds, and the
+/// shard layout and max ordinal are the old state's.
+pub(super) fn is_noop(delta: &TypeDelta, old: &TypeState) -> bool {
+    let n = delta.shards.len();
+    n as u32 == old.shard_count()
+        && delta.max_ordinal == old.max_ordinal()
+        && (0..n).all(|i| delta.shards.ordinals(i).is_empty())
+        && (0..n).all(|i| Some(delta.shards.records(i)) == old_shard_records(old, i))
+}
+
+/// The record count of shard `i` of `old`.
+pub(super) fn old_shard_records(old: &TypeState, i: usize) -> Option<u32> {
+    match old {
+        TypeState::Object(s) => s.shards().get(i).map(|s| s.records),
+        TypeState::List(s) => s.coll().shards().get(i).map(|s| s.records),
+        TypeState::Set(s) => s.coll().shards().get(i).map(|s| s.records),
+        TypeState::Map(s) => s.coll().shards().get(i).map(|s| s.records),
+    }
+}

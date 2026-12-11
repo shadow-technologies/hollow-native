@@ -35,12 +35,12 @@ use crate::packed::{PackedArray, PackedArrayMut};
 use crate::schema::{ObjectSchema, Schema, SchemaKind};
 
 /// The widest fixed-length field and collection pointer or size.
-const MAX_FIELD_BITS: u32 = 64;
+pub(super) const MAX_FIELD_BITS: u32 = 64;
 /// The widest list element, set element, map key or map value: ordinals
 /// are 31-bit.
 const MAX_ELEMENT_BITS: u32 = 32;
 /// The most entries reserved ahead of the data for a count read from it.
-const EAGER_ENTRIES: usize = 1024;
+pub(super) const EAGER_ENTRIES: usize = 1024;
 
 /// Reads a snapshot blob with `options`.
 pub(crate) fn read_snapshot<R: Read>(
@@ -63,7 +63,7 @@ pub(crate) fn read_snapshot<R: Read>(
             .as_ref()
             .is_some_and(|f| !f.includes_type(schema.name()))
         {
-            skip_type(&mut input, &schema, shards)?;
+            skip_type(&mut input, &schema, shards, Blob::Snapshot)?;
         } else {
             types.push(read_type(&mut input, schema, shards, filter.as_ref())?);
         }
@@ -77,7 +77,7 @@ pub(crate) fn read_snapshot<R: Read>(
 }
 
 /// Reads a type's shard count, a power of two.
-fn read_shard_count<R: Read>(input: &mut BlobInput<R>) -> Result<usize, DecodeError> {
+pub(super) fn read_shard_count<R: Read>(input: &mut BlobInput<R>) -> Result<usize, DecodeError> {
     // Written before sharding existed: always one shard.
     if input.read_vint()? == 0 {
         return Ok(1);
@@ -92,7 +92,7 @@ fn read_shard_count<R: Read>(input: &mut BlobInput<R>) -> Result<usize, DecodeEr
 }
 
 /// Reads a max ordinal: `None` (-1) for no record.
-fn read_max_ordinal<R: Read>(input: &mut BlobInput<R>) -> Result<Option<Ordinal>, DecodeError> {
+pub(super) fn read_max_ordinal<R: Read>(input: &mut BlobInput<R>) -> Result<Option<Ordinal>, DecodeError> {
     match input.read_vint()? {
         -1 => Ok(None),
         n => u32::try_from(n)
@@ -101,13 +101,13 @@ fn read_max_ordinal<R: Read>(input: &mut BlobInput<R>) -> Result<Option<Ordinal>
     }
 }
 
-/// The number of records up to `max_ordinal`.
-fn record_count(max_ordinal: Option<Ordinal>) -> u64 {
-    max_ordinal.map_or(0, |m| u64::from(m) + 1)
+/// The number of records up to `max_ordinal`: at most 2^31.
+pub(super) fn record_count(max_ordinal: Option<Ordinal>) -> u32 {
+    max_ordinal.map_or(0, |m| m + 1)
 }
 
 /// Reads a width in bits, at most `limit`.
-fn read_width<R: Read>(input: &mut BlobInput<R>, limit: u32) -> Result<u32, DecodeError> {
+pub(super) fn read_width<R: Read>(input: &mut BlobInput<R>, limit: u32) -> Result<u32, DecodeError> {
     match u32::try_from(input.read_vint()?) {
         Ok(w) if w <= limit => Ok(w),
         _ => Err(DecodeError::Corrupt("bit width out of range")),
@@ -115,7 +115,7 @@ fn read_width<R: Read>(input: &mut BlobInput<R>, limit: u32) -> Result<u32, Deco
 }
 
 /// Reads a non-negative varint `long`.
-fn read_length<R: Read>(input: &mut BlobInput<R>) -> Result<u64, DecodeError> {
+pub(super) fn read_length<R: Read>(input: &mut BlobInput<R>) -> Result<u64, DecodeError> {
     u64::try_from(input.read_vlong()?).map_err(|_| DecodeError::Corrupt("negative length"))
 }
 
@@ -218,7 +218,7 @@ fn read_object_shard<R: Read>(
     kept: Option<&[bool]>,
 ) -> Result<(Option<Ordinal>, ObjectShard), DecodeError> {
     let max = read_max_ordinal(input)?;
-    let records = record_count(max);
+    let records = u64::from(record_count(max));
     let fields = schema.fields();
     let mut widths = Vec::with_capacity(fields.len());
     for _ in fields {
@@ -260,6 +260,7 @@ fn read_object_shard<R: Read>(
         None => fixed,
     };
     let shard = ObjectShard {
+        records: record_count(max),
         bits_per_record,
         fields: layouts.into(),
         fixed,
@@ -313,39 +314,53 @@ fn drop_fields(
 /// decrease and stay within the field's bytes, which the reads rely on.
 fn check_var_offsets(shard: &ObjectShard, records: u64) -> Result<(), DecodeError> {
     for (layout, data) in shard.fields.iter().zip(&shard.var_data) {
-        // A field of width 0 ends every value at 0, which is always valid;
-        // skipping it also keeps this loop bounded by the data when records
-        // are 0 bits wide, where a max ordinal costs no data.
-        if !layout.kind.is_var() || layout.width == 0 {
-            continue;
+        check_var_ends(&shard.fixed, shard.bits_per_record, layout, data, records)?;
+    }
+    Ok(())
+}
+
+/// Checks the end offsets of one field of `records` records of
+/// `bits_per_record` bits in `fixed`, when it is a variable-length field
+/// whose bytes are `data`: they never decrease and stay within the bytes.
+pub(super) fn check_var_ends(
+    fixed: &PackedArray,
+    bits_per_record: u64,
+    layout: &FieldLayout,
+    data: &[u8],
+    records: u64,
+) -> Result<(), DecodeError> {
+    // A field of width 0 ends every value at 0, which is always valid;
+    // skipping it also keeps this loop bounded by the data when records are
+    // 0 bits wide, where a max ordinal costs no data.
+    if !layout.kind.is_var() || layout.width == 0 {
+        return Ok(());
+    }
+    let limit = data.len() as u64;
+    let mut prev = 0;
+    let mut off = layout.offset;
+    for _ in 0..records {
+        let end = fixed.get(off, layout.width) & !layout.null_bit;
+        if end < prev || end > limit {
+            return Err(DecodeError::Corrupt(
+                "variable-length offsets out of order or beyond the data",
+            ));
         }
-        let limit = data.len() as u64;
-        let mut prev = 0;
-        let mut off = layout.offset;
-        for _ in 0..records {
-            let end = shard.fixed.get(off, layout.width) & !layout.null_bit;
-            if end < prev || end > limit {
-                return Err(DecodeError::Corrupt(
-                    "variable-length offsets out of order or beyond the data",
-                ));
-            }
-            prev = end;
-            off += shard.bits_per_record;
-        }
+        prev = end;
+        off += bits_per_record;
     }
     Ok(())
 }
 
 /// The widths of a collection shard's header and units.
-struct CollWidths {
-    ptr_bits: u32,
-    size_bits: u32,
-    unit_bits: u32,
-    key_bits: u32,
+pub(super) struct CollWidths {
+    pub(super) ptr_bits: u32,
+    pub(super) size_bits: u32,
+    pub(super) unit_bits: u32,
+    pub(super) key_bits: u32,
 }
 
 /// Reads the widths of a list, set or map shard.
-fn read_coll_widths<R: Read>(
+pub(super) fn read_coll_widths<R: Read>(
     input: &mut BlobInput<R>,
     schema: &Schema,
 ) -> Result<CollWidths, DecodeError> {
@@ -382,10 +397,11 @@ fn read_coll_shard<R: Read>(
     schema: &Schema,
 ) -> Result<(Option<Ordinal>, CollShard), DecodeError> {
     let max = read_max_ordinal(input)?;
-    let records = record_count(max);
+    let records = u64::from(record_count(max));
     let w = read_coll_widths(input, schema)?;
     let total_units = read_length(input)?;
     let shard = CollShard {
+        records: record_count(max),
         ptr_bits: w.ptr_bits,
         size_bits: w.size_bits,
         unit_bits: w.unit_bits,
@@ -446,28 +462,84 @@ fn read_populated<R: Read>(
     // A single shard's max ordinal is the type's.
     let max = type_max.unwrap_or(shard_max[0]);
     let populated = OrdinalSet::from_words(ordinals::trim(words, max));
-    let mask = shard_max.len() as u32 - 1;
-    let shift = shard_max.len().trailing_zeros();
-    for ordinal in &populated {
-        let shard_ordinal = ordinal >> shift;
-        if shard_max[(ordinal & mask) as usize].is_none_or(|m| shard_ordinal > m) {
-            return Err(DecodeError::Corrupt("a populated ordinal has no record"));
-        }
-    }
+    let records: Vec<u32> = shard_max.iter().map(|&m| record_count(m)).collect();
+    check_shard_bounds(&populated, &records)?;
     Ok((populated, max))
 }
 
-/// Skips the data of a type the filter excludes, storing nothing.
-fn skip_type<R: Read>(
+/// Checks that every ordinal of `populated` has a record in its shard,
+/// whose record counts are `shard_records` (a power of two of them), so
+/// that the reads of a populated record stay within its shard's data.
+///
+/// Every ordinal up to the smallest of the shards' last global ordinals is
+/// within its shard: only the ordinals above it are checked one by one
+/// (Go's `checkShardBounds`), which keeps the check of a delta's result
+/// O(changed shards' tails), not O(records).
+pub(super) fn check_shard_bounds(
+    populated: &OrdinalSet,
+    shard_records: &[u32],
+) -> Result<(), DecodeError> {
+    let mask = shard_records.len() as u32 - 1;
+    let shift = shard_records.len().trailing_zeros();
+    // An ordinal is within its shard when its shard ordinal is below the
+    // shard's record count; every ordinal up to `safe` is.
+    let safe = shard_records
+        .iter()
+        .enumerate()
+        .map(|(i, &n)| match n.checked_sub(1) {
+            // The ordinal of the shard's last record: at most 2^31 - 1
+            // shifted, which fits in a u64.
+            Some(last) => (u64::from(last) << shift | i as u64) as i64,
+            None => -1,
+        })
+        .min()
+        .unwrap_or(-1);
+    let first_word = usize::try_from((safe + 1) >> 6).unwrap_or(0);
+    let words = populated.words();
+    for (w, &word) in words.iter().enumerate().skip(first_word) {
+        let mut bits = word;
+        while bits != 0 {
+            let ordinal = (w as u32) << 6 | bits.trailing_zeros();
+            bits &= bits - 1;
+            if i64::from(ordinal) > safe && ordinal >> shift >= shard_records[(ordinal & mask) as usize] {
+                return Err(DecodeError::Corrupt("a populated ordinal has no record"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Which kind of blob a type's data is read from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Blob {
+    /// A snapshot: each shard holds its records, and the type ends with its
+    /// populated ordinals.
+    Snapshot,
+    /// A delta or reverse delta: each shard starts with the ordinals it
+    /// removes and adds, holds the added records, and nothing follows.
+    Delta,
+}
+
+/// Skips the data of a type the state does not keep (a filter excluded it,
+/// or a delta brings a type the state does not hold), storing nothing.
+pub(super) fn skip_type<R: Read>(
     input: &mut BlobInput<R>,
     schema: &Schema,
     shard_count: usize,
+    blob: Blob,
 ) -> Result<(), DecodeError> {
     if shard_count > 1 {
         read_max_ordinal(input)?;
     }
     for _ in 0..shard_count {
         read_max_ordinal(input)?;
+        if blob == Blob::Delta {
+            // The removed and added ordinals: a byte count, then the bytes.
+            for _ in 0..2 {
+                let n = read_length(input)?;
+                input.skip(n)?;
+            }
+        }
         match schema {
             Schema::Object(object) => {
                 for _ in object.fields() {
@@ -486,6 +558,9 @@ fn skip_type<R: Read>(
                 skip_packed(input)?;
             }
         }
+    }
+    if blob == Blob::Delta {
+        return Ok(());
     }
     let words = input.read_i32()? as u32;
     input.skip(u64::from(words) * 8)

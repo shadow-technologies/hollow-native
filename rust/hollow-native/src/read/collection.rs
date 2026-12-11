@@ -28,6 +28,9 @@ use crate::schema::{FieldType, ListSchema, MapSchema, Schema, SetSchema};
 /// at most its number of buckets.
 #[derive(Debug)]
 pub(crate) struct CollShard {
+    /// The number of shard ordinals the shard has room for: its max
+    /// ordinal plus one.
+    pub(crate) records: u32,
     /// The width of an end pointer, the first part of a header.
     pub(crate) ptr_bits: u32,
     /// The width of a size, after the pointer (0 for lists).

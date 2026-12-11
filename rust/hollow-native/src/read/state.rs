@@ -9,6 +9,7 @@ use std::fmt;
 use std::io::Read;
 use std::sync::Arc;
 
+use super::changes::{self, Lineage, StateChanges};
 use super::{Error, ListState, MapState, ObjectState, Ordinal, OrdinalSet, SetState, TypeFilter};
 use crate::blob::BlobHeader;
 use crate::schema::{Schema, SchemaKind};
@@ -62,8 +63,8 @@ pub struct ReadState {
 }
 
 /// What a [`ReadState`] holds: its type states sorted by name, the header
-/// tags and randomized tag of its last blob, and the options it was read
-/// with.
+/// tags and randomized tag of its last blob, the options it was read with,
+/// and its lineage node, which records the delta applied to it.
 #[derive(Default)]
 struct StateInner {
     /// Sorted by name.
@@ -71,6 +72,7 @@ struct StateInner {
     tags: BTreeMap<String, String>,
     randomized_tag: i64,
     options: ReadOptions,
+    lineage: Arc<Lineage>,
 }
 
 impl ReadState {
@@ -101,8 +103,29 @@ impl ReadState {
                 tags: header.tags,
                 randomized_tag: header.destination_randomized_tag,
                 options,
+                lineage: Arc::default(),
             }),
         }
+    }
+
+    /// The state a delta with `header` leads to from this one: `types`,
+    /// sorted by name, and this state's options.
+    pub(super) fn next(&self, header: BlobHeader, types: Box<[TypeState]>, lineage: Arc<Lineage>) -> Self {
+        debug_assert!(types.is_sorted_by(|a, b| a.name() < b.name()));
+        ReadState {
+            inner: Arc::new(StateInner {
+                types,
+                tags: header.tags,
+                randomized_tag: header.destination_randomized_tag,
+                options: self.inner.options.clone(),
+                lineage,
+            }),
+        }
+    }
+
+    /// The state's lineage node.
+    pub(super) fn lineage(&self) -> &Arc<Lineage> {
+        &self.inner.lineage
     }
 
     /// The state of no types, which a consumer holds before it loads
@@ -138,8 +161,7 @@ impl ReadState {
     /// Either way `self` is unchanged, as it always is, and nothing of the
     /// partial work is visible anywhere.
     pub fn apply_delta<R: Read>(&self, reader: R) -> Result<ReadState, Error> {
-        let _ = reader;
-        todo!("applying deltas is not implemented yet")
+        super::delta::apply_delta(self, reader)
     }
 
     /// The state of the type named `name`, or `None` when the state holds no
@@ -205,7 +227,6 @@ impl ReadState {
 
     /// The options the state was read with, which the states derived from
     /// it by deltas keep.
-    #[allow(dead_code, reason = "delta application keeps the options")]
     pub(crate) fn options(&self) -> &ReadOptions {
         &self.inner.options
     }
@@ -260,8 +281,7 @@ impl ReadState {
     /// after it for as long as it is alive (see [`ReadState`]): the cost is
     /// O(changed records), not O(size of the state).
     pub fn changes_since(&self, ancestor: &ReadState) -> Option<StateChanges> {
-        let _ = ancestor;
-        todo!("applying deltas is not implemented yet")
+        changes::changes_since(self, ancestor)
     }
 }
 
@@ -353,6 +373,14 @@ impl ReadOptions {
     /// The type filter.
     pub(crate) fn type_filter(&self) -> &TypeFilter {
         &self.filter
+    }
+
+    /// The bound on threads: [`max_threads`](ReadOptions::max_threads), or
+    /// the available parallelism; at least 1.
+    pub(crate) fn threads(&self) -> usize {
+        self.max_threads
+            .unwrap_or_else(super::parallel::default_threads)
+            .max(1)
     }
 }
 
@@ -484,57 +512,5 @@ impl TypeState {
             TypeState::Map(state) => Some(state),
             _ => None,
         }
-    }
-}
-
-/// The records removed and added between two states of one delta chain
-/// ([`ReadState::changes_since`]): Java's `HollowVersionDiff`.
-///
-/// Only types with changes are listed. A type the two states share
-/// ([`TypeState::ptr_eq`]) has none.
-#[derive(Clone, Debug, Default)]
-pub struct StateChanges {
-    types: BTreeMap<String, TypeChanges>,
-    delta_count: usize,
-}
-
-impl StateChanges {
-    /// The number of deltas between the two states.
-    pub fn delta_count(&self) -> usize {
-        self.delta_count
-    }
-
-    /// The changes of the type named `type_name`, or `None` when it has
-    /// none (or the states have no such type).
-    pub fn get(&self, type_name: &str) -> Option<&TypeChanges> {
-        self.types.get(type_name)
-    }
-
-    /// The types with changes, sorted by name, with their changes.
-    pub fn iter(&self) -> impl Iterator<Item = (&str, &TypeChanges)> {
-        self.types
-            .iter()
-            .map(|(name, changes)| (name.as_str(), changes))
-    }
-}
-
-/// The records of one type removed and added between two states.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct TypeChanges {
-    removed: OrdinalSet,
-    added: OrdinalSet,
-}
-
-impl TypeChanges {
-    /// The ordinals whose records the older state holds and the newer one
-    /// does not. They are ordinals of the older state: read them there.
-    pub fn removed(&self) -> &OrdinalSet {
-        &self.removed
-    }
-
-    /// The ordinals whose records the newer state holds and the older one
-    /// does not. They are ordinals of the newer state.
-    pub fn added(&self) -> &OrdinalSet {
-        &self.added
     }
 }
