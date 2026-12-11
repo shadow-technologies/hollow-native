@@ -882,3 +882,102 @@ fn compaction_with_a_budget_converges_over_cycles() {
         );
     }
 }
+
+/// A listener that panics once, at the event it is armed with.
+#[derive(Default)]
+struct PanicsAt(Mutex<Option<&'static str>>);
+
+impl PanicsAt {
+    fn event(&self, name: &'static str) {
+        let mut armed = self.0.lock().unwrap();
+        if *armed == Some(name) {
+            *armed = None;
+            drop(armed);
+            panic!("listener panics at {name}");
+        }
+    }
+}
+
+impl Listener for PanicsAt {
+    fn blob_published(&self, _: &BlobStatus<'_>) {
+        self.event("blob_published");
+    }
+    fn publish_completed(&self, _: &Status<'_>) {
+        self.event("publish_completed");
+    }
+    fn integrity_check_completed(&self, _: &Status<'_>, _: Option<&ProducedState<'_>>) {
+        self.event("integrity_check_completed");
+    }
+    fn validation_completed(&self, _: &ValidationStatus, _: i64, _: std::time::Duration) {
+        self.event("validation_completed");
+    }
+    fn announcement_started(&self, _: i64) {
+        self.event("announcement_started");
+    }
+    fn announcement_completed(&self, _: &Status<'_>, _: Option<&ProducedState<'_>>) {
+        self.event("announcement_completed");
+    }
+    fn cycle_completed(&self, _: &Status<'_>, _: Option<&ProducedState<'_>>) {
+        self.event("cycle_completed");
+    }
+}
+
+/// A listener that panics propagates the panic, and the producer stays
+/// consistent with what it published and announced: before the
+/// announcement, the cycle's blobs are withdrawn and the producer stays on
+/// its last version; after it, the producer is on the announced version
+/// (it stayed one behind its consumers, and published `delta-1-3` after
+/// announcing 2).
+#[test]
+fn a_panicking_listener_leaves_the_producer_consistent() {
+    let before_announcement = [
+        "blob_published",
+        "publish_completed",
+        "integrity_check_completed",
+        "validation_completed",
+        "announcement_started",
+    ];
+    let after_announcement = ["announcement_completed", "cycle_completed"];
+    for event in before_announcement.into_iter().chain(after_announcement) {
+        let store = InMemoryPublisher::new();
+        let panics = Arc::new(PanicsAt::default());
+        let announced = Arc::new(Announced::default());
+        let mut p = producer(&store)
+            .listener(panics.clone())
+            .announcer(announced.clone())
+            .validator(validation::from_fn("ok", |_| Ok::<(), String>(())))
+            .build()
+            .unwrap();
+        p.initialize_data_model(&schemas()).unwrap();
+        run(&mut p, &[(1, "a", 10, "x")]).unwrap();
+        let published = names(&store);
+        *panics.0.lock().unwrap() = Some(event);
+        let v2 = [(1, "a", 10, "x"), (2, "b", 11, "y")];
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&mut p, &v2)));
+        assert!(result.is_err(), "{event}: the panic propagates");
+        let announced_2 = after_announcement.contains(&event);
+        if announced_2 {
+            assert_eq!(*announced.0.lock().unwrap(), [1, 2], "{event}");
+            assert_eq!(p.version(), Some(2), "{event}");
+            assert_eq!(movies(p.read_state().unwrap()).len(), 2, "{event}");
+        } else {
+            assert_eq!(*announced.0.lock().unwrap(), [1], "{event}");
+            assert_eq!(names(&store), published, "{event}: withdrawn");
+            assert_eq!(p.version(), Some(1), "{event}");
+        }
+        // The next cycle continues from what consumers were told.
+        let v3 = [(1, "a", 10, "x"), (2, "b", 11, "y"), (3, "c", 12, "z")];
+        assert_eq!(run(&mut p, &v3).unwrap(), Some(3), "{event}");
+        let from = if announced_2 { 2 } else { 1 };
+        assert!(
+            names(&store).contains(&format!("delta-{from}-3")),
+            "{event}: {:?}",
+            names(&store)
+        );
+        let consumer = Consumer::builder(store.clone()).build();
+        consumer.refresh_to(from).unwrap();
+        let bundle = consumer.refresh_to(3).unwrap();
+        assert_eq!(movies(bundle.state()).len(), 3, "{event}");
+        assert_eq!(movies(bundle.state()), movies(p.read_state().unwrap()));
+    }
+}

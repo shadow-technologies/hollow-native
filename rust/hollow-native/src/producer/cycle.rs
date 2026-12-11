@@ -217,6 +217,12 @@ impl Producer {
     /// announcing failed (see [`Publisher::withdraw`]), and stays on the last
     /// announced state, from which the next cycle continues the delta chain.
     /// Listeners are told of the failure.
+    ///
+    /// # Panics
+    ///
+    /// A panic in `populate` or in a listener propagates; the producer is
+    /// left consistent with what it published and announced, as
+    /// [`Listener`](super::Listener#panics) says event by event.
     pub fn run_cycle<F, E>(&mut self, populate: F) -> Result<Option<i64>, Error>
     where
         F: FnOnce(&Cycle<'_>) -> Result<(), E>,

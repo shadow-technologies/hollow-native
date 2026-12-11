@@ -117,6 +117,9 @@ impl ProducerInner {
         self.listeners.each(|l| l.cycle_started(version));
         let start = Instant::now();
         let result = self.cycle(version, populate);
+        // The producer's own state, the metrics included, is complete before
+        // a listener hears of it: a listener's panic loses nothing.
+        self.update_metrics(&result);
         let status = Status {
             version,
             elapsed: start.elapsed(),
@@ -129,7 +132,9 @@ impl ProducerInner {
         });
         self.listeners
             .each(|l| l.cycle_completed(&status, produced.as_ref()));
-        self.update_metrics(&result);
+        if let Some(collector) = &self.config.collector {
+            collector.collect(&self.metrics);
+        }
         result.map(|_| self.current.as_ref().map(|&(v, _)| v))
     }
 
@@ -151,9 +156,6 @@ impl ProducerInner {
                         .sum()
                 });
             }
-        }
-        if let Some(collector) = &self.config.collector {
-            collector.collect(&self.metrics);
         }
     }
 
@@ -192,18 +194,79 @@ impl ProducerInner {
             .is_some_and(|(_, s)| !same_schemas(&self.state.schemas(), s));
         self.update_header_tags(version, schema_changed);
 
+        // From the first blob published until the announcement, a failure,
+        // or a listener's panic, withdraws what the cycle published.
         let mut art = Artifacts::default();
-        if let Err(err) = self.publish(version, &mut art) {
-            return Err(self.withdraw(&art, err));
-        }
-        let checked = if self.config.integrity_check {
-            self.check_integrity(version, &art, schema_changed)
-        } else {
-            self.read_without_check(&art, schema_changed)
-        };
+        let checked = panic::catch_unwind(AssertUnwindSafe(|| {
+            self.publish_check_validate(version, &mut art, schema_changed)
+        }));
         let (pending, continues) = match checked {
-            Ok(checked) => checked,
-            Err(err) => return Err(self.withdraw(&art, err)),
+            Ok(Ok(checked)) => checked,
+            Ok(Err(err)) => return Err(self.withdraw(&art, err)),
+            Err(panic) => {
+                self.withdraw_published(&art);
+                panic::resume_unwind(panic);
+            }
+        };
+        let Some(announcer) = &self.config.announcer else {
+            self.current = Some((version, pending));
+            return Ok(true);
+        };
+        // The announcement. A failed one keeps the blobs: consumers may
+        // have been told of them; the producer stays on its last version.
+        let start = Instant::now();
+        let result = announcer
+            .announce(version, &self.state.header_tags())
+            .map_err(|source| Error::Announce { version, source });
+        let status = Status {
+            version,
+            elapsed: start.elapsed(),
+            error: None,
+        };
+        if let Err(err) = result {
+            let status = Status {
+                error: Some(&err),
+                ..status
+            };
+            self.listeners
+                .each(|l| l.announcement_completed(&status, None));
+            return Err(err);
+        }
+        // Announced: the producer is on the new version, and its cycle is
+        // over, before any listener hears of it, so that a listener's panic
+        // cannot leave it behind what consumers were told.
+        let previous = self.current.replace((version, pending));
+        self.in_cycle = false;
+        let Some((_, state)) = &self.current else {
+            unreachable!("the state was just set")
+        };
+        let produced = ProducedState {
+            version,
+            state,
+            previous: previous
+                .as_ref()
+                .filter(|_| continues)
+                .map(|(v, s)| (*v, s)),
+        };
+        self.listeners
+            .each(|l| l.announcement_completed(&status, Some(&produced)));
+        Ok(true)
+    }
+
+    /// Publishes the cycle's blobs, checks and validates the new state, and
+    /// starts the announcement; returns the new state, and whether it was
+    /// derived from the previous one.
+    fn publish_check_validate(
+        &mut self,
+        version: i64,
+        art: &mut Artifacts,
+        schema_changed: bool,
+    ) -> Result<(ReadState, bool), Error> {
+        self.publish(version, art)?;
+        let (pending, continues) = if self.config.integrity_check {
+            self.check_integrity(version, art, schema_changed)?
+        } else {
+            self.read_without_check(art, schema_changed)?
         };
         let previous = self
             .current
@@ -215,12 +278,11 @@ impl ProducerInner {
             state: &pending,
             previous,
         };
-        if let Err(err) = validate(&self.config, &self.listeners, &produced) {
-            return Err(self.withdraw(&art, err));
+        validate(&self.config, &self.listeners, &produced)?;
+        if self.config.announcer.is_some() {
+            self.listeners.each(|l| l.announcement_started(version));
         }
-        announce(&self.config, &self.listeners, &self.state, &produced)?;
-        self.current = Some((version, pending));
-        Ok(true)
+        Ok((pending, continues))
     }
 
     fn populate(&mut self, version: i64, populate: &mut Populate<'_>) -> Result<(), Error> {
@@ -273,12 +335,18 @@ impl ProducerInner {
     /// Withdraws the blobs a failed cycle published, newest first, where
     /// the publisher can; returns the cycle's error.
     fn withdraw(&self, art: &Artifacts, err: Error) -> Error {
+        self.withdraw_published(art);
+        err
+    }
+
+    /// Withdraws the blobs a failed cycle published, newest first, where
+    /// the publisher can.
+    fn withdraw_published(&self, art: &Artifacts) {
         for blob in art.published.iter().rev() {
             // A blob that cannot be withdrawn stays; the others are still
             // withdrawn, and the cycle fails with its own error.
             let _ = self.config.publisher.withdraw(blob);
         }
-        err
     }
 
     /// Stages and publishes the cycle's blobs, in Java's order
@@ -775,32 +843,6 @@ fn run_validator(v: &dyn Validator, produced: &ProducedState<'_>) -> ValidationR
                 .error(format!("validator {} panicked: {message}", v.name()))
         }
     }
-}
-
-/// The announcement stage.
-fn announce(
-    config: &Config,
-    listeners: &Listeners,
-    state: &WriteState,
-    produced: &ProducedState<'_>,
-) -> Result<(), Error> {
-    let Some(announcer) = &config.announcer else {
-        return Ok(());
-    };
-    let version = produced.version;
-    listeners.each(|l| l.announcement_started(version));
-    let start = Instant::now();
-    let result = announcer
-        .announce(version, &state.header_tags())
-        .map_err(|source| Error::Announce { version, source });
-    let status = Status {
-        version,
-        elapsed: start.elapsed(),
-        error: result.as_ref().err(),
-    };
-    let announced = result.is_ok().then_some(produced);
-    listeners.each(|l| l.announcement_completed(&status, announced));
-    result
 }
 
 /// Java's `HollowSchemaHash`: Hollow's string hash of the schemas' text, in

@@ -68,11 +68,36 @@ pub struct RestoreStatus<'a> {
 ///
 /// Listeners run on the cycle's thread, in registration order, and a slow
 /// one slows the cycle. They cannot veto a cycle (Java's
-/// `VetoableListener` is not ported): validators decide. A listener that
-/// panics does not fail the cycle as an error would: the panic propagates
-/// out of the producer's method, and the producer stays on its last
-/// announced state and remains usable (its next cycle starts by discarding
-/// what the interrupted one added).
+/// `VetoableListener` is not ported): validators decide.
+///
+/// # Panics
+///
+/// A listener that panics does not fail the cycle as an error would: the
+/// panic propagates out of the producer's method (where Java logs a
+/// listener's exception and goes on), and the producer is left consistent
+/// with what it published and announced, and usable:
+///
+/// - Before anything is published (`new_delta_chain` to
+///   `populate_completed`, `no_delta`, `publish_started`, `blob_staged`
+///   before the first blob is published), nothing is published and the
+///   producer stays on its last version; its next cycle starts by
+///   discarding what the interrupted one added.
+/// - From the first blob published until the announcement (`blob_staged`,
+///   `blob_published`, `publish_completed`, the integrity check and
+///   validation events, `announcement_started`), the same, and what the
+///   cycle published is withdrawn, as when a stage fails. A panic in the
+///   [`Announcer`](super::Announcer) itself is a failed announcement: the
+///   blobs stay, since consumers may have been told of them.
+/// - From `announcement_completed` on (and in `cycle_completed`), the
+///   producer is already on the announced version, its cycle closed and its
+///   metrics updated (a [`MetricsCollector`](super::MetricsCollector) is not
+///   called for that cycle when `cycle_completed` panics).
+/// - In `restore_completed`, the restore is done, and in
+///   `data_model_initialized`, the data model is.
+///
+/// Validators' panics do not propagate: a panicking
+/// [`Validator`](super::validation::Validator) is an `ERROR` result, as Java turns a
+/// validator's exception into one.
 ///
 /// In a cycle, the events come in this order:
 ///
