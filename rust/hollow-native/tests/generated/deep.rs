@@ -455,6 +455,7 @@ pub struct Leaf {
 #[doc = "\tLevel0 levels;"]
 #[doc = "}"]
 #[doc = "```"]
+#[allow(clippy::type_complexity)]
 #[derive(Clone, Debug, Default, PartialEq, ::hollow_native::Hollow)]
 pub struct Nest {
     #[doc = "`Level0 levels`"]

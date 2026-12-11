@@ -389,8 +389,11 @@ fn field<'s>(step: &Step<'s>) -> Option<(&'s str, &'s crate::schema::Field)> {
 /// then updated from the previous version's as the index's
 /// [`updated`](Updatable::updated) does (incrementally across deltas).
 pub struct AttachIndex<I> {
-    build: Box<dyn Fn(&ReadState) -> Result<I, index::Error> + Send + Sync>,
+    build: Box<Build<I>>,
 }
+
+/// What builds the index of an [`AttachIndex`] for a state.
+type Build<I> = dyn Fn(&ReadState) -> Result<I, index::Error> + Send + Sync;
 
 impl<I> AttachIndex<I> {
     fn new(build: impl Fn(&ReadState) -> Result<I, index::Error> + Send + Sync + 'static) -> Self {

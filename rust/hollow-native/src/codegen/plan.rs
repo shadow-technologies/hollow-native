@@ -96,7 +96,27 @@ pub(super) struct StructField<'s> {
     pub(super) rust_type: String,
     pub(super) inline: bool,
     pub(super) parts: Parts,
+    /// Whether clippy would find the field's type too complex
+    /// (`clippy::type_complexity`): see [`complexity`].
+    pub(super) complex: bool,
 }
+
+/// Clippy's `type_complexity` score of `Option<T>`, `T` being the form
+/// `form` (each type in it counts ten times its depth, the `Option` at
+/// depth one), which clippy warns about above 250.
+fn complexity(form: &Form) -> usize {
+    10usize.saturating_add(
+        form.nodes
+            .saturating_mul(2)
+            .saturating_add(form.depth_sum)
+            .saturating_mul(10),
+    )
+}
+
+/// The complexity above which a field's type gets
+/// `#[allow(clippy::type_complexity)]` on its struct, with a margin under
+/// clippy's 250.
+const COMPLEX: usize = 200;
 
 /// The whole plan.
 pub(super) struct Plan<'s> {
@@ -117,6 +137,10 @@ struct Form {
     default_name: String,
     /// The options a reference needs for the derive to map it back.
     parts: Parts,
+    /// The types in the Rust type (1 for a struct), and the sum of their
+    /// depths in it (0 for a struct): what clippy's complexity counts.
+    nodes: usize,
+    depth_sum: usize,
 }
 
 /// The most key fields a struct declares as `key` fields: the arity of the
@@ -274,6 +298,8 @@ impl<'s> Plan<'s> {
                     rust_type: idents[name].clone(),
                     default_name: name.to_owned(),
                     parts: Parts::default(),
+                    nodes: 1,
+                    depth_sum: 0,
                 },
                 Shape::List(e) => {
                     let e = &forms[e];
@@ -284,6 +310,8 @@ impl<'s> Plan<'s> {
                             element: nested(e),
                             ..Parts::default()
                         },
+                        nodes: e.nodes.saturating_add(1),
+                        depth_sum: e.depth_sum.saturating_add(e.nodes),
                     }
                 }
                 Shape::Set(element) => {
@@ -296,6 +324,8 @@ impl<'s> Plan<'s> {
                             element: nested(e),
                             ..Parts::default()
                         },
+                        nodes: e.nodes.saturating_add(1),
+                        depth_sum: e.depth_sum.saturating_add(e.nodes),
                     }
                 }
                 Shape::Map(key, value) => {
@@ -312,6 +342,9 @@ impl<'s> Plan<'s> {
                             map_value: nested(v),
                             ..Parts::default()
                         },
+                        nodes: k.nodes.saturating_add(v.nodes).saturating_add(1),
+                        depth_sum: (k.depth_sum.saturating_add(k.nodes))
+                            .saturating_add(v.depth_sum.saturating_add(v.nodes)),
                     }
                 }
             };
@@ -401,7 +434,14 @@ impl<'s> Plan<'s> {
                         self.parts(target),
                     ),
                 };
+                let complex = match f.field_type() {
+                    FieldType::Reference(target) => {
+                        complexity(&self.forms[target.as_str()]) > COMPLEX
+                    }
+                    _ => false,
+                };
                 StructField {
+                    complex,
                     name: f.name(),
                     field_type: f.field_type(),
                     rename: names::lower_camel_case(&ident) != f.name(),

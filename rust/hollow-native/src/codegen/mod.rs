@@ -386,6 +386,11 @@ pub fn generate(schemas: &[Schema], config: &Config) -> Result<String, Error> {
             // apart from `Url`; clippy would have it in camel case.
             out.push_str("#[allow(clippy::upper_case_acronyms)]\n");
         }
+        if s.fields.iter().any(|f| f.complex) {
+            // Collections nested deep enough for clippy's taste (the
+            // schemas nest them so).
+            out.push_str("#[allow(clippy::type_complexity)]\n");
+        }
         out.push_str(&format!(
             "#[derive(Clone, Debug, Default, PartialEq, {})]\n",
             config.derive_path
