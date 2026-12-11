@@ -5,22 +5,25 @@
 //! scenario and publishes their blobs into `DIR` with Hollow's filesystem
 //! layout (`parity/README.md`).
 //!
-//! The cycles run on the write state directly, as Java's and Go's producers
-//! run them with `withNumStatesBetweenSnapshots(0)`: each cycle that changes
-//! the state publishes its snapshot and, continuing a delta chain, the delta
-//! from the previous version and the reverse delta back; a cycle that
-//! changes nothing publishes nothing. Adding a scenario's records is the
-//! business of [`crate::ingest`]; a later version of this command runs the
-//! same cycles through `hollow_native::producer::Producer`.
+//! The cycles run through `hollow_native::producer::Producer`, configured
+//! as the Java and Go drivers configure theirs: a filesystem publisher (and
+//! announcer) into `DIR`, the scenario's versions from a version minter, a
+//! snapshot for every state (`withNumStatesBetweenSnapshots(0)`), the
+//! integrity check (off when `HOLLOW_NO_INTEGRITY` is set, as for the Go
+//! driver), and the scenario's shard settings. `--restore-version` restores
+//! through [`Producer::restore`] from `DIR`, as an application restores
+//! from its blob store. Adding a scenario's records is the business of
+//! [`crate::ingest`]; `--incremental true` is [`crate::incremental`]'s.
 
 use std::error::Error;
-use std::fs::{self, File};
-use std::io::BufWriter;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use hollow_native::blob::Blob;
-use hollow_native::producer::header_tags;
-use hollow_native::read::ReadState;
+use hollow_native::consumer::FilesystemRetriever;
+use hollow_native::producer::{
+    FilesystemAnnouncer, FilesystemBlobStager, FilesystemPublisher, Producer, ProducerBuilder,
+};
 use hollow_native::schema::{self, Schema};
 use hollow_native::write::{self, WriteState};
 
@@ -60,47 +63,89 @@ pub(crate) fn run(args: &Args) -> Result<(), Box<dyn Error>> {
                 .map_err(|_| format!("--restore-version: not an integer: {v}"))
         })
         .transpose()?;
-    if args.get("incremental") == Some("true") {
-        return Err("produce --incremental is not implemented yet".into());
-    }
     let schemas =
         schema::parse_all(scenario.schema_at(from)).map_err(|e| format!("parse schema: {e}"))?;
     fs::create_dir_all(out)?;
+    let staging = staging_dir(out);
+    let builder = producer_builder(&scenario, out, &staging, from);
+    let result = if args.get("incremental") == Some("true") {
+        crate::incremental::run(builder, &scenario, &schemas, out, restore, from, to)
+    } else {
+        produce(builder, &scenario, &schemas, out, restore, from, to)
+    };
+    let _ = fs::remove_dir_all(&staging);
+    result
+}
 
-    let mut state = new_state(&scenario, &schemas)?;
-    let mut last = None;
+/// Runs cycles `[from, to)` through a producer.
+fn produce(
+    builder: ProducerBuilder,
+    scenario: &Scenario,
+    schemas: &[Schema],
+    out: &Path,
+    restore: Option<i64>,
+    from: usize,
+    to: usize,
+) -> Result<(), Box<dyn Error>> {
+    let mut producer = builder.build()?;
+    register(producer.write_state(), scenario, schemas)?;
+    producer.initialize_data_model(schemas)?;
     if let Some(version) = restore {
-        let path = Blob::Snapshot { version }.local_path(out);
-        let file =
-            File::open(&path).map_err(|e| format!("restore {version}: {}: {e}", path.display()))?;
-        let read = ReadState::read_snapshot(file).map_err(|e| format!("restore {version}: {e}"))?;
-        state
-            .restore_from(&read)
+        producer
+            .restore(version, &FilesystemRetriever::new(out))
             .map_err(|e| format!("restore {version}: {e}"))?;
-        last = Some((version, delta_chain_counter(&read)));
     }
-    let ingest = Ingest::new(&state, &schemas)?;
+    // After the restore: restoring replaces the write state.
+    let ingest = Ingest::new(producer.write_state(), schemas)?;
     for cycle in &scenario.cycles[from..to] {
-        last = run_cycle(&mut state, &ingest, cycle, last, out)
+        producer
+            .run_cycle(|c| populate(c.state(), &ingest, cycle).map_err(|e| e.to_string()))
             .map_err(|e| format!("cycle {}: {e}", cycle.version))?;
     }
     Ok(())
 }
 
-/// A write state configured as the scenario's producer, with the data model
-/// registered: the types whose shard count the scenario pins first, as the
-/// Java and Go drivers register them, then every type in schema order.
-pub(crate) fn new_state(
+/// A directory to stage blobs in, next to `out` so that publishing links
+/// them rather than copying them.
+fn staging_dir(out: &Path) -> PathBuf {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let name = out
+        .file_name()
+        .map_or_else(|| "out".into(), |n| n.to_string_lossy().into_owned());
+    out.with_file_name(format!(
+        ".{name}.staging-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+/// A producer that publishes into `out` and mints the scenario's versions
+/// from cycle `first` on, as the Java driver's producer does.
+pub(crate) fn producer_builder(
     scenario: &Scenario,
-    schemas: &[Schema],
-) -> Result<WriteState, write::Error> {
-    let mut state = WriteState::new();
+    out: &Path,
+    staging: &Path,
+    first: usize,
+) -> ProducerBuilder {
+    let versions: Vec<i64> = scenario.cycles[first..].iter().map(|c| c.version).collect();
+    let next = AtomicUsize::new(0);
+    let minter = move || {
+        let i = next.fetch_add(1, Ordering::Relaxed);
+        versions.get(i).copied().unwrap_or(i64::MAX)
+    };
+    let mut builder = Producer::builder(FilesystemPublisher::new(out))
+        .announcer(FilesystemAnnouncer::new(out))
+        .blob_stager(FilesystemBlobStager::new(staging))
+        .num_states_between_snapshots(0)
+        .integrity_check(std::env::var_os("HOLLOW_NO_INTEGRITY").is_none())
+        .version_minter(minter);
     if let Some(target) = scenario.target_max_type_shard_size {
-        state.set_target_max_type_shard_size(target);
+        builder = builder.target_max_type_shard_size(target);
     }
-    state.set_type_resharding(scenario.type_resharding);
-    register(&state, scenario, schemas)?;
-    Ok(state)
+    if scenario.type_resharding {
+        builder = builder.type_resharding(true);
+    }
+    builder
 }
 
 /// Registers the data model, pinning the shard counts the scenario fixes.
@@ -120,15 +165,6 @@ pub(crate) fn register(
     Ok(())
 }
 
-/// The delta chain counter a restored state carries.
-fn delta_chain_counter(state: &ReadState) -> i64 {
-    state
-        .header_tags()
-        .get(header_tags::DELTA_CHAIN_COUNTER)
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0)
-}
-
 /// Adds every record of a cycle.
 pub(crate) fn populate(
     state: &WriteState,
@@ -144,140 +180,4 @@ pub(crate) fn populate(
             .map_err(|e| format!("add {}: {e}", record.type_name))?;
     }
     Ok(())
-}
-
-/// Runs one cycle after the version `last` (with its delta chain counter)
-/// and returns the version the chain is at afterwards.
-fn run_cycle(
-    state: &mut WriteState,
-    ingest: &Ingest,
-    cycle: &Cycle,
-    last: Option<(i64, i64)>,
-    out: &Path,
-) -> Result<Option<(i64, i64)>, Box<dyn Error>> {
-    let version = cycle.version;
-    state.prepare_for_next_cycle();
-    let start = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis());
-    state.set_header_tag(header_tags::CYCLE_START, start.to_string());
-    populate(state, ingest, cycle)?;
-    if !state.has_changed_since_last_cycle() {
-        state.reset_to_last_prepare_for_next_cycle();
-        return Ok(last);
-    }
-    let counter = last.map_or(0, |(_, c)| c) + 1;
-    state.set_header_tag(
-        header_tags::SCHEMA_HASH,
-        schema_hash(&state.schemas()).to_string(),
-    );
-    state.set_header_tag(header_tags::TO_VERSION, version.to_string());
-    state.set_header_tag(header_tags::DELTA_CHAIN_COUNTER, counter.to_string());
-    state.set_header_tag(header_tags::PARTITIONED_ORDINAL_MAP, "false");
-    state.remove_header_tag(header_tags::TYPE_RESHARDING_INVOKED);
-
-    // The header blob first, as Java's producer publishes it.
-    publish(out, Blob::Header { version }, |w| state.write_header(w))?;
-    publish(out, Blob::Snapshot { version }, |w| state.write_snapshot(w))?;
-    if let Some((from, _)) = last {
-        publish(out, Blob::Delta { from, to: version }, |w| {
-            state.write_delta(w)
-        })?;
-        publish(
-            out,
-            Blob::ReverseDelta {
-                from: version,
-                to: from,
-            },
-            |w| state.write_reverse_delta(w),
-        )?;
-    }
-    Ok(Some((version, counter)))
-}
-
-/// Writes a blob to its file in `dir`, through a temporary file renamed
-/// into place, so that a failed write leaves no blob behind.
-fn publish(
-    dir: &Path,
-    blob: Blob,
-    write: impl FnOnce(&mut BufWriter<File>) -> Result<(), write::Error>,
-) -> Result<(), Box<dyn Error>> {
-    let path = blob.local_path(dir);
-    let mut tmp = path.clone().into_os_string();
-    tmp.push(".tmp");
-    let mut file = BufWriter::with_capacity(1 << 16, File::create(&tmp)?);
-    let written = write(&mut file)
-        .map_err(Box::<dyn Error>::from)
-        .and_then(|()| {
-            file.into_inner().map_err(|e| e.into_error())?;
-            Ok(())
-        });
-    if let Err(err) = written {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("write {}: {err}", path.display()).into());
-    }
-    fs::rename(&tmp, &path)?;
-    Ok(())
-}
-
-/// Java's `HollowSchemaHash`: the hash of the schemas' text, in name order,
-/// with Hollow's string hash (`HashCodes.hashCode(String)`: MurmurHash3,
-/// seed `0xeab524b9`, of the UTF-16 code units each written as a varint).
-fn schema_hash(schemas: &[Schema]) -> i32 {
-    let mut sorted: Vec<&Schema> = schemas.iter().collect();
-    sorted.sort_by(|a, b| a.name().cmp(b.name()));
-    let text: String = sorted.iter().map(|s| s.to_string()).collect();
-    let mut bytes = Vec::with_capacity(text.len());
-    for unit in text.encode_utf16() {
-        let v = u32::from(unit);
-        if v >= 1 << 14 {
-            bytes.push(0x80 | (v >> 14) as u8);
-        }
-        if v >= 1 << 7 {
-            bytes.push(0x80 | (v >> 7 & 0x7f) as u8);
-        }
-        bytes.push((v & 0x7f) as u8);
-    }
-    murmur3_32(&bytes, 0xeab5_24b9) as i32
-}
-
-/// MurmurHash3 x86 32-bit.
-fn murmur3_32(data: &[u8], seed: u32) -> u32 {
-    let mix = |k: u32| {
-        k.wrapping_mul(0xcc9e_2d51)
-            .rotate_left(15)
-            .wrapping_mul(0x1b87_3593)
-    };
-    let mut h = seed;
-    let mut blocks = data.chunks_exact(4);
-    for b in &mut blocks {
-        h ^= mix(u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-        h = h.rotate_left(13).wrapping_mul(5).wrapping_add(0xe654_6b64);
-    }
-    let tail = blocks.remainder();
-    if !tail.is_empty() {
-        h ^= mix(tail
-            .iter()
-            .rev()
-            .fold(0u32, |k, &b| (k << 8) | u32::from(b)));
-    }
-    h ^= data.len() as u32;
-    h ^= h >> 16;
-    h = h.wrapping_mul(0x85eb_ca6b);
-    h ^= h >> 13;
-    h = h.wrapping_mul(0xc2b2_ae35);
-    h ^ (h >> 16)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// `HashCodes.hashCode("Movie")` in Java.
-    #[test]
-    fn hollow_string_hash() {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(b"Movie");
-        assert_eq!(murmur3_32(&bytes, 0xeab5_24b9) as i32, 1_703_479_209);
-    }
 }

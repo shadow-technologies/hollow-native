@@ -6,12 +6,15 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, PoisonError, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::blob::Blob;
-use crate::consumer::BlobRetriever;
+use crate::consumer::{BlobRetriever, choose_delta};
 
 /// Publishes the blobs of a cycle to a blob store: Java's
 /// `HollowProducer.Publisher`.
@@ -26,6 +29,10 @@ use crate::consumer::BlobRetriever;
 /// The trait is object safe, and a publisher must be `Send + Sync`. It is
 /// synchronous: an adapter over an async client blocks on its runtime.
 /// Errors are [`io::Error`]s: wrap a client's error with `io::Error::other`.
+#[allow(
+    unused_variables,
+    reason = "the default withdraw names its parameter for the documentation"
+)]
 pub trait Publisher: Send + Sync {
     /// Stores `blob` in the blob store, replacing a blob of the same
     /// identity.
@@ -50,9 +57,9 @@ pub trait Publisher: Send + Sync {
     ///
     /// # Errors
     ///
-    /// When the blob cannot be removed; the failure is reported to
-    /// listeners as part of the cycle's error and does not stop the
-    /// withdrawal of the other blobs.
+    /// When the blob cannot be removed; the blob then stays, the other
+    /// blobs are still withdrawn, and the cycle fails with the error of the
+    /// stage that failed.
     fn withdraw(&self, blob: &Blob) -> io::Result<()> {
         Ok(())
     }
@@ -97,7 +104,7 @@ pub trait BlobStager: Send + Sync {
     fn stage(
         &self,
         blob: Blob,
-        write: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>,
+        write: &mut dyn FnMut(&mut (dyn Write + Send)) -> io::Result<()>,
     ) -> io::Result<Box<dyn StagedBlob>>;
 }
 
@@ -161,15 +168,80 @@ pub struct VersionMinterWithCounter;
 
 impl VersionMinter for VersionMinterWithCounter {
     fn mint(&self) -> i64 {
-        todo!()
+        // One counter for the process, as Java's static AtomicInteger.
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let seconds = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let counter = (COUNTER.fetch_add(1, Ordering::Relaxed) + 1) % 1000;
+        utc_stamp(seconds) * 1000 + counter as i64
     }
+}
+
+/// The UTC time `seconds` after the Unix epoch as the decimal number
+/// `yyyyMMddHHmmss`.
+fn utc_stamp(seconds: u64) -> i64 {
+    let days = (seconds / 86_400) as i64;
+    let secs = (seconds % 86_400) as i64;
+    // Howard Hinnant's civil_from_days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    ((year * 100 + month) * 100 + day) * 1_000_000
+        + (secs / 3600) * 10_000
+        + (secs / 60 % 60) * 100
+        + secs % 60
+}
+
+/// A file name no other staged or published blob of this process uses.
+fn unique_name(prefix: &str) -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    format!(
+        "{prefix}-{}-{}-{nanos:08x}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+/// Writes a file under a temporary name in `path`'s directory with
+/// `write`, syncs it and renames it to `path`; on failure, the temporary
+/// file is removed.
+fn write_atomically(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("blob");
+    let tmp = dir.join(unique_name(&format!(".{name}.tmp")));
+    let result = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut file| {
+            write(&mut file)?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
 }
 
 /// Publishes blobs into a directory, in Hollow's filesystem layout: Java's
 /// `HollowFilesystemPublisher`. A blob is written under a temporary name
-/// and renamed (moved from the staging directory when it is on the same
-/// filesystem), so that a reader never sees part of one. It withdraws a
-/// failed cycle's blobs by deleting them.
+/// and renamed into place, so that a reader never sees part of one; a blob
+/// staged in a file on the same filesystem is hard-linked rather than
+/// copied. It withdraws a failed cycle's blobs by deleting them.
 ///
 /// Consumers read the directory with a
 /// [`FilesystemRetriever`](crate::consumer::FilesystemRetriever).
@@ -192,11 +264,31 @@ impl FilesystemPublisher {
 
 impl Publisher for FilesystemPublisher {
     fn publish(&self, blob: &dyn StagedBlob) -> io::Result<()> {
-        todo!()
+        fs::create_dir_all(&self.dir)?;
+        let path = blob.blob().local_path(&self.dir);
+        // A staged file is linked into place where the filesystem allows
+        // (no copy, and the staged file stays for the integrity check), and
+        // copied otherwise.
+        if let Some(staged) = blob.path() {
+            let tmp = self.dir.join(unique_name(&format!(".{}.tmp", blob.blob())));
+            if fs::hard_link(staged, &tmp).is_ok() {
+                return fs::rename(&tmp, &path).inspect_err(|_| {
+                    let _ = fs::remove_file(&tmp);
+                });
+            }
+        }
+        write_atomically(&path, |file| {
+            let mut out = io::BufWriter::with_capacity(1 << 16, file);
+            io::copy(&mut blob.open()?, &mut out)?;
+            out.flush()
+        })
     }
 
     fn withdraw(&self, blob: &Blob) -> io::Result<()> {
-        todo!()
+        match fs::remove_file(blob.local_path(&self.dir)) {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -220,7 +312,7 @@ impl FilesystemAnnouncer {
 }
 
 impl Announcer for FilesystemAnnouncer {
-    fn announce(&self, version: i64, metadata: &BTreeMap<String, String>) -> io::Result<()> {
+    fn announce(&self, version: i64, _metadata: &BTreeMap<String, String>) -> io::Result<()> {
         crate::blob::write_announcement(&self.dir, version)
     }
 }
@@ -248,9 +340,56 @@ impl BlobStager for FilesystemBlobStager {
     fn stage(
         &self,
         blob: Blob,
-        write: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>,
+        write: &mut dyn FnMut(&mut (dyn Write + Send)) -> io::Result<()>,
     ) -> io::Result<Box<dyn StagedBlob>> {
-        todo!()
+        fs::create_dir_all(&self.dir)?;
+        let path = self.dir.join(unique_name(&blob.to_string()));
+        let mut staged = StagedFile {
+            blob,
+            path,
+            size: 0,
+        };
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staged.path)?;
+        let mut out = io::BufWriter::with_capacity(1 << 16, file);
+        write(&mut out)?;
+        let file = out.into_inner().map_err(io::IntoInnerError::into_error)?;
+        // On error, dropping `staged` removes the file.
+        staged.size = file.metadata()?.len();
+        Ok(Box::new(staged))
+    }
+}
+
+/// A blob staged in a file, removed when dropped.
+struct StagedFile {
+    blob: Blob,
+    path: PathBuf,
+    size: u64,
+}
+
+impl StagedBlob for StagedFile {
+    fn blob(&self) -> Blob {
+        self.blob
+    }
+
+    fn size(&self) -> u64 {
+        self.size
+    }
+
+    fn open(&self) -> io::Result<Box<dyn Read + Send + '_>> {
+        Ok(Box::new(fs::File::open(&self.path)?))
+    }
+
+    fn path(&self) -> Option<&Path> {
+        Some(&self.path)
+    }
+}
+
+impl Drop for StagedFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
     }
 }
 
@@ -264,9 +403,34 @@ impl BlobStager for InMemoryBlobStager {
     fn stage(
         &self,
         blob: Blob,
-        write: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>,
+        write: &mut dyn FnMut(&mut (dyn Write + Send)) -> io::Result<()>,
     ) -> io::Result<Box<dyn StagedBlob>> {
-        todo!()
+        let mut data = Vec::new();
+        write(&mut data)?;
+        Ok(Box::new(StagedBytes {
+            blob,
+            data: Arc::from(data),
+        }))
+    }
+}
+
+/// A blob staged in memory.
+struct StagedBytes {
+    blob: Blob,
+    data: Arc<[u8]>,
+}
+
+impl StagedBlob for StagedBytes {
+    fn blob(&self) -> Blob {
+        self.blob
+    }
+
+    fn size(&self) -> u64 {
+        self.data.len() as u64
+    }
+
+    fn open(&self) -> io::Result<Box<dyn Read + Send + '_>> {
+        Ok(Box::new(&self.data[..]))
     }
 }
 
@@ -288,7 +452,7 @@ impl BlobStager for InMemoryBlobStager {
 /// ```
 #[derive(Clone, Default)]
 pub struct InMemoryPublisher {
-    blobs: Arc<std::sync::RwLock<BTreeMap<String, Arc<[u8]>>>>,
+    blobs: Arc<RwLock<BTreeMap<String, Arc<[u8]>>>>,
 }
 
 impl InMemoryPublisher {
@@ -300,23 +464,50 @@ impl InMemoryPublisher {
     /// The bytes of `blob`, as published (compressed), if the store holds
     /// it.
     pub fn get(&self, blob: &Blob) -> Option<Arc<[u8]>> {
-        todo!()
+        read_lock(&self.blobs).get(&blob.to_string()).cloned()
     }
 
     /// The blobs the store holds, in name order.
     pub fn blobs(&self) -> Vec<Blob> {
-        todo!()
+        read_lock(&self.blobs)
+            .keys()
+            .filter_map(|name| Blob::from_local_name(name))
+            .collect()
     }
+
+    /// The blobs of `kind` that apply to `from`.
+    fn deltas_from(&self, reverse: bool, from: i64) -> Vec<Blob> {
+        self.blobs()
+            .into_iter()
+            .filter(|b| match *b {
+                Blob::Delta { from: f, .. } => !reverse && f == from,
+                Blob::ReverseDelta { from: f, .. } => reverse && f == from,
+                _ => false,
+            })
+            .collect()
+    }
+}
+
+fn read_lock<T>(lock: &RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn write_lock<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
+    lock.write().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Publisher for InMemoryPublisher {
     fn publish(&self, blob: &dyn StagedBlob) -> io::Result<()> {
-        todo!()
+        let mut data = Vec::with_capacity(usize::try_from(blob.size()).unwrap_or(0));
+        blob.open()?.read_to_end(&mut data)?;
+        write_lock(&self.blobs).insert(blob.blob().to_string(), Arc::from(data));
+        Ok(())
     }
 
     /// Removes the blob: the store withdraws, as Go's does.
     fn withdraw(&self, blob: &Blob) -> io::Result<()> {
-        todo!()
+        write_lock(&self.blobs).remove(&blob.to_string());
+        Ok(())
     }
 }
 
@@ -324,11 +515,18 @@ impl Publisher for InMemoryPublisher {
 /// version with [`choose_delta`](crate::consumer::choose_delta).
 impl BlobRetriever for InMemoryPublisher {
     fn snapshot(&self, desired_version: i64) -> io::Result<Option<Blob>> {
-        todo!()
+        Ok(self
+            .blobs()
+            .into_iter()
+            .filter(|b| matches!(*b, Blob::Snapshot { version } if version <= desired_version))
+            .max_by_key(|b| b.to_version()))
     }
 
     fn delta(&self, current_version: i64, desired_version: i64) -> io::Result<Option<Blob>> {
-        todo!()
+        Ok(choose_delta(
+            &self.deltas_from(false, current_version),
+            desired_version,
+        ))
     }
 
     fn reverse_delta(
@@ -336,17 +534,28 @@ impl BlobRetriever for InMemoryPublisher {
         current_version: i64,
         desired_version: i64,
     ) -> io::Result<Option<Blob>> {
-        todo!()
+        Ok(choose_delta(
+            &self.deltas_from(true, current_version),
+            desired_version,
+        ))
     }
 
     fn open(&self, blob: &Blob) -> io::Result<Box<dyn Read + Send>> {
-        todo!()
+        match self.get(blob) {
+            Some(data) => Ok(Box::new(io::Cursor::new(data))),
+            None => Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("the store holds no {blob}"),
+            )),
+        }
     }
 }
 
 impl fmt::Debug for InMemoryPublisher {
     /// The blobs held.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        f.debug_struct("InMemoryPublisher")
+            .field("blobs", &self.blobs())
+            .finish()
     }
 }

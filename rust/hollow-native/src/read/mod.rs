@@ -165,6 +165,7 @@ mod string;
 pub(crate) mod tests;
 
 pub use changes::{StateChanges, TypeChanges};
+pub(crate) use collection::CollShard;
 pub use collection::{
     ListIter, ListRecord, ListState, MapIter, MapRecord, MapState, SetIter, SetRecord, SetState,
 };

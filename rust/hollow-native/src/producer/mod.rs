@@ -7,8 +7,11 @@
 //! the version to consumers. An [`IncrementalProducer`] does the same from
 //! changes keyed by primary key rather than complete states.
 //!
-//! **API draft.** The items of this module are declared and documented but
-//! not implemented yet: their bodies panic with `todo!()`.
+//! What needs the typed layer ([`Producer::initialize_data_model_for`],
+//! [`Mutations::add_or_modify`](crate::write::Mutations::add_or_modify) and
+//! the other mutations of mapped values, and
+//! [`validation::ObjectModificationValidator`]) panics with `todo!()` until
+//! [`crate::model`] is built.
 //!
 //! # Starting points
 //!
@@ -123,21 +126,12 @@
 //! | `HollowProducerMetrics`, `withMetricsCollector` | [`Metrics`], [`MetricsCollector`] |
 //! | `VetoableListener`, `CycleSkipReason`, `SingleProducerEnforcer` | not ported: validators veto; one producer per namespace |
 
-// The bodies of this module are `todo!()` until the producer is built:
-// parameters and private fields are unused until then. This allowance goes
-// away when the bodies arrive.
-#![allow(
-    unused_variables,
-    dead_code,
-    clippy::needless_pass_by_value,
-    clippy::new_without_default
-)]
-
 mod cycle;
 mod error;
 mod incremental;
 mod listener;
 mod publish;
+mod run;
 pub mod validation;
 
 pub use cycle::{
@@ -178,7 +172,10 @@ pub mod header_tags {
 }
 
 #[cfg(test)]
-mod tests {
+mod tests;
+
+#[cfg(test)]
+mod send_sync {
     use super::*;
 
     /// The producer and everything it holds or hands out is `Send + Sync`,

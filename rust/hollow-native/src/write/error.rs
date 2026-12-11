@@ -134,6 +134,18 @@ pub enum Error {
         /// What does not fit.
         reason: String,
     },
+    /// A record built for a mutation
+    /// ([`Mutations::add_or_modify_with`](super::Mutations::add_or_modify_with))
+    /// refers to an ordinal that is not a record of the referenced type
+    /// added before it through the mutation's writer, or the ordinal its
+    /// builder returned names no record: a mutation carries every record it
+    /// refers to.
+    MutationReference {
+        /// The type whose record was being added.
+        type_name: String,
+        /// The ordinal given.
+        ordinal: Ordinal,
+    },
     /// A type handle, a writer or a set of mutations of another write state
     /// was given.
     ForeignHandle,
@@ -217,6 +229,10 @@ impl fmt::Display for Error {
             Error::KeyMismatch { type_name, reason } => {
                 write!(f, "key of {type_name}: {reason}")
             }
+            Error::MutationReference { type_name, ordinal } => write!(
+                f,
+                "record of {type_name} for a mutation: ordinal {ordinal} is not a record added before through the mutation's writer"
+            ),
             Error::ForeignHandle => {
                 f.write_str("a type handle, writer or mutations of another write state")
             }

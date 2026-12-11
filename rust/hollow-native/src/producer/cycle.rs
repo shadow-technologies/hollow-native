@@ -4,11 +4,13 @@
 
 use std::error;
 use std::fmt;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
+use super::run::{Listeners, PopulateArgs};
 use super::validation::Validator;
 use super::{
-    Announcer, BlobStager, Error, IncrementalProducer, Listener, Publisher, VersionMinter,
+    Announcer, BlobStager, Error, FilesystemBlobStager, IncrementalProducer, Listener, Publisher,
+    VersionMinter, VersionMinterWithCounter,
 };
 use crate::blob::Compressor;
 use crate::consumer::BlobRetriever;
@@ -16,6 +18,9 @@ use crate::model::HollowType;
 use crate::read::ReadState;
 use crate::schema::Schema;
 use crate::write::{CompactionConfig, WriteState, Writer};
+
+/// The default target shard size, as Java's producer's.
+const DEFAULT_TARGET_MAX_TYPE_SHARD_SIZE: u64 = 16 << 20;
 
 /// Turns a source of truth into published Hollow states, cycle after cycle:
 /// Java's `HollowProducer`.
@@ -39,17 +44,61 @@ pub struct Producer {
     inner: ProducerInner,
 }
 
-/// The write state, the read state of the last announced version (and of
-/// the cycle in progress), the configuration, the listeners and validators,
-/// the delta chain's counters and the metrics. Designed by the
-/// implementation.
-struct ProducerInner {}
+/// The write state, the read state of the last announced version, the
+/// configuration, the listeners and validators, the delta chain's counters
+/// and the metrics.
+pub(super) struct ProducerInner {
+    pub(super) state: WriteState,
+    pub(super) config: Config,
+    pub(super) listeners: Listeners,
+    /// The version and read state of the last announced (or restored)
+    /// state.
+    pub(super) current: Option<(i64, ReadState)>,
+    /// Cycles until the next snapshot is published: Java's
+    /// `numStatesUntilNextSnapshot`.
+    pub(super) states_until_snapshot: i64,
+    /// Set while a cycle runs: a cycle interrupted by a panic leaves it set,
+    /// and the next cycle then discards what the interrupted one added.
+    pub(super) in_cycle: bool,
+    pub(super) metrics: Metrics,
+}
+
+/// What a producer is configured with, apart from its listeners.
+pub(super) struct Config {
+    pub(super) publisher: Box<dyn Publisher>,
+    pub(super) announcer: Option<Box<dyn Announcer>>,
+    pub(super) stager: Box<dyn BlobStager>,
+    /// `None` stores blobs as they are.
+    pub(super) compressor: Option<Box<dyn Compressor>>,
+    pub(super) minter: Box<dyn VersionMinter>,
+    pub(super) skip_validation: Option<Box<dyn Fn() -> bool + Send + Sync>>,
+    pub(super) collector: Option<Box<dyn MetricsCollector>>,
+    pub(super) num_states_between_snapshots: u32,
+    pub(super) integrity_check: bool,
+}
 
 impl Producer {
     /// Starts configuring a producer that publishes through `publisher`
     /// (Java's `HollowProducer.withPublisher`).
     pub fn builder(publisher: impl Publisher + 'static) -> ProducerBuilder {
-        todo!()
+        ProducerBuilder {
+            inner: BuilderInner {
+                config: Config {
+                    publisher: Box::new(publisher),
+                    announcer: None,
+                    stager: Box::new(FilesystemBlobStager::new(std::env::temp_dir())),
+                    compressor: None,
+                    minter: Box::new(VersionMinterWithCounter),
+                    skip_validation: None,
+                    collector: None,
+                    num_states_between_snapshots: 0,
+                    integrity_check: true,
+                },
+                listeners: Listeners::default(),
+                target_max_type_shard_size: DEFAULT_TARGET_MAX_TYPE_SHARD_SIZE,
+                type_resharding: false,
+            },
+        }
     }
 
     /// Registers the data model from schemas (Java's
@@ -64,7 +113,15 @@ impl Producer {
     /// [`Error::Write`] with a [`SchemaConflict`](crate::write::Error::SchemaConflict)
     /// when a type is already registered with another schema.
     pub fn initialize_data_model(&mut self, schemas: &[Schema]) -> Result<(), Error> {
-        todo!()
+        let start = Instant::now();
+        for schema in schemas {
+            self.inner.state.add_type(schema.clone())?;
+        }
+        let elapsed = start.elapsed();
+        self.inner
+            .listeners
+            .each(|l| l.data_model_initialized(elapsed));
+        Ok(())
     }
 
     /// Registers the data model a Rust type maps to (Java's
@@ -77,7 +134,13 @@ impl Producer {
     /// error when `T`'s mapping is not valid, and as
     /// [`initialize_data_model`](Producer::initialize_data_model).
     pub fn initialize_data_model_for<T: HollowType>(&mut self) -> Result<(), Error> {
-        todo!()
+        let start = Instant::now();
+        self.inner.state.register::<T>()?;
+        let elapsed = start.elapsed();
+        self.inner
+            .listeners
+            .each(|l| l.data_model_initialized(elapsed));
+        Ok(())
     }
 
     /// Restores the producer to `version`, loaded from the blob store
@@ -104,7 +167,12 @@ impl Producer {
     ///
     /// Either way the producer is unchanged.
     pub fn restore(&mut self, version: i64, retriever: &dyn BlobRetriever) -> Result<(), Error> {
-        todo!()
+        self.inner.restore(version, |inner| {
+            if inner.state.schemas().is_empty() {
+                return Err((Error::NoDataModel, None));
+            }
+            super::run::load_version(retriever, inner.config.compressor.as_deref(), version)
+        })
     }
 
     /// Restores the producer to `state`, already loaded (a consumer's
@@ -117,7 +185,12 @@ impl Producer {
     /// [`Error::NoDataModel`], and [`Error::Write`] when the state cannot
     /// be restored (see [`WriteState::restore_from`]).
     pub fn restore_from_state(&mut self, version: i64, state: &ReadState) -> Result<(), Error> {
-        todo!()
+        self.inner.restore(version, |inner| {
+            if inner.state.schemas().is_empty() {
+                return Err((Error::NoDataModel, None));
+            }
+            Ok(state.clone())
+        })
     }
 
     /// Runs one cycle: mints a version, has `populate` add the complete new
@@ -149,7 +222,23 @@ impl Producer {
         F: FnOnce(&Cycle<'_>) -> Result<(), E>,
         E: Into<Box<dyn error::Error + Send + Sync>>,
     {
-        todo!()
+        let mut populate = Some(populate);
+        self.inner.run_cycle(&mut |args: PopulateArgs<'_>| {
+            let populate = populate
+                .take()
+                .ok_or(Error::Config("a cycle populated twice"))?;
+            let cycle = Cycle {
+                state: args.state,
+                version: args.version,
+                prior: args.prior,
+            };
+            populate(&cycle).map_err(|err| Error::Populate(err.into()))
+        })
+    }
+
+    /// The producer's state, for the incremental producer.
+    pub(super) fn inner_mut(&mut self) -> &mut ProducerInner {
+        &mut self.inner
     }
 
     /// Runs a cycle that publishes the last announced state compacted (Java's
@@ -168,20 +257,38 @@ impl Producer {
         &mut self,
         config: &CompactionConfig,
     ) -> Result<Option<i64>, Error> {
-        todo!()
+        let inner = &mut self.inner;
+        let Some((_, prior)) = inner.current.clone() else {
+            return Ok(None);
+        };
+        if inner.in_cycle {
+            inner.state.reset_to_last_prepare_for_next_cycle();
+            inner.in_cycle = false;
+        }
+        // The write state still holds the last cycle as its current state;
+        // compaction plans against the previous one, so the cycle starts
+        // now.
+        inner.state.prepare_for_next_cycle();
+        if !inner.state.needs_compaction(&prior, config) {
+            return Ok(None);
+        }
+        inner.run_cycle(&mut |args: PopulateArgs<'_>| {
+            args.state.compact(&prior, config)?;
+            Ok(())
+        })
     }
 
     /// The version of the last announced (or restored) state, `None` before
     /// the first.
     pub fn version(&self) -> Option<i64> {
-        todo!()
+        self.inner.current.as_ref().map(|&(v, _)| v)
     }
 
     /// The read state of the last announced (or restored) version, `None`
     /// before the first: what consumers of that version hold. Cheap to clone
     /// and immutable; a validator or a test reads it like any read state.
     pub fn read_state(&self) -> Option<&ReadState> {
-        todo!()
+        self.inner.current.as_ref().map(|(_, s)| s)
     }
 
     /// The write state cycles populate (Java's `getWriteEngine`): to pin a
@@ -189,20 +296,20 @@ impl Producer {
     /// ([`WriteState::add_type_with_shards`]), or set header tags. Cycle-level
     /// operations are the producer's own.
     pub fn write_state(&self) -> &WriteState {
-        todo!()
+        &self.inner.state
     }
 
     /// The producer's running metrics (Java's `getMetrics`), as the metrics
     /// collector last received them.
     pub fn metrics(&self) -> Metrics {
-        todo!()
+        self.inner.metrics.clone()
     }
 
     /// Registers a listener, told of every stage from now on, after the
     /// listeners registered before it (Java's `addListener`). Returns the id
     /// that removes it.
     pub fn add_listener(&mut self, listener: impl Listener + 'static) -> ListenerId {
-        todo!()
+        self.inner.listeners.add_listener(Box::new(listener))
     }
 
     /// Registers a validator, run in every cycle from the next one on, after
@@ -211,20 +318,42 @@ impl Producer {
     /// ([`Validator::listener`]) is told of every stage too. Returns the id
     /// that removes it.
     pub fn add_validator(&mut self, validator: impl Validator + 'static) -> ListenerId {
-        todo!()
+        self.inner.listeners.add_validator(Box::new(validator))
     }
 
     /// Unregisters the listener or validator `id` names (Java's
     /// `removeListener`). Returns whether it was registered.
     pub fn remove_listener(&mut self, id: ListenerId) -> bool {
-        todo!()
+        self.inner.listeners.remove(id)
     }
 }
 
 impl fmt::Debug for Producer {
     /// The version, the configuration and the write state's summary.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        let inner = &self.inner;
+        f.debug_struct("Producer")
+            .field("version", &self.version())
+            .field("config", &inner.config)
+            .field("listeners", &inner.listeners.len())
+            .field("state", &inner.state)
+            .finish()
+    }
+}
+
+impl fmt::Debug for Config {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Config")
+            .field("announcer", &self.announcer.is_some())
+            .field("compressor", &self.compressor.is_some())
+            .field("skip_validation", &self.skip_validation.is_some())
+            .field("metrics_collector", &self.collector.is_some())
+            .field(
+                "num_states_between_snapshots",
+                &self.num_states_between_snapshots,
+            )
+            .field("integrity_check", &self.integrity_check)
+            .finish_non_exhaustive()
     }
 }
 
@@ -258,45 +387,56 @@ pub struct ProducerBuilder {
     inner: BuilderInner,
 }
 
-/// The configuration collected so far. Designed by the implementation.
-struct BuilderInner {}
+/// The configuration collected so far.
+struct BuilderInner {
+    config: Config,
+    listeners: Listeners,
+    target_max_type_shard_size: u64,
+    type_resharding: bool,
+}
 
 impl ProducerBuilder {
     /// Announces each version through `announcer` once it is validated.
     /// Without one, versions are published but never announced, and
     /// consumers find them only by asking the blob store for the newest.
-    pub fn announcer(self, announcer: impl Announcer + 'static) -> ProducerBuilder {
-        todo!()
+    pub fn announcer(mut self, announcer: impl Announcer + 'static) -> ProducerBuilder {
+        self.inner.config.announcer = Some(Box::new(announcer));
+        self
     }
 
     /// Registers a listener for the producer's whole life.
-    pub fn listener(self, listener: impl Listener + 'static) -> ProducerBuilder {
-        todo!()
+    pub fn listener(mut self, listener: impl Listener + 'static) -> ProducerBuilder {
+        self.inner.listeners.add_listener(Box::new(listener));
+        self
     }
 
     /// Registers a validator for the producer's whole life.
-    pub fn validator(self, validator: impl Validator + 'static) -> ProducerBuilder {
-        todo!()
+    pub fn validator(mut self, validator: impl Validator + 'static) -> ProducerBuilder {
+        self.inner.listeners.add_validator(Box::new(validator));
+        self
     }
 
     /// Stages blobs through `stager` instead of the default, a
     /// [`FilesystemBlobStager`](super::FilesystemBlobStager) in
     /// [`std::env::temp_dir`].
-    pub fn blob_stager(self, stager: impl BlobStager + 'static) -> ProducerBuilder {
-        todo!()
+    pub fn blob_stager(mut self, stager: impl BlobStager + 'static) -> ProducerBuilder {
+        self.inner.config.stager = Box::new(stager);
+        self
     }
 
     /// Compresses every blob with `compressor`, and decompresses the blobs
     /// it reads back and restores from. Consumers need the same one. The
     /// default stores blobs as they are.
-    pub fn compressor(self, compressor: impl Compressor + 'static) -> ProducerBuilder {
-        todo!()
+    pub fn compressor(mut self, compressor: impl Compressor + 'static) -> ProducerBuilder {
+        self.inner.config.compressor = Some(Box::new(compressor));
+        self
     }
 
     /// Mints versions with `minter` instead of the default
     /// [`VersionMinterWithCounter`](super::VersionMinterWithCounter).
-    pub fn version_minter(self, minter: impl VersionMinter + 'static) -> ProducerBuilder {
-        todo!()
+    pub fn version_minter(mut self, minter: impl VersionMinter + 'static) -> ProducerBuilder {
+        self.inner.config.minter = Box::new(minter);
+        self
     }
 
     /// Publishes a snapshot every `states + 1` states of a delta chain (and
@@ -304,23 +444,26 @@ impl ProducerBuilder {
     /// others. The default, `0`, publishes a snapshot for every state, as
     /// Java's does. A consumer that starts between two snapshots loads the
     /// one before the announced version and follows the deltas from there.
-    pub fn num_states_between_snapshots(self, states: u32) -> ProducerBuilder {
-        todo!()
+    pub fn num_states_between_snapshots(mut self, states: u32) -> ProducerBuilder {
+        self.inner.config.num_states_between_snapshots = states;
+        self
     }
 
     /// Sets the size each shard of a type should stay under: 16 MiB by
     /// default, as in Java (see
     /// [`WriteState::set_target_max_type_shard_size`]).
-    pub fn target_max_type_shard_size(self, bytes: u64) -> ProducerBuilder {
-        todo!()
+    pub fn target_max_type_shard_size(mut self, bytes: u64) -> ProducerBuilder {
+        self.inner.target_max_type_shard_size = bytes;
+        self
     }
 
     /// Lets each cycle double or halve a type's shard count to keep its
     /// shards near the target size (Java's `withTypeResharding`,
     /// experimental; see [`WriteState::set_type_resharding`]). It requires
     /// the integrity check.
-    pub fn type_resharding(self, allow: bool) -> ProducerBuilder {
-        todo!()
+    pub fn type_resharding(mut self, allow: bool) -> ProducerBuilder {
+        self.inner.type_resharding = allow;
+        self
     }
 
     /// Turns the integrity check on (the default) or off (Java's
@@ -328,8 +471,9 @@ impl ProducerBuilder {
     /// state back from its snapshot (or the previous state with the delta
     /// applied, when no snapshot is due), applies the reverse delta, and
     /// compares checksums ([`ReadState::checksum_with_common_schemas`]).
-    pub fn integrity_check(self, enabled: bool) -> ProducerBuilder {
-        todo!()
+    pub fn integrity_check(mut self, enabled: bool) -> ProducerBuilder {
+        self.inner.config.integrity_check = enabled;
+        self
     }
 
     /// Consults `skip` at the start of every cycle's validation: when it
@@ -337,16 +481,21 @@ impl ProducerBuilder {
     /// that cycle (Java's `withSkipValidation`): an operational switch to
     /// publish an intended large change.
     pub fn skip_validation(
-        self,
+        mut self,
         skip: impl Fn() -> bool + Send + Sync + 'static,
     ) -> ProducerBuilder {
-        todo!()
+        self.inner.config.skip_validation = Some(Box::new(skip));
+        self
     }
 
     /// Passes the producer's [`Metrics`] to `collector` after every cycle
     /// (Java's `withMetricsCollector`).
-    pub fn metrics_collector(self, collector: impl MetricsCollector + 'static) -> ProducerBuilder {
-        todo!()
+    pub fn metrics_collector(
+        mut self,
+        collector: impl MetricsCollector + 'static,
+    ) -> ProducerBuilder {
+        self.inner.config.collector = Some(Box::new(collector));
+        self
     }
 
     /// The producer, with an empty data model and no state.
@@ -355,7 +504,31 @@ impl ProducerBuilder {
     ///
     /// [`Error::Config`] for type resharding without the integrity check.
     pub fn build(self) -> Result<Producer, Error> {
-        todo!()
+        let BuilderInner {
+            config,
+            listeners,
+            target_max_type_shard_size,
+            type_resharding,
+        } = self.inner;
+        if type_resharding && !config.integrity_check {
+            return Err(Error::Config(
+                "type resharding requires the integrity check",
+            ));
+        }
+        let mut state = WriteState::new();
+        state.set_target_max_type_shard_size(target_max_type_shard_size);
+        state.set_type_resharding(type_resharding);
+        Ok(Producer {
+            inner: ProducerInner {
+                state,
+                config,
+                listeners,
+                current: None,
+                states_until_snapshot: 0,
+                in_cycle: false,
+                metrics: Metrics::default(),
+            },
+        })
     }
 
     /// An incremental producer with this configuration (Java's
@@ -365,14 +538,23 @@ impl ProducerBuilder {
     ///
     /// As [`build`](ProducerBuilder::build).
     pub fn build_incremental(self) -> Result<IncrementalProducer, Error> {
-        todo!()
+        self.build().map(IncrementalProducer::new)
     }
 }
 
 impl fmt::Debug for ProducerBuilder {
     /// The configuration, without the trait objects' contents.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        let inner = &self.inner;
+        f.debug_struct("ProducerBuilder")
+            .field("config", &inner.config)
+            .field("listeners", &inner.listeners.len())
+            .field(
+                "target_max_type_shard_size",
+                &inner.target_max_type_shard_size,
+            )
+            .field("type_resharding", &inner.type_resharding)
+            .finish()
     }
 }
 
@@ -470,7 +652,7 @@ pub struct ProducedState<'a> {
 /// Identifies a listener or validator registered with
 /// [`Producer::add_listener`] or [`Producer::add_validator`], to remove it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ListenerId(u64);
+pub struct ListenerId(pub(super) u64);
 
 /// A producer's running metrics: Java's `HollowProducerMetrics`, without
 /// its JVM heap figures.

@@ -1,0 +1,246 @@
+# Scenarios run by Java's validators (ValidatorProbe.java.txt) and by
+# probe_test.go. Commands:
+#   new <kind> [threshold]  a producer with the kind's validator and a
+#                           toggle validator; kinds: ddd, ddd-inc, ddd-name,
+#                           ddd-missing, variance, modification, min,
+#                           min-missing, percent <removed> <added> <updated>
+#                           (- for none), percent-null, percent-nokey,
+#                           percent-missing, and with nullable keys (data
+#                           model declared up front): ddd-null, ddd-null-name,
+#                           ddd-null-ref, nullpk-single, nullpk-multi,
+#                           nullpk-nested, nullpk-nokey, nullpk-missing,
+#                           modification-null
+#   reuse                   a new producer with the same validators
+#   init                    initialize the data model
+#   incremental on|off      the incremental flag of the ddd kinds
+#   other fail|pass        the toggle validator
+#   threshold <f>|null      the variance allowance (min: the record count)
+#   restore <version>       restore the published version
+#   cycle <record>...       run a cycle: id:name (ddd, min, nullable keys,
+#                           ~ for null), id:name:desc (variance, percent),
+#                           or a nested id (NestedKey: ~ for a null id, -
+#                           for a null nested record)
+#   range <from> <to>       run a cycle of the records with ids from..to,
+#                           named r<id> (and an empty desc)
+#   nulls <n>               run a cycle of n records with a null id, named
+#                           n0, n1, ...
+#
+# missing schema
+new ddd-missing
+cycle 1:hello
+# many duplicates of one key
+new ddd-inc
+cycle 1:a 1:b 1:c 1:d 1:e 1:f 1:g 1:h 1:i 1:j 1:k 1:l
+# new vs existing
+new ddd-inc
+cycle 1:A 2:B 3:C
+cycle 1:A 2:B 2:B_dup 3:C
+# new vs new
+new ddd-inc
+cycle 1:A
+cycle 1:A 5:E 5:E_dup
+# no new ordinals, modified record
+new ddd-inc
+cycle 1:A 2:B
+cycle 1:A 2:B
+cycle 1:A 2:B_modified
+# snapshot with duplicates
+new ddd-inc
+cycle 1:A 1:A_dup 2:B
+# after a failed validation
+new ddd-inc
+cycle 1:A 2:B
+cycle 1:A 2:B 2:B_dup
+cycle 1:A 2:B 3:C
+# restore to an older version
+new ddd-inc
+init
+cycle 1:A 2:B
+cycle 1:A 2:B 3:C
+restore 1
+cycle 1:A 2:B 2:B_dup
+cycle 1:A 2:B 4:D
+cycle 1:A 2:B 4:D 5:E 5:E_dup
+# full scan
+new ddd
+cycle 1:A 2:B
+cycle 1:A 2:B 2:B_dup
+# incremental off, then on again
+new ddd-inc
+incremental off
+cycle 1:A 2:B
+cycle 1:A 2:B 2:B_dup
+incremental on
+cycle 1:A 2:B 3:C
+cycle 1:A 2:B 3:C 4:D
+cycle 1:A 2:B 3:C 4:D 5:E 5:E_dup
+# ordinal reuse
+new ddd-inc
+cycle 1:A 2:B
+cycle 1:A_v2 2:B
+cycle 1:A_v3 2:B 3:C
+cycle 1:A_v4 2:B 2:B_dup
+# another validator fails a delta cycle
+new ddd-inc
+cycle 1:A 2:B
+cycle 1:A 2:B 3:C
+other fail
+cycle 1:A 2:B 3:C 4:D
+other pass
+cycle 1:A 2:B 3:C 4:D
+# another validator fails a baseline cycle
+new ddd-inc
+cycle 1:A 2:B
+incremental off
+cycle 1:A 2:B 3:C
+incremental on
+other fail
+cycle 1:A 2:B 3:C 4:D
+other pass
+cycle 1:A 2:B 3:C 4:D
+cycle 1:A 2:B 3:C 4:D 4:D_dup
+# a validator reused by a new producer
+new ddd-inc
+cycle 1:A 2:B
+cycle 1:A 2:B 3:C
+reuse
+cycle 1:A 1:A_dup
+# a key of another field
+new ddd-name
+cycle 1:A 2:B
+cycle 1:A 2:B 3:A
+# variance
+new variance 1
+cycle 1:Brad:x 1:Angelina:y
+cycle 1:Brad:x 2:Angelina:y 3:a:y 4:b:y 5:c:y 6:d:y 7:e:y
+new variance 1
+cycle 1:Brad:x 1:Angelina:y
+cycle 1:Brad:x 1:Angelina:y 1:Bruce:y
+new variance 50
+cycle 1:Brad:x 1:Angelina:y
+cycle 1:Brad:x 2:Angelina:y 7:Bruce:y
+new variance 33.333332
+cycle 1:a: 2:b: 3:c:
+cycle 1:a: 2:b: 3:c: 4:d:
+cycle 1:a: 2:b: 3:c: 4:d: 5:e: 6:f: 7:g: 8:h:
+threshold 12.5
+cycle 1:a: 2:b: 3:c: 4:d: 5:e: 6:f: 7:g: 8:h: 9:i:
+threshold null
+cycle 1:a: 2:b: 3:c: 4:d: 5:e: 6:f: 7:g: 8:h: 9:i: 10:j:
+threshold 0
+cycle 1:a: 2:b: 3:c: 4:d: 5:e: 6:f: 7:g: 8:h: 9:i: 10:j:
+cycle 1:a: 2:b: 3:c: 4:d: 5:e: 6:f: 7:g: 8:h: 9:i:x 10:j:
+cycle
+cycle 1:a:
+# percentages rounded half up as Java's String.format does
+new variance 1
+range 1 800
+range 1 801
+range 1 799
+# several duplicate keys in a delta
+new ddd-inc
+range 1 50
+cycle 1:a 2:b 3:c 3:c2 4:d 4:d2 30:x 31:y 9:z
+cycle 1:r1 1:a 2:r2 2:b 5:r5 5:e 7:r7 7:x 7:y 11:p 11:q 12:p 12:q 13:p 13:q 14:p 14:q 15:p 15:q 16:p 16:q 17:p 17:q 18:p 18:q
+# object modification
+new modification
+cycle 1:fo:bar
+cycle 1:fo:bar 2:fo:baz
+cycle 1:fo:bar
+cycle 1:fo:bars
+cycle 1:fo:bar 2:fo:baz
+cycle 1:fo:barn 2:fo:ba
+cycle 1:fo:barn 2:fo:bazzz 3:x:y
+# minimum record count
+new min 3
+cycle 1:a 2:b 3:c
+cycle 1:a 2:b
+threshold 2
+cycle 1:a 2:b
+threshold -1
+cycle 1:a 2:b 3:c
+threshold null
+cycle 1:a 2:b 3:c
+threshold 536870913
+cycle 1:a 2:b 3:c
+threshold 536870912
+cycle 1:a
+threshold 0
+cycle
+new min-missing
+cycle 1:a
+# null primary key fields (records id:name, ~ for null)
+new nullpk-single
+cycle 1:a
+cycle 1:a ~:b
+cycle 1:a ~:b ~:c 5:d
+# null keys listed in Java's HashMap order: ordinal 17 before 3
+new nullpk-single
+cycle 0:a 1:a 2:a ~:x 4:a 5:a 6:a 7:a 8:a 9:a 10:a 11:a 12:a 13:a 14:a 15:a 16:a ~:y
+nulls 150
+new nullpk-multi
+cycle 1:a
+cycle 1:a 1:~ ~:b ~:~
+# NestedKey records: nested id, ~ for a null id, - for no nested record
+new nullpk-nested
+cycle 1 2
+cycle 1 ~
+cycle 1 -
+new nullpk-nokey
+cycle 1
+new nullpk-missing
+cycle 1:a
+# record count percent change: new percent <removed> <added> <updated>
+new percent - 0.5 -
+cycle 0:a:aa 1:a:aa 2:a:aa 3:a:aa 4:a:aa
+cycle 0:a:aa 1:a:aa 2:a:aa 3:a:aa 4:a:aa 0:0:0 1:1:1
+cycle 0:a:aa 1:a:aa 2:a:aa 3:a:aa 4:a:aa 0:0:0 1:1:1 2:2:2 3:3:3 4:4:4
+new percent 0.5 - -
+cycle 0:a:aa 1:a:aa 2:a:aa 3:a:aa 4:a:aa
+cycle 4:a:aa
+new percent - - 0.5
+cycle 0:a:aa 1:a:aa 2:a:aa 3:a:aa 4:a:aa
+cycle 0:a:bb 1:a:bb 2:a:bb 3:a:bb 4:a:aa
+new percent 0.3 0.5 -
+cycle 0:a:aa 1:a:aa 2:a:aa 3:a:aa 4:a:aa
+cycle 3:a:aa 4:a:aa 0:0:0 1:1:1 2:2:2 3:3:3
+new percent 0.5 0.5 0.5
+cycle 1:a:x 2:b:x 3:c:x
+cycle 1:a:y 2:b:x 4:d:x
+cycle 1:a:y 2:b:x 4:d:x 5:e:x 6:f:x
+# two added records with the key of one removed record
+new percent - - 1
+cycle 1:a:x 2:b:x
+cycle 1:a:y 1:a:z 2:b:x
+new percent-null
+cycle 1:a
+cycle 1:a ~:b
+cycle 1:a 2:b
+new percent-nokey
+cycle 1
+cycle 1 2
+new percent-missing
+cycle 1:a:x
+cycle 1:a:x 2:b:x
+# null keys and duplicate detection
+new ddd-null
+cycle 1:a ~:b
+cycle 1:a ~:b ~:c
+cycle 1:a ~:b ~:c ~:d
+incremental off
+cycle 1:a ~:b ~:c
+new ddd-null
+cycle ~:a ~:b
+new ddd-null-name
+cycle 1:a 2:~
+cycle 1:a 2:~ 3:~
+cycle 1:a 2:~ 3:b
+new ddd-null-ref
+cycle 1:a ~:b
+new ddd-null-ref
+cycle 1:a 2:b
+cycle 1:a 2:b ~:c
+# a modified record with a null key
+new modification-null
+cycle ~:a 1:b
+cycle ~:c 1:b

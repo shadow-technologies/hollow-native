@@ -12,8 +12,13 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use super::blob::{self, BlobKind, TypeJob};
+use super::compact;
+use super::flat::{self, FlatRecord};
 use super::hash_key::KeyHasher;
+use super::mutations::{Change, ChangeKind, KeyEncoder};
+use super::ordinal_map::Full;
 use super::plan::{Plan, TypeKind, shards_for};
+use super::traverse::{self, Graph, ReadGraph, WriteGraph};
 use super::types::{TypeInfo, TypeState, TypeTable};
 use super::{Error, ListType, MapType, Mutations, ObjectType, Ordinal, SetType, Writer, restore};
 use crate::blob::BlobHeader;
@@ -145,7 +150,7 @@ fn mint_tag(previous: i64) -> i64 {
 
 impl StateInner {
     /// The number of registered types.
-    fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize {
         lock(&self.registry).len()
     }
 
@@ -539,9 +544,14 @@ impl WriteState {
     /// Empty mutations of this state's previous state, which
     /// [`apply_mutations`](WriteState::apply_mutations) applies: the
     /// changes of an incremental cycle, keyed by primary key.
-    #[allow(unused_variables, reason = "implemented with the incremental producer")]
     pub fn mutations(&self) -> Mutations {
-        todo!()
+        let inner = &self.inner;
+        let types = inner
+            .types
+            .iter(inner.len())
+            .map(|t| (t.name().to_owned(), t.info.clone()))
+            .collect();
+        Mutations::new(inner.id, types)
     }
 
     /// The number of records of `type_name` in this cycle so far, `None`
@@ -830,21 +840,159 @@ impl WriteState {
     /// [`Error::ForeignHandle`] for mutations of another state,
     /// [`Error::PriorState`] for a `prior` that does not hold the previous
     /// state, [`Error::CycleWritten`].
-    #[allow(unused_variables, reason = "implemented with the incremental producer")]
     pub fn apply_mutations(
         &mut self,
         mutations: Mutations,
         prior: Option<&ReadState>,
     ) -> Result<(), Error> {
-        todo!()
+        if mutations.state_id() != self.inner.id {
+            return Err(Error::ForeignHandle);
+        }
+        if self.inner.closed {
+            return Err(Error::CycleWritten);
+        }
+        let (changes, encoders) = mutations.into_changes();
+        // The types of the records to add that the state lacks (a mapped
+        // type seen first in a mutation) are registered now.
+        for change in &changes {
+            for entry in change.record.iter().flat_map(|r| r.entries()) {
+                self.inner.register(entry.info.schema.clone(), 0)?;
+            }
+        }
+        self.add_all_objects_from_previous_cycle()?;
+        let (remove, found) = self.mutated_records(&changes, &encoders, prior);
+        for (ts, set) in self.inner.types.iter_mut().zip(&remove) {
+            for o in set.iter() {
+                ts.current.remove(o as Ordinal);
+            }
+        }
+        let mut buf = Vec::new();
+        for (change, found) in changes.iter().zip(found) {
+            let Some(flat) = &change.record else {
+                continue;
+            };
+            if change.kind == ChangeKind::AddIfAbsent && found {
+                continue;
+            }
+            self.add_flat(flat, &mut buf)?;
+        }
+        Ok(())
+    }
+
+    /// The records of the previous cycle the changes remove, with what only
+    /// they referenced, per type in registration order; and, per change,
+    /// whether the previous cycle holds its key.
+    fn mutated_records(
+        &mut self,
+        changes: &[Change],
+        encoders: &HashMap<String, std::sync::Arc<KeyEncoder>>,
+        prior: Option<&ReadState>,
+    ) -> (Vec<BitSet>, Vec<bool>) {
+        let mut by_type: HashMap<&str, HashMap<&[u8], usize>> = HashMap::new();
+        for (i, c) in changes.iter().enumerate() {
+            by_type.entry(&c.type_name).or_default().insert(&c.key, i);
+        }
+        let inner = &self.inner;
+        let graph = WriteGraph::new(
+            inner
+                .types
+                .iter(inner.len())
+                .map(|ts| (ts, ts.map.view()))
+                .collect(),
+        );
+        let mut remove = vec![BitSet::new(); graph.len()];
+        let mut found = vec![false; changes.len()];
+        let mut key = Vec::new();
+        for (type_name, keys) in &by_type {
+            let (Some(t), Some(enc)) = (graph.index(type_name), encoders.get(*type_name)) else {
+                continue;
+            };
+            let lookup =
+                |name: &str, o: Ordinal| graph.index(name).and_then(|i| graph.types[i].1.record(o));
+            for ordinal in graph.types[t].0.previous.iter() {
+                key.clear();
+                enc.encode(&mut key, ordinal as Ordinal, &lookup);
+                let Some(&i) = keys.get(&key[..]) else {
+                    continue;
+                };
+                if changes[i].kind == ChangeKind::AddIfAbsent {
+                    found[i] = true;
+                } else {
+                    remove[t].set(ordinal);
+                }
+            }
+        }
+        if remove.iter().all(|s| s.count() == 0) {
+            return (remove, found);
+        }
+        match prior.filter(|p| !self.has_data_model_of(p)) {
+            None => {
+                traverse::add_transitive_matches(&graph, &mut remove);
+                traverse::remove_referenced_outside_closure(&graph, &mut remove);
+            }
+            Some(prior) => {
+                // The data model changed since `prior` was written: what
+                // only the removed records referenced is found in it,
+                // through the types and fields the state no longer has.
+                let read = ReadGraph::new(prior);
+                let mut sets = vec![BitSet::new(); read.len()];
+                for (i, set) in sets.iter_mut().enumerate() {
+                    if let Some(t) = graph.index(read.name(i)) {
+                        *set = remove[t].clone();
+                    }
+                }
+                traverse::add_transitive_matches(&read, &mut sets);
+                traverse::remove_referenced_outside_closure(&read, &mut sets);
+                for (i, set) in sets.into_iter().enumerate() {
+                    if let Some(t) = graph.index(read.name(i)) {
+                        remove[t] = set;
+                    }
+                }
+                // The records of a type `prior` lacks stay marked.
+            }
+        }
+        (remove, found)
+    }
+
+    /// Whether the state has every type of `state`, with the same schema.
+    fn has_data_model_of(&self, state: &ReadState) -> bool {
+        state.types().iter().all(|t| {
+            self.inner
+                .type_named(t.name())
+                .is_some_and(|ts| ts.info.schema == *t.schema())
+        })
+    }
+
+    /// Adds every record of a flat record, the referenced ones first.
+    fn add_flat(&self, flat: &FlatRecord, buf: &mut Vec<u8>) -> Result<Ordinal, Error> {
+        let mut ordinals: Vec<Ordinal> = Vec::with_capacity(flat.entries().len());
+        for (i, entry) in flat.entries().iter().enumerate() {
+            let ts = self.inner.type_named_or_err(entry.info.name())?;
+            buf.clear();
+            flat::remap(
+                &ts.info.schema,
+                &ts.info.kinds,
+                flat.record(i),
+                buf,
+                |_, local| ordinals[local as usize],
+            );
+            match ts.map.assign(buf, &ts.current) {
+                Ok((ordinal, _)) => ordinals.push(ordinal),
+                Err(Full) => {
+                    return Err(Error::TooManyRecords {
+                        type_name: ts.name().to_owned(),
+                    });
+                }
+            }
+        }
+        Ok(ordinals[flat.top()])
     }
 
     /// Whether a type of the previous state is a compaction candidate a
     /// cycle can make progress on (Java's `HollowCompactor.needsCompaction`);
     /// `prior` is the previous state's read state.
-    #[allow(unused_variables, reason = "implemented with compaction")]
     pub fn needs_compaction(&self, prior: &ReadState, config: &CompactionConfig) -> bool {
-        todo!()
+        !compact::plan(&self.inner, prior, config).is_empty()
     }
 
     /// Populates this cycle with the previous state compacted (Java's
@@ -862,9 +1010,11 @@ impl WriteState {
     ///
     /// [`Error::PriorState`] when `prior` does not hold the previous state
     /// or records were added in this cycle, [`Error::CycleWritten`].
-    #[allow(unused_variables, reason = "implemented with compaction")]
     pub fn compact(&mut self, prior: &ReadState, config: &CompactionConfig) -> Result<bool, Error> {
-        todo!()
+        if self.inner.closed {
+            return Err(Error::CycleWritten);
+        }
+        compact::compact(&mut self.inner, prior, config)
     }
 }
 
@@ -874,6 +1024,15 @@ impl WriteState {
     #[cfg_attr(not(test), allow(dead_code, reason = "tests compare thread counts"))]
     pub(crate) fn set_write_threads(&mut self, threads: usize) {
         self.inner.threads = threads;
+    }
+
+    /// The shard count a type was registered with, if it was pinned.
+    pub(crate) fn pinned_shards(&self, type_name: &str) -> Option<u32> {
+        self.inner
+            .type_named(type_name)
+            .filter(|t| t.is_pinned())
+            .map(TypeState::shards)
+            .filter(|&n| n > 0)
     }
 
     /// The state of a type, for tests.

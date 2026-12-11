@@ -12,7 +12,7 @@ pub(super) const VERSION_NONE: i64 = i64::MIN;
 
 /// A plan: a snapshot followed by deltas, or deltas (forward or reverse)
 /// alone; empty when nothing gets closer.
-pub(super) type Plan = Vec<Blob>;
+pub(crate) type Plan = Vec<Blob>;
 
 /// Whether `plan` starts with a snapshot.
 pub(super) fn is_snapshot_plan(plan: &[Blob]) -> bool {
@@ -20,16 +20,16 @@ pub(super) fn is_snapshot_plan(plan: &[Blob]) -> bool {
 }
 
 /// The version `plan` ends at when applied to `current`.
-pub(super) fn destination(plan: &[Blob], current: i64) -> i64 {
+pub(crate) fn destination(plan: &[Blob], current: i64) -> i64 {
     plan.last().map_or(current, |b| b.to_version())
 }
 
 /// Plans with a retriever's lookups, as Java's `HollowUpdatePlanner` does.
-pub(super) struct Planner<'a> {
-    pub(super) retriever: &'a dyn BlobRetriever,
+pub(crate) struct Planner<'a> {
+    pub(crate) retriever: &'a dyn BlobRetriever,
     /// The most deltas of a plan from an existing state.
-    pub(super) max_deltas: usize,
-    pub(super) cancel: &'a CancelToken,
+    pub(crate) max_deltas: usize,
+    pub(crate) cancel: &'a CancelToken,
 }
 
 impl Planner<'_> {
@@ -67,7 +67,7 @@ impl Planner<'_> {
 
     /// The nearest snapshot at or below `desired` and the forward deltas
     /// after it toward `desired`; empty when there is no such snapshot.
-    pub(super) fn snapshot_plan(&self, desired: i64) -> Result<Plan, Error> {
+    pub(crate) fn snapshot_plan(&self, desired: i64) -> Result<Plan, Error> {
         if desired == VERSION_NONE {
             return Ok(Plan::new());
         }

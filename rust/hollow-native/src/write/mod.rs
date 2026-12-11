@@ -12,12 +12,9 @@
 //! are added through, the low-level [`ObjectRecord`] and type handles, and
 //! [`Mutations`].
 //!
-//! Three parts are declared and documented here but built by later work,
-//! and panic with `todo!()` until then: the object mapper's
-//! [`Writer::add`] and [`WriteState::register`] (the typed layer of
-//! [`crate::model`]), [`Mutations`] and [`WriteState::apply_mutations`]
-//! (the incremental producer), and compaction
-//! ([`WriteState::needs_compaction`], [`WriteState::compact`]).
+//! The object mapper's [`Writer::add`] and [`WriteState::register`] (the
+//! typed layer of [`crate::model`]) are declared and documented here but
+//! built by later work, and panic with `todo!()` until then.
 //!
 //! # Hollow concepts
 //!
@@ -172,7 +169,9 @@
 //! finder (deprecated in Java).
 
 mod blob;
+mod compact;
 mod error;
+mod flat;
 mod hash_key;
 mod mutations;
 mod ordinal_map;
@@ -181,6 +180,7 @@ mod populated;
 mod record;
 mod restore;
 mod state;
+mod traverse;
 mod types;
 mod writer;
 

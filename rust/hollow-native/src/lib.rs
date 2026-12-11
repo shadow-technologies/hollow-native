@@ -22,9 +22,11 @@
 //!   follow a state.
 //!
 //! - [`write`](mod@write): the write state, which records are added to from any number
-//!   of threads and which writes snapshots, deltas and reverse deltas. Its
-//!   object mapper, incremental mutations and compaction are not built
-//!   yet: they panic with `todo!()`.
+//!   of threads and which writes snapshots, deltas and reverse deltas,
+//!   applies incremental mutations and compacts. Its object mapper is not
+//!   built yet: it panics with `todo!()`.
+//! - [`producer`]: producer cycles (populate, publish, check, validate,
+//!   announce), the incremental producer, listeners and validators.
 //!
 //! Reading snapshots and writing blobs work. The rest of the consumer side
 //! and the producer side are designed but not built yet: their API is
@@ -33,8 +35,6 @@
 //!
 //! - [`consumer`]: refreshing from a blob store, and publishing each version
 //!   as a bundle of its state and the values attached to it.
-//! - [`producer`]: producer cycles (populate, publish, check, validate,
-//!   announce), the incremental producer, listeners and validators.
 //! - [`model`]: the typed layer that `#[derive(Hollow)]` (crate
 //!   `hollow-native-derive`) implements: Rust types mapped to Hollow types
 //!   with Java's rules, the object mapper, typed handles and indexes.
