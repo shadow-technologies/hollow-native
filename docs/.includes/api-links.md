@@ -114,6 +114,7 @@
 
 [hollow_native::blob]: https://docs.rs/hollow-native/latest/hollow_native/blob/index.html
 [hollow_native::blob::Blob]: https://docs.rs/hollow-native/latest/hollow_native/blob/enum.Blob.html
+[hollow_native::blob::BlobHeader]: https://docs.rs/hollow-native/latest/hollow_native/blob/struct.BlobHeader.html
 [hollow_native::blob::Compressor]: https://docs.rs/hollow-native/latest/hollow_native/blob/trait.Compressor.html
 [hollow_native::codegen]: https://docs.rs/hollow-native/latest/hollow_native/codegen/index.html
 [hollow_native::codegen::generate]: https://docs.rs/hollow-native/latest/hollow_native/codegen/fn.generate.html
@@ -205,6 +206,8 @@
 [hollow_native::producer::validation::from_fn]: https://docs.rs/hollow-native/latest/hollow_native/producer/validation/fn.from_fn.html
 [hollow_native::read]: https://docs.rs/hollow-native/latest/hollow_native/read/index.html
 [hollow_native::read::Column]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.Column.html
+[hollow_native::read::Error::Decode]: https://docs.rs/hollow-native/latest/hollow_native/read/enum.Error.html#variant.Decode
+[hollow_native::read::Error::DeltaMismatch]: https://docs.rs/hollow-native/latest/hollow_native/read/enum.Error.html#variant.DeltaMismatch
 [hollow_native::read::FieldValue]: https://docs.rs/hollow-native/latest/hollow_native/read/enum.FieldValue.html
 [hollow_native::read::HollowStr]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.HollowStr.html
 [hollow_native::read::Key]: https://docs.rs/hollow-native/latest/hollow_native/read/trait.Key.html
@@ -215,10 +218,12 @@
 [hollow_native::read::OrdinalSet]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.OrdinalSet.html
 [hollow_native::read::ReadOptions]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ReadOptions.html
 [hollow_native::read::ReadState]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ReadState.html
+[hollow_native::read::ReadState::apply_delta]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ReadState.html#method.apply_delta
 [hollow_native::read::ReadState::changes_since]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ReadState.html#method.changes_since
 [hollow_native::read::ReadState::checksum]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ReadState.html#method.checksum
 [hollow_native::read::ReadState::checksum_with_common_schemas]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ReadState.html#method.checksum_with_common_schemas
 [hollow_native::read::ReadState::object_type]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ReadState.html#method.object_type
+[hollow_native::read::ReadState::read_snapshot]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ReadState.html#method.read_snapshot
 [hollow_native::read::SetRecord::find]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.SetRecord.html#method.find
 [hollow_native::read::TypeFilter]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.TypeFilter.html
 [hollow_native::schema]: https://docs.rs/hollow-native/latest/hollow_native/schema/index.html
@@ -231,4 +236,5 @@
 [hollow_native::write::RecordBuilder]: https://docs.rs/hollow-native/latest/hollow_native/write/struct.RecordBuilder.html
 [hollow_native::write::WriteState]: https://docs.rs/hollow-native/latest/hollow_native/write/struct.WriteState.html
 [hollow_native::write::WriteState::add_type_with_shards]: https://docs.rs/hollow-native/latest/hollow_native/write/struct.WriteState.html#method.add_type_with_shards
+[hollow_native::write::WriteState::apply_mutations]: https://docs.rs/hollow-native/latest/hollow_native/write/struct.WriteState.html#method.apply_mutations
 [hollow_native::write::Writer]: https://docs.rs/hollow-native/latest/hollow_native/write/struct.Writer.html

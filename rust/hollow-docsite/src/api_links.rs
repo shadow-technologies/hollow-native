@@ -10,6 +10,7 @@
 //!
 //! - [`hollow_native::blob`]
 //! - [`hollow_native::blob::Blob`]
+//! - [`hollow_native::blob::BlobHeader`]
 //! - [`hollow_native::blob::Compressor`]
 //! - [`hollow_native::codegen`]
 //! - [`hollow_native::codegen::generate`]
@@ -101,6 +102,8 @@
 //! - [`hollow_native::producer::validation::from_fn`]
 //! - [`hollow_native::read`]
 //! - [`hollow_native::read::Column`]
+//! - [`hollow_native::read::Error::Decode`]
+//! - [`hollow_native::read::Error::DeltaMismatch`]
 //! - [`hollow_native::read::FieldValue`]
 //! - [`hollow_native::read::HollowStr`]
 //! - [`hollow_native::read::Key`]
@@ -111,10 +114,12 @@
 //! - [`hollow_native::read::OrdinalSet`]
 //! - [`hollow_native::read::ReadOptions`]
 //! - [`hollow_native::read::ReadState`]
+//! - [`hollow_native::read::ReadState::apply_delta`]
 //! - [`hollow_native::read::ReadState::changes_since`]
 //! - [`hollow_native::read::ReadState::checksum`]
 //! - [`hollow_native::read::ReadState::checksum_with_common_schemas`]
 //! - [`hollow_native::read::ReadState::object_type`]
+//! - [`hollow_native::read::ReadState::read_snapshot`]
 //! - [`hollow_native::read::SetRecord::find`]
 //! - [`hollow_native::read::TypeFilter`]
 //! - [`hollow_native::schema`]
@@ -127,12 +132,14 @@
 //! - [`hollow_native::write::RecordBuilder`]
 //! - [`hollow_native::write::WriteState`]
 //! - [`hollow_native::write::WriteState::add_type_with_shards`]
+//! - [`hollow_native::write::WriteState::apply_mutations`]
 //! - [`hollow_native::write::Writer`]
 
 #![allow(unused_imports)]
 
 use hollow_native::blob as _;
 use hollow_native::blob::Blob as _;
+use hollow_native::blob::BlobHeader as _;
 use hollow_native::blob::Compressor as _;
 use hollow_native::codegen as _;
 use hollow_native::codegen::generate as _;
@@ -201,6 +208,7 @@ use hollow_native::producer::validation::Validator as _;
 use hollow_native::producer::validation::from_fn as _;
 use hollow_native::read as _;
 use hollow_native::read::Column as _;
+use hollow_native::read::Error as _;
 use hollow_native::read::FieldValue as _;
 use hollow_native::read::HollowStr as _;
 use hollow_native::read::Key as _;
