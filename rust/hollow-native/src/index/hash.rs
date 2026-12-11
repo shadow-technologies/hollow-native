@@ -273,16 +273,27 @@ impl HashIndex {
     }
 
     /// The index over `next`. When none of the types the paths cross
-    /// changed ([`TypeState::ptr_eq`]), the result shares this index's
-    /// tables; otherwise it is rebuilt over `next`, as Java's listening
-    /// hash index rebuilds after every delta.
+    /// changed (they are the same type states, [`TypeState::ptr_eq`], or
+    /// [`ReadState::changes_since`] reports no change in them: a set or
+    /// map type is a new state when a type its hash key reads changed,
+    /// with the same records), the result shares this index's tables;
+    /// otherwise it is rebuilt over `next`, as Java's listening hash index
+    /// rebuilds after every delta.
     ///
     /// # Errors
     ///
     /// The errors of [`HashIndex::new`] over `next`.
     pub fn updated(&self, next: &ReadState) -> Result<HashIndex, Error> {
-        let HashInner { shape, table, .. } = &self.inner;
-        if table.plan.is_bound_to(next) {
+        let HashInner {
+            state,
+            shape,
+            table,
+        } = &self.inner;
+        let unchanged = || {
+            next.changes_since(state)
+                .is_some_and(|c| table.plan.types_read().all(|t| c.get(t).is_none()))
+        };
+        if table.plan.is_bound_to(next) || unchanged() {
             return Ok(HashIndex {
                 inner: HashInner {
                     state: next.clone(),
@@ -438,6 +449,16 @@ impl Plan {
             n = child;
         }
         Ok(n)
+    }
+
+    /// The names of the types the plan reads.
+    fn types_read(&self) -> impl Iterator<Item = &str> {
+        self.nodes.iter().map(|n| n.state.name()).chain(
+            self.fields
+                .iter()
+                .filter_map(|f| f.reader.path())
+                .flat_map(|p| p.states().map(|s| s.schema().name())),
+        )
     }
 
     /// Whether `next` holds every type state the plan reads.
