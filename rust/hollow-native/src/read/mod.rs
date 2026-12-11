@@ -9,10 +9,6 @@
 //! the data model, which reads the type's records in place, in Hollow's
 //! packed layout, without decoding them into Rust values first.
 //!
-//! **Under construction.** Reading snapshots, filtering them, reading
-//! their records, looking elements up by hash key, computing their
-//! checksum and applying deltas work.
-//!
 //! # Hollow concepts
 //!
 //! - A *state* is the data set at one version. A snapshot blob holds a whole

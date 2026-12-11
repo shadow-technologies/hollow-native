@@ -10,7 +10,7 @@ the API; a patch release never does. The release policy is in
 
 ## [Unreleased]
 
-The Rust implementation is under construction and has not been released.
+The Rust implementation has not been released yet.
 
 ### Added
 

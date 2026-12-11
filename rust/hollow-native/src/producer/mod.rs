@@ -7,12 +7,6 @@
 //! the version to consumers. An [`IncrementalProducer`] does the same from
 //! changes keyed by primary key rather than complete states.
 //!
-//! What needs the typed layer ([`Producer::initialize_data_model_for`],
-//! [`Mutations::add_or_modify`](crate::write::Mutations::add_or_modify) and
-//! the other mutations of mapped values, and
-//! [`validation::ObjectModificationValidator`]) panics with `todo!()` until
-//! [`crate::model`] is built.
-//!
 //! # Starting points
 //!
 //! ```no_run

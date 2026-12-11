@@ -6,35 +6,27 @@
 //! from one version to the next with snapshots and deltas. This crate reads
 //! and writes the same blobs as Java Hollow.
 //!
-//! The crate is under construction; modules are added as they are built.
-//! What exists today:
+//! The crate has both sides of Hollow, from the data model to the blob
+//! store:
 //!
 //! - [`schema`]: the data model of Hollow types, the schema language
 //!   (`.hollow` text) and the binary form schemas take inside blobs.
 //! - [`blob`]: the header every blob starts with, blob kinds and file names,
 //!   compression hooks, the announcement file, and [`blob::DecodeError`],
 //!   the error every decoder of blob data returns.
-//! - [`read`]: immutable read states loaded from snapshots, records read
-//!   in place, lookups by hash key inside sets and maps, type filters and
-//!   the state checksum. Applying deltas is declared, documented and not
-//!   built yet: it panics with `todo!()`.
+//! - [`read`]: immutable read states, loaded from snapshots and moved from
+//!   version to version by deltas and reverse deltas; records read in
+//!   place, lookups by hash key inside sets and maps, type filters, the
+//!   changes between two states and the state checksum.
 //! - [`index`]: unique key and hash indexes, as immutable values that
 //!   follow a state.
-//!
-//! - [`write`](mod@write): the write state, which records are added to from any number
-//!   of threads and which writes snapshots, deltas and reverse deltas,
-//!   applies incremental mutations and compacts. Its object mapper is not
-//!   built yet: it panics with `todo!()`.
-//! - [`producer`]: producer cycles (populate, publish, check, validate,
-//!   announce), the incremental producer, listeners and validators.
-//!
-//! Reading snapshots and writing blobs work. The rest of the consumer side
-//! and the producer side are designed but not built yet: their API is
-//! declared and documented, and the functions that do the work panic with
-//! `todo!()`.
-//!
 //! - [`consumer`]: refreshing from a blob store, and publishing each version
 //!   as a bundle of its state and the values attached to it.
+//! - [`write`](mod@write): the write state, which records are added to from
+//!   any number of threads and which writes snapshots, deltas and reverse
+//!   deltas, applies incremental mutations and compacts.
+//! - [`producer`]: producer cycles (populate, publish, check, validate,
+//!   announce), the incremental producer, listeners and validators.
 //! - [`model`]: the typed layer that `#[derive(Hollow)]` (crate
 //!   `hollow-native-derive`) implements: Rust types mapped to Hollow types
 //!   with Java's rules, the object mapper, typed handles and indexes.
