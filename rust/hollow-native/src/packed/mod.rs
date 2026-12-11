@@ -242,6 +242,24 @@ pub(crate) struct PackedArrayMut {
     bytes: Box<[u8]>,
 }
 
+/// A vector of `len` zeros, or `None` when the memory cannot be had: the
+/// allocation behind [`PackedArrayMut::try_new`], for any integer type.
+///
+/// The vector is allocated zeroed: the allocator hands out pages that are
+/// zero until written, so the parts of a sparse array that stay zero cost
+/// no time and no resident memory. Safe Rust has no fallible zeroed
+/// allocation, so a size above [`EAGER_ALLOC_LIMIT`] bytes is first
+/// reserved fallibly and released, so that a size read from untrusted data
+/// that the allocator refuses outright is `None` rather than an abort.
+/// (Memory another thread takes in between can still make the allocation
+/// abort, as any allocation does when memory runs out.)
+pub(crate) fn try_zeroed<T: Copy + Default>(len: usize) -> Option<Vec<T>> {
+    if len.checked_mul(size_of::<T>())? > EAGER_ALLOC_LIMIT {
+        Vec::<T>::new().try_reserve_exact(len).ok()?;
+    }
+    Some(vec![T::default(); len])
+}
+
 impl PackedArrayMut {
     /// A zeroed array able to hold `bit_len` bits (rounded up to whole
     /// words).
@@ -256,23 +274,14 @@ impl PackedArrayMut {
     /// A zeroed array able to hold `bit_len` bits, or `None` when the
     /// memory cannot be had.
     ///
-    /// The array is allocated zeroed, as [`new`](PackedArrayMut::new) does:
-    /// the allocator hands out pages that are zero until written, so the
-    /// parts of a sparse array that stay zero cost no time and no resident
-    /// memory. Safe Rust has no fallible zeroed allocation, so a size above
-    /// [`EAGER_ALLOC_LIMIT`] bytes is first reserved fallibly and released,
-    /// so that a size read from untrusted data that the allocator refuses
-    /// outright is `None` rather than an abort. (Memory another thread takes
-    /// in between can still make the allocation abort, as any allocation
-    /// does when memory runs out.)
+    /// The array is allocated zeroed, as [`new`](PackedArrayMut::new) does,
+    /// and fallibly ([`try_zeroed`]): the parts of a sparse array that stay
+    /// zero cost no time and no resident memory.
     pub(crate) fn try_new(bit_len: u64) -> Option<Self> {
         let data_bytes = usize::try_from(bit_len.div_ceil(64).checked_mul(8)?).ok()?;
         let len = data_bytes.checked_add(PADDING_BYTES)?;
-        if len > EAGER_ALLOC_LIMIT {
-            Vec::<u8>::new().try_reserve_exact(len).ok()?;
-        }
         Some(PackedArrayMut {
-            bytes: vec![0; len].into_boxed_slice(),
+            bytes: try_zeroed(len)?.into_boxed_slice(),
         })
     }
 

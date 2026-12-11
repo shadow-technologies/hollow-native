@@ -38,7 +38,7 @@ use super::super::ordinals::{self, OrdinalSet};
 use super::super::{Ordinal, TypeState};
 use crate::blob::DecodeError;
 use crate::encoding::BlobInput;
-use crate::packed::PackedArray;
+use crate::packed::{self, PackedArray};
 use crate::schema::{ObjectSchema, Schema};
 
 /// The delta of one type the state holds, read and checked.
@@ -273,7 +273,8 @@ fn finish(
     // ones copied over.
     let need = max_ordinal.map_or(0, |m| (m >> 6) as usize + 1);
     let old_words = old.populated_ordinals().words();
-    let mut words = vec![0u64; need.max(old_words.len())];
+    let mut words: Vec<u64> =
+        packed::try_zeroed(need.max(old_words.len())).ok_or_else(super::out_of_memory)?;
     words[..old_words.len()].copy_from_slice(old_words);
     // Counted as bits change, not by reading every word again.
     let mut populated_len = old.populated_ordinals().len();

@@ -736,13 +736,13 @@ fn hash_keys_through_long_key_chains_bind_on_a_small_stack() {
     assert_eq!(key_types, Some(vec![FieldType::Int]));
 }
 
-/// A one-shard delta of `T { int x; string s; }`, from the state of tag 0
-/// to the state of tag `to`, that adds one record at each of `added`
+/// A one-shard delta of `T { int x; string s; }`, from the state of tag
+/// `from` to the state of tag `to`, that adds one record at each of `added`
 /// (ascending), whose string is `s`: a few dozen bytes whatever the
 /// ordinals.
-fn sparse_delta(tags: &[(&str, &str)], to: i64, added: &[(u32, &str)]) -> Vec<u8> {
+fn sparse_delta(tags: &[(&str, &str)], from: i64, to: i64, added: &[(u32, &str)]) -> Vec<u8> {
     let header = BlobHeader {
-        origin_randomized_tag: 0,
+        origin_randomized_tag: from,
         destination_randomized_tag: to,
         tags: tags
             .iter()
@@ -832,44 +832,63 @@ fn max_ordinals_are_limited_as_java_limits_them() {
         }
         other => panic!("{other:?}"),
     };
-    let default = ReadOptions::new();
-    let empty = empty_t(&default);
-    let at_top = sparse_delta(&[], 1, &[(top, "a")]);
-    refused(empty.apply_delta(&at_top[..]), top, (1 << 29) - 1);
-    // Java's limit itself is accepted.
-    let state = empty
-        .apply_delta(&sparse_delta(&[], 1, &[((1 << 29) - 1, "a")])[..])
-        .unwrap();
-    assert_eq!(
-        state.object_type("T").unwrap().max_ordinal(),
-        Some((1 << 29) - 1)
+    // The limits: Java's, the partitioned ordinal map's, and a reader's
+    // own, which replaces both. (Checked on the options: a delta that is
+    // accepted at those limits builds a state of gigabytes of address
+    // space, which a test must not.)
+    let tags = |partitioned: Option<&str>| {
+        partitioned
+            .map(|v| (PARTITIONED_ORDINAL_MAP.to_owned(), v.to_owned()))
+            .into_iter()
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let java = (1 << 29) - 1;
+    assert_eq!(ReadOptions::new().ordinal_limit(&tags(None)), java);
+    assert_eq!(ReadOptions::new().ordinal_limit(&tags(Some("false"))), java);
+    assert_eq!(ReadOptions::new().ordinal_limit(&tags(Some("true"))), top);
+    for v in [None, Some("true")] {
+        let limit = |n| ReadOptions::new().max_ordinal(n).ordinal_limit(&tags(v));
+        assert_eq!((limit(1000), limit(top)), (1000, top));
+    }
+
+    // Refused before anything is built: by Java's limit, ...
+    let empty = empty_t(&ReadOptions::new());
+    let at_top = sparse_delta(&[], 0, 1, &[(top, "a")]);
+    refused(empty.apply_delta(&at_top[..]), top, java);
+    refused(
+        empty.apply_delta(&sparse_delta(&[], 0, 1, &[(java + 1, "a")])[..]),
+        java + 1,
+        java,
     );
-
-    // The partitioned ordinal map's ordinals are 31-bit.
-    let partitioned = sparse_delta(&[(PARTITIONED_ORDINAL_MAP, "true")], 1, &[(top, "a")]);
-    let state = empty.apply_delta(&partitioned[..]).unwrap();
-    let t = state.object_type("T").unwrap();
-    assert_eq!(t.max_ordinal(), Some(top));
-    assert_eq!(t.populated_ordinals().iter().collect::<Vec<_>>(), [top]);
-    assert_eq!(t.read_str(top, 1).map(|s| s.to_string()), Some("a".into()));
-    let not_partitioned = sparse_delta(&[(PARTITIONED_ORDINAL_MAP, "false")], 1, &[(top, "a")]);
-    refused(empty.apply_delta(&not_partitioned[..]), top, (1 << 29) - 1);
-
-    // A limit of the reader's replaces both, and stays with the derived
-    // states.
+    let not_partitioned = sparse_delta(&[(PARTITIONED_ORDINAL_MAP, "false")], 0, 1, &[(top, "a")]);
+    refused(empty.apply_delta(&not_partitioned[..]), top, java);
+    // ... and by a reader's own, whatever the blob's tags say.
+    let partitioned = sparse_delta(&[(PARTITIONED_ORDINAL_MAP, "true")], 0, 1, &[(top, "a")]);
     let strict = empty_t(&ReadOptions::new().max_ordinal(1000));
     refused(strict.apply_delta(&partitioned[..]), top, 1000);
     refused(
-        strict.apply_delta(&sparse_delta(&[], 1, &[(1001, "a")])[..]),
+        strict.apply_delta(&sparse_delta(&[], 0, 1, &[(1001, "a")])[..]),
         1001,
         1000,
     );
+    // The limit itself is accepted, and the limit stays with every state
+    // derived from the snapshot.
     let next = strict
-        .apply_delta(&sparse_delta(&[], 1, &[(1000, "a")])[..])
+        .apply_delta(&sparse_delta(&[], 0, 1, &[(1000, "a")])[..])
         .unwrap();
     assert_eq!(next.object_type("T").unwrap().max_ordinal(), Some(1000));
-    let raised = empty_t(&ReadOptions::new().max_ordinal(top));
-    assert!(raised.apply_delta(&at_top[..]).is_ok());
+    refused(
+        next.apply_delta(&sparse_delta(&[], 1, 2, &[(1001, "b")])[..]),
+        1001,
+        1000,
+    );
+    let relaxed = empty_t(&ReadOptions::new().max_ordinal(1001));
+    let next = relaxed
+        .apply_delta(&sparse_delta(&[], 0, 1, &[(1000, "a")])[..])
+        .unwrap()
+        .apply_delta(&sparse_delta(&[], 1, 2, &[(1001, "b")])[..])
+        .unwrap();
+    assert_eq!(next.object_type("T").unwrap().max_ordinal(), Some(1001));
 
     // Snapshots are limited alike.
     let snapshot = hand_written("T { int x; }", 1, |out| {
@@ -901,7 +920,7 @@ fn holes_before_and_after_variable_length_data() {
     // Holes before the first bytes (all zeros), then holes after them.
     let added = [(1000, "ab"), (1001, ""), (5000, "cde"), (70_000, "f")];
     let state = empty
-        .apply_delta(&sparse_delta(&[], 1, &added)[..])
+        .apply_delta(&sparse_delta(&[], 0, 1, &added)[..])
         .unwrap();
     let t = state.object_type("T").unwrap();
     for (o, s) in added {
