@@ -110,7 +110,9 @@ fn name(rng: &mut Rng, taken: &mut BTreeSet<String>) -> String {
             (*rng.pick(ORDINARY)).to_owned()
         };
         if rng.one_in(3) {
-            n.push_str(rng.pick(&["", "2", "_", "Ref", "X", "é"]));
+            let suffixes: &[&str] = &["", "2", "_", "Ref", "X", "é"];
+            let suffix: &&str = rng.pick(suffixes);
+            n.push_str(suffix);
         }
         if taken.insert(n.clone()) {
             return n;
