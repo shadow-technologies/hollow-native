@@ -40,6 +40,8 @@ pub mod movie_api;
 pub mod quickstart;
 
 #[cfg(test)]
+mod add_records;
+#[cfg(test)]
 mod model_data;
 #[cfg(test)]
 mod produce;

@@ -113,6 +113,7 @@
 [write.StructSchemas]: https://github.com/shadow-technologies/hollow-native/tree/main/go/write
 
 [hollow_native::blob]: https://docs.rs/hollow-native/latest/hollow_native/blob/index.html
+[hollow_native::blob::Compressor]: https://docs.rs/hollow-native/latest/hollow_native/blob/trait.Compressor.html
 [hollow_native::codegen]: https://docs.rs/hollow-native/latest/hollow_native/codegen/index.html
 [hollow_native::codegen::generate]: https://docs.rs/hollow-native/latest/hollow_native/codegen/fn.generate.html
 [hollow_native::consumer]: https://docs.rs/hollow-native/latest/hollow_native/consumer/index.html
@@ -136,12 +137,22 @@
 [hollow_native::model::View]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.View.html
 [hollow_native::producer]: https://docs.rs/hollow-native/latest/hollow_native/producer/index.html
 [hollow_native::producer::Announcer]: https://docs.rs/hollow-native/latest/hollow_native/producer/trait.Announcer.html
+[hollow_native::producer::Cycle]: https://docs.rs/hollow-native/latest/hollow_native/producer/struct.Cycle.html
+[hollow_native::producer::Error]: https://docs.rs/hollow-native/latest/hollow_native/producer/enum.Error.html
 [hollow_native::producer::Error::Populate]: https://docs.rs/hollow-native/latest/hollow_native/producer/enum.Error.html#variant.Populate
+[hollow_native::producer::IncrementalProducer]: https://docs.rs/hollow-native/latest/hollow_native/producer/struct.IncrementalProducer.html
+[hollow_native::producer::Listener]: https://docs.rs/hollow-native/latest/hollow_native/producer/trait.Listener.html
+[hollow_native::producer::Metrics]: https://docs.rs/hollow-native/latest/hollow_native/producer/struct.Metrics.html
+[hollow_native::producer::MetricsCollector]: https://docs.rs/hollow-native/latest/hollow_native/producer/trait.MetricsCollector.html
+[hollow_native::producer::Producer]: https://docs.rs/hollow-native/latest/hollow_native/producer/struct.Producer.html
+[hollow_native::producer::Producer::builder]: https://docs.rs/hollow-native/latest/hollow_native/producer/struct.Producer.html#method.builder
 [hollow_native::producer::Producer::initialize_data_model]: https://docs.rs/hollow-native/latest/hollow_native/producer/struct.Producer.html#method.initialize_data_model
 [hollow_native::producer::Producer::restore]: https://docs.rs/hollow-native/latest/hollow_native/producer/struct.Producer.html#method.restore
 [hollow_native::producer::Producer::run_cycle]: https://docs.rs/hollow-native/latest/hollow_native/producer/struct.Producer.html#method.run_cycle
+[hollow_native::producer::ProducerBuilder]: https://docs.rs/hollow-native/latest/hollow_native/producer/struct.ProducerBuilder.html
 [hollow_native::producer::ProducerBuilder::build_incremental]: https://docs.rs/hollow-native/latest/hollow_native/producer/struct.ProducerBuilder.html#method.build_incremental
 [hollow_native::producer::Publisher]: https://docs.rs/hollow-native/latest/hollow_native/producer/trait.Publisher.html
+[hollow_native::producer::Publisher::withdraw]: https://docs.rs/hollow-native/latest/hollow_native/producer/trait.Publisher.html#method.withdraw
 [hollow_native::producer::validation]: https://docs.rs/hollow-native/latest/hollow_native/producer/validation/index.html
 [hollow_native::read]: https://docs.rs/hollow-native/latest/hollow_native/read/index.html
 [hollow_native::read::HollowStr]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.HollowStr.html
@@ -150,6 +161,9 @@
 [hollow_native::schema::Schema::parse]: https://docs.rs/hollow-native/latest/hollow_native/schema/enum.Schema.html#method.parse
 [hollow_native::schema::parse_all]: https://docs.rs/hollow-native/latest/hollow_native/schema/fn.parse_all.html
 [hollow_native::write]: https://docs.rs/hollow-native/latest/hollow_native/write/index.html
+[hollow_native::write::CompactionConfig]: https://docs.rs/hollow-native/latest/hollow_native/write/struct.CompactionConfig.html
 [hollow_native::write::Error::Value]: https://docs.rs/hollow-native/latest/hollow_native/write/enum.Error.html#variant.Value
 [hollow_native::write::Mutations]: https://docs.rs/hollow-native/latest/hollow_native/write/struct.Mutations.html
+[hollow_native::write::RecordBuilder]: https://docs.rs/hollow-native/latest/hollow_native/write/struct.RecordBuilder.html
+[hollow_native::write::WriteState]: https://docs.rs/hollow-native/latest/hollow_native/write/struct.WriteState.html
 [hollow_native::write::Writer]: https://docs.rs/hollow-native/latest/hollow_native/write/struct.Writer.html

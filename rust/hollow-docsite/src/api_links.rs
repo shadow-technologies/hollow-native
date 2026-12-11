@@ -9,6 +9,7 @@
 //! exists too (the links below).
 //!
 //! - [`hollow_native::blob`]
+//! - [`hollow_native::blob::Compressor`]
 //! - [`hollow_native::codegen`]
 //! - [`hollow_native::codegen::generate`]
 //! - [`hollow_native::consumer`]
@@ -32,12 +33,22 @@
 //! - [`hollow_native::model::View`]
 //! - [`hollow_native::producer`]
 //! - [`hollow_native::producer::Announcer`]
+//! - [`hollow_native::producer::Cycle`]
+//! - [`hollow_native::producer::Error`]
 //! - [`hollow_native::producer::Error::Populate`]
+//! - [`hollow_native::producer::IncrementalProducer`]
+//! - [`hollow_native::producer::Listener`]
+//! - [`hollow_native::producer::Metrics`]
+//! - [`hollow_native::producer::MetricsCollector`]
+//! - [`hollow_native::producer::Producer`]
+//! - [`hollow_native::producer::Producer::builder`]
 //! - [`hollow_native::producer::Producer::initialize_data_model`]
 //! - [`hollow_native::producer::Producer::restore`]
 //! - [`hollow_native::producer::Producer::run_cycle`]
+//! - [`hollow_native::producer::ProducerBuilder`]
 //! - [`hollow_native::producer::ProducerBuilder::build_incremental`]
 //! - [`hollow_native::producer::Publisher`]
+//! - [`hollow_native::producer::Publisher::withdraw`]
 //! - [`hollow_native::producer::validation`]
 //! - [`hollow_native::read`]
 //! - [`hollow_native::read::HollowStr`]
@@ -46,13 +57,17 @@
 //! - [`hollow_native::schema::Schema::parse`]
 //! - [`hollow_native::schema::parse_all`]
 //! - [`hollow_native::write`]
+//! - [`hollow_native::write::CompactionConfig`]
 //! - [`hollow_native::write::Error::Value`]
 //! - [`hollow_native::write::Mutations`]
+//! - [`hollow_native::write::RecordBuilder`]
+//! - [`hollow_native::write::WriteState`]
 //! - [`hollow_native::write::Writer`]
 
 #![allow(unused_imports)]
 
 use hollow_native::blob as _;
+use hollow_native::blob::Compressor as _;
 use hollow_native::codegen as _;
 use hollow_native::codegen::generate as _;
 use hollow_native::consumer as _;
@@ -74,7 +89,12 @@ use hollow_native::model::SetOf as _;
 use hollow_native::model::View as _;
 use hollow_native::producer as _;
 use hollow_native::producer::Announcer as _;
+use hollow_native::producer::Cycle as _;
 use hollow_native::producer::Error as _;
+use hollow_native::producer::IncrementalProducer as _;
+use hollow_native::producer::Listener as _;
+use hollow_native::producer::Metrics as _;
+use hollow_native::producer::MetricsCollector as _;
 use hollow_native::producer::Producer as _;
 use hollow_native::producer::ProducerBuilder as _;
 use hollow_native::producer::Publisher as _;
@@ -86,6 +106,9 @@ use hollow_native::schema as _;
 use hollow_native::schema::Schema as _;
 use hollow_native::schema::parse_all as _;
 use hollow_native::write as _;
+use hollow_native::write::CompactionConfig as _;
 use hollow_native::write::Error as _;
 use hollow_native::write::Mutations as _;
+use hollow_native::write::RecordBuilder as _;
+use hollow_native::write::WriteState as _;
 use hollow_native::write::Writer as _;
