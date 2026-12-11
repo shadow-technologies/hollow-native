@@ -18,10 +18,16 @@
 #             overrides/): the site is built and the documentation tests run.
 #   fixtures  the Java fixture tools or the Java reference changed: the
 #             generator runs (and code is set too).
-#   workflows a workflow file changed: the workflow files are linted.
+#   workflows a workflow file or a release script (tools/release/) changed:
+#             the workflow files are linted and the scripts they run are
+#             checked with ShellCheck. The release workflows (release.yml,
+#             release-rust.yml) and their scripts run only for a tag or a
+#             rehearsal: nothing in continuous integration runs them, so a
+#             change to them is rehearsed before the next tag
+#             (RELEASING.md).
 #
-# A file that falls in no area (the release scripts, issue and pull request
-# templates, .gitignore) needs none of them. A change to
+# A file that falls in no area (issue and pull request templates,
+# .gitignore) needs none of them. A change to
 # the CI workflow or to this script needs all of them, and so does a change
 # whose base is unknown: when in doubt, everything runs. Markdown files are
 # documentation wherever they are (go/README.md, rust/CHANGELOG.md,
@@ -48,7 +54,7 @@ else
       .github/workflows/ci.yml | tools/ci/*)
         code=true rust=true docs=true fixtures=true workflows=true
         ;;
-      .github/workflows/*)
+      .github/workflows/* | tools/release/*)
         workflows=true
         ;;
       # Before the directories below: go/README.md, go/CHANGELOG.md and
