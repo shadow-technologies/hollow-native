@@ -47,7 +47,7 @@ Movie @PrimaryKey(id) {
 
 ## Conventional types
 
-Java's object mapper, and the Go struct mapping, use a few types by
+Java's object mapper, the Go struct mapping and the Rust derive use a few types by
 convention, so that data models written from either side agree:
 
 ```text
@@ -82,3 +82,9 @@ and code generators.
     [`schema.Schema`][schema.Schema]'s `String` method renders one schema;
     [Model your data](../go/model-data.md#schema-text) declares a producer's
     data model from text.
+
+!!! rust "In Rust"
+    [`schema::parse_all`][hollow_native::schema::parse_all] parses a
+    document, and a [`Schema`][hollow_native::schema::Schema] displays as the
+    language writes it; [Model your data](../rust/model-data.md#schema-text)
+    declares a producer's data model from text.
