@@ -246,6 +246,27 @@ impl PackedArrayMut {
         }
     }
 
+    /// A zeroed array able to hold `bit_len` bits, or `None` when the
+    /// memory cannot be had. Up to [`EAGER_ALLOC_LIMIT`] bytes it is
+    /// [`new`](PackedArrayMut::new) (an allocation of zeroed pages); a larger
+    /// one is reserved fallibly and then zeroed, so that a size read from
+    /// untrusted data cannot abort the process.
+    pub(crate) fn try_new(bit_len: u64) -> Option<Self> {
+        let data_bytes = usize::try_from(bit_len.div_ceil(64).checked_mul(8)?).ok()?;
+        let len = data_bytes.checked_add(PADDING_BYTES)?;
+        if len <= EAGER_ALLOC_LIMIT {
+            return Some(PackedArrayMut {
+                bytes: vec![0; len].into_boxed_slice(),
+            });
+        }
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(len).ok()?;
+        bytes.resize(len, 0);
+        Some(PackedArrayMut {
+            bytes: bytes.into_boxed_slice(),
+        })
+    }
+
     /// The number of data bits, a multiple of 64.
     pub(crate) fn bit_len(&self) -> u64 {
         (self.bytes.len() - PADDING_BYTES) as u64 * 8
@@ -267,9 +288,18 @@ impl PackedArrayMut {
     #[inline]
     pub(crate) fn set(&mut self, off: u64, width: u32, value: u64) {
         self.check_range(off, u64::from(width));
+        let shift = (off & 7) as u32;
+        if width <= 56 {
+            // shift + width <= 63: the 8 bytes from the value's first byte
+            // hold it, and the mask needs no test for a width of 0.
+            let mask = (1 << width) - 1;
+            let w = window_mut::<8>(&mut self.bytes, byte_index(off), off);
+            let word = (u64::from_le_bytes(*w) & !(mask << shift)) | ((value & mask) << shift);
+            *w = word.to_le_bytes();
+            return;
+        }
         let mask = width_mask(width);
         let value = value & mask;
-        let shift = (off & 7) as u32;
         let w = window_mut::<9>(&mut self.bytes, byte_index(off), off);
         let low = (le_word(&w[..]) & !(mask << shift)) | (value << shift);
         w[..8].copy_from_slice(&low.to_le_bytes());
@@ -294,10 +324,24 @@ impl PackedArrayMut {
     /// shifts the end offsets of variable-length data when data before them
     /// changes length.
     pub(crate) fn add_many(&mut self, off: u64, width: u32, stride: u64, delta: i64, count: u64) {
-        if delta == 0 || width == 0 {
+        if delta == 0 || width == 0 || count == 0 {
             return;
         }
+        self.check_range(off, (count - 1) * stride + u64::from(width));
         let mut at = off;
+        if width <= 56 {
+            // One read and one write of the 8 bytes holding each value.
+            let mask = (1u64 << width) - 1;
+            for _ in 0..count {
+                let shift = (at & 7) as u32;
+                let w = window_mut::<8>(&mut self.bytes, byte_index(at), at);
+                let word = u64::from_le_bytes(*w);
+                let value = ((word >> shift) & mask).wrapping_add(delta as u64) & mask;
+                *w = ((word & !(mask << shift)) | (value << shift)).to_le_bytes();
+                at += stride;
+            }
+            return;
+        }
         for _ in 0..count {
             let value = self.get(at, width).wrapping_add(delta as u64);
             self.set(at, width, value);

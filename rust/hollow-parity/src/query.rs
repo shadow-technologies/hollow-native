@@ -29,7 +29,11 @@ pub(crate) fn run(args: &Args) -> Result<(), Box<dyn Error>> {
         None => ReadOptions::new(),
         Some(path) => ReadOptions::new().filter(load_filter(Path::new(path))?),
     };
-    let session = Session { blobs, options };
+    let mut session = Session {
+        blobs,
+        options,
+        state: None,
+    };
     let mut state = ReadState::empty();
     for step in args.positional() {
         state = session

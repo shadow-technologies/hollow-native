@@ -154,6 +154,12 @@ thread_local! {
     static CORRUPT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Tells [`read_everything`], on this thread, that the states it reads may
+/// come from corrupt data.
+pub(crate) fn expect_corrupt_data() {
+    CORRUPT.with(|c| c.set(true));
+}
+
 /// Reads field `f` of `ordinal` every way there is; the ways agree.
 fn read_field(o: &ObjectState, ordinal: Ordinal, f: usize) -> usize {
     let value = o.read_value(ordinal, f);

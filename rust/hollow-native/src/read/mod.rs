@@ -10,10 +10,8 @@
 //! packed layout, without decoding them into Rust values first.
 //!
 //! **Under construction.** Reading snapshots, filtering them, reading
-//! their records, looking elements up by hash key and computing their
-//! checksum work. Applying deltas ([`ReadState::apply_delta`],
-//! [`ReadState::changes_since`]) is declared and documented but not
-//! implemented yet: it panics with `todo!()`.
+//! their records, looking elements up by hash key, computing their
+//! checksum and applying deltas work.
 //!
 //! # Hollow concepts
 //!
@@ -147,8 +145,10 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod changes;
 mod checksum;
 mod collection;
+mod delta;
 mod error;
 mod filter;
 mod hash_key;
@@ -156,6 +156,7 @@ mod key;
 mod load;
 mod object;
 mod ordinals;
+mod parallel;
 pub(crate) mod path;
 mod state;
 mod string;
@@ -163,6 +164,7 @@ mod string;
 #[cfg(test)]
 pub(crate) mod tests;
 
+pub use changes::{StateChanges, TypeChanges};
 pub use collection::{
     ListIter, ListRecord, ListState, MapIter, MapRecord, MapState, SetIter, SetRecord, SetState,
 };
@@ -174,7 +176,7 @@ pub use key::{Key, KeyValue};
 pub(crate) use object::FieldKind;
 pub use object::{Column, ColumnType, FieldValue, ObjectRecord, ObjectState};
 pub use ordinals::{OrdinalSet, Ordinals};
-pub use state::{ReadOptions, ReadState, StateChanges, TypeChanges, TypeState};
+pub use state::{ReadOptions, ReadState, TypeState};
 pub use string::HollowStr;
 
 /// The identifier of a record within its type: Hollow's *ordinal*.

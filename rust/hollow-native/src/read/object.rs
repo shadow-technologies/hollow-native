@@ -100,6 +100,9 @@ impl FieldLayout {
 /// every variable-length field never decrease and stay within its bytes.
 #[derive(Debug)]
 pub(crate) struct ObjectShard {
+    /// The number of shard ordinals the shard has room for: its max
+    /// ordinal plus one.
+    pub(crate) records: u32,
     pub(crate) bits_per_record: u64,
     /// One per field of the state's schema, in schema order.
     pub(crate) fields: Box<[FieldLayout]>,

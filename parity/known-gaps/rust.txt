@@ -14,17 +14,11 @@
 #
 # The driver is being built: every check it cannot pass yet is listed, one
 # line per check, to be deleted one by one as the implementation lands. It
-# reads snapshots (with filters, the checksum and the dumps); delta, reverse
-# delta and refresh steps and the other commands fail cleanly for now.
+# reads snapshots and applies deltas and reverse deltas (with filters, the
+# checksum and the dumps); refresh steps and the other commands fail
+# cleanly for now.
 
-*/consume/delta-chain               not implemented yet: applying deltas
-*/consume/reverse-chain             not implemented yet: applying reverse deltas
-*/consume/round-trip                not implemented yet: applying deltas and reverse deltas
-*/consume/checksum                  not implemented yet: state checksum
 */consume/refresh                   not implemented yet: consumer API and update planning
-*/consume/filter                    not implemented yet: type and field filters
-*/consume/query                     not implemented yet: primary-key and hash indexes
-*/consume/hash-key-lookup           not implemented yet: hash-key lookups in sets and maps
 */consume/generated-api             not implemented yet: generated typed API
 */produce/published-blobs           not implemented yet: producer
 */produce/snapshots-readable        not implemented yet: producer
