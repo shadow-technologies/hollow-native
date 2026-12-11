@@ -26,6 +26,7 @@
 //! and the touched pages of the next state's populated ordinals: memory
 //! that stays zero is allocated zeroed and never written.
 
+use std::collections::HashMap;
 use std::io::Read;
 
 use super::super::collection::CollShard;
@@ -39,7 +40,7 @@ use super::super::{Ordinal, TypeState};
 use crate::blob::DecodeError;
 use crate::encoding::BlobInput;
 use crate::packed::{self, PackedArray};
-use crate::schema::{ObjectSchema, Schema};
+use crate::schema::{Field, ObjectSchema, Schema};
 
 /// The delta of one type the state holds, read and checked.
 pub(super) struct TypeDelta {
@@ -366,15 +367,31 @@ fn finish(
 /// does not carry reads null in added records; a field only the delta has
 /// is dropped. References match whatever type they refer to, as in Go;
 /// Java matches by name alone.
+///
+/// O(fields): the schemas come from blobs, and a schema may have 32,767
+/// fields, so the names are not compared pairwise.
 fn field_map(delta: &ObjectSchema, state: &ObjectSchema) -> Vec<Option<usize>> {
-    state
-        .fields()
+    let (from, to) = (delta.fields(), state.fields());
+    let same_kind =
+        |i: usize, f: &Field| FieldKind::of(from[i].field_type()) == FieldKind::of(f.field_type());
+    // Usually the delta has the state's fields, in the same order.
+    if from.len() == to.len() && from.iter().zip(to).all(|(d, s)| d.name() == s.name()) {
+        return to
+            .iter()
+            .enumerate()
+            .map(|(i, f)| same_kind(i, f).then_some(i))
+            .collect();
+    }
+    // A schema's field names are distinct.
+    let by_name: HashMap<&str, usize> = from
         .iter()
+        .enumerate()
+        .map(|(i, d)| (d.name(), i))
+        .collect();
+    to.iter()
         .map(|f| {
-            let i = delta.fields().iter().position(|d| d.name() == f.name())?;
-            let same =
-                FieldKind::of(delta.fields()[i].field_type()) == FieldKind::of(f.field_type());
-            same.then_some(i)
+            let i = *by_name.get(f.name())?;
+            same_kind(i, f).then_some(i)
         })
         .collect()
 }

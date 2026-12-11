@@ -748,9 +748,11 @@ impl Consumer {
             })?,
         };
         let value = read(&mut reader).map_err(|source| failed(Error::Read { blob, source }))?;
-        // Read to the end, so that a retriever's reader sees the whole blob
-        // (a caching one saves it then).
-        let _ = io::copy(&mut reader, &mut io::sink());
+        // Read on to the stream's end, which a retriever's reader may wait
+        // for (a caching one saves the blob then): a blob has nothing after
+        // its data, so a stream that is not over within DRAIN_LIMIT more
+        // bytes is not read further, rather than hanging the refresh.
+        let _ = io::copy(&mut (&mut reader).take(DRAIN_LIMIT), &mut io::sink());
         Ok(value)
     }
 
@@ -1006,6 +1008,11 @@ where
         previous.updated(state)
     }
 }
+
+/// How far past a blob's data the consumer reads its stream, for the
+/// stream's end (see `Consumer::load`): a compressed stream may end with a
+/// few bytes of trailer.
+const DRAIN_LIMIT: u64 = 64 << 10;
 
 /// The refresh lock: one refresh (or registration) at a time, waited for
 /// with an optional cancel token.

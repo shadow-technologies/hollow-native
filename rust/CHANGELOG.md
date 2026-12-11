@@ -285,3 +285,9 @@ Defects found by an independent review of the library:
   and stopped updating without telling anyone. A panic in a refresh is
   counted in the new `Metrics::follower_panics` and the follower keeps
   following, as its documentation now says.
+- Costs bounded by the input: applying a delta maps its fields to the
+  state's in linear time (it compared every pair, 5 x 10^8 comparisons for
+  a 32,767-field schema); `Consumer` reads a blob's stream at most 64 KiB
+  past its data (it drained every stream to its end, so a stream that did
+  not end hung the refresh); a record whose encoding passes 4 GiB is the
+  new `write::Error::RecordTooLarge` (its spans were truncated).

@@ -375,7 +375,11 @@ fn the_follower_reports_a_failing_watcher() {
     }
     let dir = TempDir::new("follower-watch");
     RESHARD.write_to(dir.path());
-    std::fs::write(dir.path().join(crate::blob::ANNOUNCEMENT_FILE), "not a version").unwrap();
+    std::fs::write(
+        dir.path().join(crate::blob::ANNOUNCEMENT_FILE),
+        "not a version",
+    )
+    .unwrap();
     let watches = Arc::new(Watches::default());
     let consumer = Arc::new(
         Consumer::builder(FilesystemRetriever::new(dir.path()))

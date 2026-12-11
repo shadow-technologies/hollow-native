@@ -117,6 +117,17 @@ struct Span {
     end: u32,
 }
 
+impl Span {
+    /// The span of the bytes `start..end` of a record being built, or
+    /// `None` past 4 GiB.
+    fn new(start: usize, end: usize) -> Option<Span> {
+        Some(Span {
+            start: u32::try_from(start).ok()?,
+            end: u32::try_from(end).ok()?,
+        })
+    }
+}
+
 const NULL_SPAN: Span = Span {
     start: u32::MAX,
     end: 0,
@@ -434,10 +445,14 @@ impl Writer<'_> {
         }
         let start = level.buf.len();
         encode(&mut level.buf);
-        level.spans[field] = Span {
-            start: start as u32,
-            end: level.buf.len() as u32,
-        };
+        match Span::new(start, level.buf.len()) {
+            Some(span) => level.spans[field] = span,
+            None => {
+                level.error = Some(Error::RecordTooLarge {
+                    type_name: ty.name().to_owned(),
+                });
+            }
+        }
     }
 
     /// Sets an `int` field; the caller refused `i32::MIN`.
@@ -709,13 +724,18 @@ impl<'w, 'a> RecordBuilder<'w, 'a> {
     /// Sets `field`, of kind `kind`, to the value `encode` appends.
     #[inline]
     fn set(&mut self, field: usize, kind: Kind, encode: impl FnOnce(&mut Vec<u8>)) -> &mut Self {
+        let ty = self.ty;
         if let Some(level) = self.slot(field, Some(kind)) {
             let start = level.buf.len();
             encode(&mut level.buf);
-            level.spans[field] = Span {
-                start: start as u32,
-                end: level.buf.len() as u32,
-            };
+            match Span::new(start, level.buf.len()) {
+                Some(span) => level.spans[field] = span,
+                None => {
+                    level.error = Some(Error::RecordTooLarge {
+                        type_name: ty.name().to_owned(),
+                    });
+                }
+            }
         }
         self
     }

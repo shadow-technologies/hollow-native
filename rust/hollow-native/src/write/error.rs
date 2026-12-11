@@ -66,6 +66,12 @@ pub enum Error {
         /// The type's name.
         type_name: String,
     },
+    /// A record's encoding passed 4 GiB (a string or bytes field that
+    /// large): the record was not added.
+    RecordTooLarge {
+        /// The type's name.
+        type_name: String,
+    },
     /// A type is already registered under the name with a different schema.
     SchemaConflict {
         /// The type's name.
@@ -188,6 +194,9 @@ impl fmt::Display for Error {
             ),
             Error::TooManyRecords { type_name } => {
                 write!(f, "type {type_name} already holds 2^29 records")
+            }
+            Error::RecordTooLarge { type_name } => {
+                write!(f, "a record of type {type_name} is larger than 4 GiB")
             }
             Error::SchemaConflict {
                 type_name,
