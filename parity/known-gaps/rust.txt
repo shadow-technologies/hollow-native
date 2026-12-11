@@ -20,4 +20,3 @@
 
 */consume/generated-api             not implemented yet: generated typed API
 */produce/incremental               not implemented yet: incremental producer
-object-mapper/produce/object-mapper not implemented yet: object mapper

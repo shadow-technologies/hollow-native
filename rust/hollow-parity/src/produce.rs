@@ -81,8 +81,10 @@ pub(crate) fn run(args: &Args) -> Result<(), Box<dyn Error>> {
     }
     let ingest = Ingest::new(&state, &schemas)?;
     for cycle in &scenario.cycles[from..to] {
-        last = run_cycle(&mut state, &ingest, cycle, last, out)
-            .map_err(|e| format!("cycle {}: {e}", cycle.version))?;
+        last = run_cycle(&mut state, cycle.version, last, out, |state| {
+            populate(state, &ingest, cycle)
+        })
+        .map_err(|e| format!("cycle {}: {e}", cycle.version))?;
     }
     Ok(())
 }
@@ -146,22 +148,23 @@ pub(crate) fn populate(
     Ok(())
 }
 
-/// Runs one cycle after the version `last` (with its delta chain counter)
-/// and returns the version the chain is at afterwards.
-fn run_cycle(
+/// Runs one cycle publishing `version` after the version `last` (with its
+/// delta chain counter), `populate` adding its records, and returns the
+/// version the chain is at afterwards: what a producer's cycle does with
+/// `withNumStatesBetweenSnapshots(0)`.
+pub(crate) fn run_cycle(
     state: &mut WriteState,
-    ingest: &Ingest,
-    cycle: &Cycle,
+    version: i64,
     last: Option<(i64, i64)>,
     out: &Path,
+    populate: impl FnOnce(&WriteState) -> Result<(), Box<dyn Error>>,
 ) -> Result<Option<(i64, i64)>, Box<dyn Error>> {
-    let version = cycle.version;
     state.prepare_for_next_cycle();
     let start = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     state.set_header_tag(header_tags::CYCLE_START, start.to_string());
-    populate(state, ingest, cycle)?;
+    populate(state)?;
     if !state.has_changed_since_last_cycle() {
         state.reset_to_last_prepare_for_next_cycle();
         return Ok(last);
