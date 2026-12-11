@@ -2,18 +2,27 @@
 
 //! The consumer, its builder and configuration, and its metrics.
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::io::{self, Read};
+use std::marker::PhantomData;
+use std::panic;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, Weak};
+use std::thread;
 use std::time::{Duration, SystemTime};
 
+use super::bundle::{Registration, Slot};
+use super::plan::{self, Planner, VERSION_NONE};
 use super::{
-    AnnouncementWatcher, Attach, Attachment, BlobRetriever, Bundle, Error, RefreshListener,
+    AnnouncementWatcher, Attach, Attachment, Blob, BlobRetriever, Bundle, Error, LATEST_VERSION,
+    RefreshListener,
 };
 use crate::blob::Compressor;
 use crate::index::{self, Updatable};
-use crate::read::{ReadOptions, ReadState};
+use crate::producer::header_tags::SCHEMA_HASH;
+use crate::read::{self, ReadOptions, ReadState, TypeFilter};
 
 /// Keeps a Hollow data set in memory, in step with a blob store: Java's
 /// `HollowConsumer`.
@@ -33,22 +42,98 @@ use crate::read::{ReadOptions, ReadState};
 ///
 /// Calling a method that waits for refreshes ([`refresh`](Consumer::refresh)
 /// and its variants, [`attach`](Consumer::attach),
-/// [`attach_index`](Consumer::attach_index)) from code that runs on the
-/// refreshing thread (a [`RefreshListener`], a [`MetricsCollector`], an
-/// [`Attach`] implementation) is a bug: it panics rather than deadlock.
+/// [`attach_index`](Consumer::attach_index)) from code that runs for a
+/// refresh (a [`RefreshListener`], a [`MetricsCollector`], an [`Attach`]
+/// implementation) is a bug: it panics rather than deadlock.
+///
+/// ```
+/// use hollow_native::consumer::{Consumer, FilesystemRetriever};
+/// # use hollow_native::blob::Blob;
+/// # let dir = std::env::temp_dir().join(format!("hollow-consumer-doc-{}", std::process::id()));
+/// # std::fs::create_dir_all(&dir)?;
+/// # let data = |name: &str| std::fs::read(format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR")));
+/// # std::fs::write(dir.join("snapshot-1"), data("delta-model-snapshot-1.blob")?)?;
+/// # std::fs::write(dir.join("delta-1-2"), data("delta-model-delta-1-2.blob")?)?;
+/// # std::fs::write(dir.join("reversedelta-2-1"), data("delta-model-reversedelta-2-1.blob")?)?;
+///
+/// // `dir` holds snapshot-1, delta-1-2 and reversedelta-2-1.
+/// let consumer = Consumer::builder(FilesystemRetriever::new(&dir)).build();
+/// assert_eq!(consumer.current().version(), None);
+///
+/// let bundle = consumer.refresh_to(2)?; // snapshot-1, then delta-1-2
+/// assert_eq!(bundle.version(), Some(2));
+/// let movies = bundle.state().object_type("Movie").ok_or("no movies")?;
+/// assert_eq!(movies.populated_ordinals().len(), 11);
+///
+/// consumer.refresh_to(1)?; // reversedelta-2-1
+/// assert_eq!(consumer.current().version(), Some(1));
+/// // A reader that took version 2 still reads it.
+/// assert_eq!(bundle.state().object_type("Movie").map(|m| m.populated_ordinals().len()), Some(11));
+/// # std::fs::remove_dir_all(&dir)?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub struct Consumer {
     inner: ConsumerInner,
 }
 
 /// The retriever, configuration, listeners, attachments, the current
-/// bundle and the refresh lock. Designed by the implementation.
-struct ConsumerInner {}
+/// bundle and the refresh lock.
+struct ConsumerInner {
+    /// Identifies the consumer to [`RefreshingThread`].
+    id: u64,
+    retriever: Box<dyn BlobRetriever>,
+    watcher: Option<Box<dyn AnnouncementWatcher>>,
+    read_options: ReadOptions,
+    double_snapshot: DoubleSnapshotConfig,
+    metrics_collector: Option<Box<dyn MetricsCollector>>,
+    compressor: Option<Box<dyn Compressor>>,
+    /// The bundle readers get. The lock is held only to clone or swap the
+    /// pointer.
+    current: RwLock<Arc<Bundle>>,
+    /// Serialises refreshes and attachment registration.
+    refresh_lock: RefreshLock,
+    /// The attachments, by slot: a dead weak pointer is a free slot.
+    registrations: Mutex<Vec<Weak<Registration>>>,
+    /// The listeners, copied on write: a refresh takes the list it starts
+    /// with.
+    listeners: Mutex<Arc<[RegisteredListener]>>,
+    next_listener: AtomicU64,
+    /// Whether the consumer has published a state, empty or not (Java's
+    /// data holder exists).
+    initialized: AtomicBool,
+    force_double_snapshot: AtomicBool,
+    failed: Mutex<FailedTransitions>,
+    metrics: Mutex<Metrics>,
+    /// Set, and its condition variable notified, once a refresh succeeds.
+    loaded: Mutex<bool>,
+    loaded_changed: Condvar,
+}
+
+/// A listener and the id that removes it.
+struct RegisteredListener {
+    id: u64,
+    listener: Arc<dyn RefreshListener>,
+}
+
+/// Locks `m`, ignoring poison: every value these mutexes guard is updated
+/// in one step, so a panic elsewhere leaves it consistent.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 impl Consumer {
     /// Starts configuring a consumer that reads blobs through `retriever`
     /// (Java's `HollowConsumer.withBlobRetriever`).
     pub fn builder(retriever: impl BlobRetriever + 'static) -> ConsumerBuilder {
-        todo!()
+        ConsumerBuilder {
+            retriever: Box::new(retriever),
+            watcher: None,
+            read_options: ReadOptions::new(),
+            double_snapshot: DoubleSnapshotConfig::default(),
+            listeners: Vec::new(),
+            metrics_collector: None,
+            compressor: None,
+        }
     }
 
     /// The current bundle: the version the consumer last published, its
@@ -59,10 +144,11 @@ impl Consumer {
     /// never announced ([`AnnouncementWatcher::latest`] returned `None`),
     /// the bundle has no version and an empty state.
     ///
-    /// It does not wait for a refresh in progress. Take it once per unit of
-    /// work, such as a request, and read one consistent version through it.
+    /// It does not wait for a refresh in progress: the lock it takes is
+    /// held only to clone a pointer. Take it once per unit of work, such as
+    /// a request, and read one consistent version through it.
     pub fn current(&self) -> Arc<Bundle> {
-        todo!()
+        Arc::clone(&self.inner.current.read().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Moves to the announced version: the announcement watcher's latest
@@ -78,6 +164,10 @@ impl Consumer {
     ///
     /// As [`refresh_with`](Consumer::refresh_with), and
     /// [`Error::Watcher`] when the watcher fails.
+    ///
+    /// # Panics
+    ///
+    /// When called from code that runs for a refresh (see [`Consumer`]).
     pub fn refresh(&self) -> Result<Arc<Bundle>, Error> {
         self.refresh_with(RefreshTarget::Announced, &CancelToken::new())
     }
@@ -89,6 +179,10 @@ impl Consumer {
     /// # Errors
     ///
     /// As [`refresh_with`](Consumer::refresh_with).
+    ///
+    /// # Panics
+    ///
+    /// When called from code that runs for a refresh (see [`Consumer`]).
     pub fn refresh_to(&self, version: i64) -> Result<Arc<Bundle>, Error> {
         self.refresh_with(
             RefreshTarget::Version(VersionInfo::new(version)),
@@ -112,9 +206,12 @@ impl Consumer {
     /// to, or through, a version above the one requested: when the blob
     /// store does not lead to that version, the refresh succeeds at the
     /// nearest version below it that it reaches (compare
-    /// [`Bundle::version`] with the target to tell). With double snapshots
+    /// [`Bundle::version`] with the target to tell). Moving down, it
+    /// follows reverse deltas while above the target, as Java's does, so it
+    /// may stop at the lowest version they reach. With double snapshots
     /// disallowed, "reaches" means through deltas from the current version,
-    /// so the consumer may stay where it is.
+    /// so the consumer may stay where it is. A refresh to the current
+    /// version does nothing and tells no listener.
     ///
     /// One bundle is published per refresh, for the version it ends on,
     /// even when the plan crosses several versions: attachments are built
@@ -122,10 +219,13 @@ impl Consumer {
     ///
     /// # Cancellation
     ///
-    /// `cancel` is checked before each transition and on every read of a
-    /// blob, so a refresh stops within one read buffer of a cancellation. A
-    /// cancelled refresh returns [`Error::Cancelled`] and publishes nothing:
-    /// the consumer stays at the bundle it had.
+    /// `cancel` is checked while waiting for a refresh in progress, before
+    /// each lookup and transition, and on every read of a blob, so a
+    /// refresh stops within one read buffer of a cancellation. A cancelled
+    /// refresh returns [`Error::Cancelled`] and publishes nothing: the
+    /// consumer stays at the bundle it had. A cancellation is not a failure
+    /// of the blob being read: it is not remembered as a failed transition,
+    /// and does not make the next refresh load a snapshot.
     ///
     /// # Errors
     ///
@@ -147,13 +247,27 @@ impl Consumer {
     ///
     /// # Panics
     ///
-    /// When called from the refreshing thread (see [`Consumer`]).
+    /// When called from code that runs for a refresh (see [`Consumer`]).
     pub fn refresh_with(
         &self,
         target: RefreshTarget,
         cancel: &CancelToken,
     ) -> Result<Arc<Bundle>, Error> {
-        todo!()
+        let inner = &self.inner;
+        RefreshingThread::check(inner.id, "refresh");
+        let _lock = inner.refresh_lock.lock(Some(cancel))?;
+        let _refreshing = RefreshingThread::enter(inner.id);
+        let info = match target {
+            RefreshTarget::Version(info) => info,
+            RefreshTarget::Announced => match &inner.watcher {
+                None => VersionInfo::new(LATEST_VERSION),
+                Some(watcher) => watcher
+                    .latest()
+                    .map_err(Error::Watcher)?
+                    .unwrap_or_else(|| VersionInfo::announced(VERSION_NONE, BTreeMap::new())),
+            },
+        };
+        self.update_to(info, cancel)
     }
 
     /// Registers a value derived from the state, which every bundle
@@ -167,9 +281,11 @@ impl Consumer {
     /// the consumer publishes a new bundle of the same version that carries
     /// it; bundles published before do not ([`Error::NotAttached`]).
     ///
-    /// Attachments are built in the order they were attached, on the
-    /// refreshing thread. Dropping every clone of the handle detaches the
-    /// value: later bundles no longer build it.
+    /// A refresh builds the values of its bundle after it has applied its
+    /// plan, each attachment independently of the others: in parallel,
+    /// on up to [`ReadOptions::max_threads`] threads (the refreshing one
+    /// included), when there are several. Dropping every clone of the
+    /// handle detaches the value: later bundles no longer build it.
     ///
     /// Any `Fn(&ReadState) -> Result<T, E>` closure is an [`Attach`] that
     /// builds from scratch for every version:
@@ -187,10 +303,48 @@ impl Consumer {
     ///
     /// # Panics
     ///
-    /// When called from the refreshing thread (see [`Consumer`]).
+    /// When called from code that runs for a refresh (see [`Consumer`]).
     #[must_use = "dropping the handle detaches the value at once"]
     pub fn attach<A: Attach>(&self, attachment: A) -> Attachment<A::Value> {
-        todo!()
+        let inner = &self.inner;
+        RefreshingThread::check(inner.id, "attach");
+        let _lock = inner
+            .refresh_lock
+            .lock(None)
+            .expect("waiting without a cancel token never gives up");
+        let _refreshing = RefreshingThread::enter(inner.id);
+        let registration = {
+            let mut registrations = lock(&inner.registrations);
+            let slot = registrations
+                .iter()
+                .position(|r| r.strong_count() == 0)
+                .unwrap_or(registrations.len());
+            let registration = Arc::new(Registration::new(slot, Box::new(attachment)));
+            if slot == registrations.len() {
+                registrations.push(Arc::downgrade(&registration));
+            } else {
+                registrations[slot] = Arc::downgrade(&registration);
+            }
+            registration
+        };
+        let current = self.current();
+        if current.version().is_some() {
+            let value = registration.attach.build_erased(current.state());
+            let mut slots = current.slots().to_vec();
+            if slots.len() <= registration.slot {
+                slots.resize(registration.slot + 1, None);
+            }
+            slots[registration.slot] = Some(Slot {
+                registration: registration.id,
+                value,
+            });
+            self.publish(Bundle::new(
+                current.version(),
+                current.state().clone(),
+                slots.into_boxed_slice(),
+            ));
+        }
+        Attachment::new(registration)
     }
 
     /// Attaches an index: `build` builds it from a state when there is no
@@ -210,47 +364,88 @@ impl Consumer {
     ///
     /// # Panics
     ///
-    /// When called from the refreshing thread (see [`Consumer`]).
+    /// When called from code that runs for a refresh (see [`Consumer`]).
     #[must_use = "dropping the handle detaches the index at once"]
     pub fn attach_index<I, F>(&self, build: F) -> Attachment<I>
     where
         I: Updatable,
         F: Fn(&ReadState) -> Result<I, index::Error> + Send + Sync + 'static,
     {
-        todo!()
+        self.attach(IndexAttach {
+            build,
+            index: PhantomData,
+        })
     }
 
     /// Registers a listener, told of every refresh from the next one on,
     /// after the listeners registered before it; returns the id that
     /// removes it ([`remove_listener`](Consumer::remove_listener)). Java's
     /// `addRefreshListener`; adding the same listener twice registers it
-    /// twice.
+    /// twice. It may be called from a listener.
     pub fn add_listener(&self, listener: impl RefreshListener + 'static) -> ListenerId {
-        todo!()
+        let id = self.inner.next_listener.fetch_add(1, Ordering::Relaxed);
+        let mut listeners = lock(&self.inner.listeners);
+        let mut list: Vec<RegisteredListener> = listeners
+            .iter()
+            .map(|l| RegisteredListener {
+                id: l.id,
+                listener: Arc::clone(&l.listener),
+            })
+            .collect();
+        list.push(RegisteredListener {
+            id,
+            listener: Arc::new(listener),
+        });
+        *listeners = list.into();
+        ListenerId(id)
     }
 
     /// Unregisters the listener `id` names, from the next refresh on (Java's
-    /// `removeRefreshListener`). Returns whether it was registered.
+    /// `removeRefreshListener`). Returns whether it was registered. It may
+    /// be called from a listener.
     pub fn remove_listener(&self, id: ListenerId) -> bool {
-        todo!()
+        let mut listeners = lock(&self.inner.listeners);
+        if !listeners.iter().any(|l| l.id == id.0) {
+            return false;
+        }
+        let list: Vec<RegisteredListener> = listeners
+            .iter()
+            .filter(|l| l.id != id.0)
+            .map(|l| RegisteredListener {
+                id: l.id,
+                listener: Arc::clone(&l.listener),
+            })
+            .collect();
+        *listeners = list.into();
+        true
     }
 
     /// Makes the next refresh load a snapshot rather than follow deltas, if
     /// double snapshots are allowed (Java's `forceDoubleSnapshotNextUpdate`).
     pub fn force_double_snapshot_next_update(&self) {
-        todo!()
+        self.inner
+            .force_double_snapshot
+            .store(true, Ordering::Release);
     }
 
     /// Forgets the transitions that failed, so that plans including them are
     /// tried again (Java's `clearFailedTransitions`).
     pub fn clear_failed_transitions(&self) {
-        todo!()
+        let mut failed = lock(&self.inner.failed);
+        failed.snapshots.clear();
+        failed.deltas.clear();
     }
 
     /// The consumer's running metrics (Java's `getMetrics`), as the metrics
-    /// collector last received them.
+    /// collector last received them, with the current version and failed
+    /// transition counts as they are now.
     pub fn metrics(&self) -> Metrics {
-        todo!()
+        let mut metrics = lock(&self.inner.metrics).clone();
+        metrics.current_version = self.current().version();
+        let failed = lock(&self.inner.failed);
+        metrics.failed_snapshot_transitions = failed.snapshots.len();
+        metrics.failed_delta_transitions = failed.deltas.len();
+        metrics
     }
 
     /// Waits until the consumer has published its first version, for at
@@ -258,14 +453,596 @@ impl Consumer {
     /// as a blocking wait): a readiness check for a service whose
     /// [`Follower`](super::Follower) does the loading.
     pub fn wait_for_initial_load(&self, timeout: Duration) -> bool {
-        todo!()
+        let inner = &self.inner;
+        let loaded = lock(&inner.loaded);
+        let (loaded, _) = inner
+            .loaded_changed
+            .wait_timeout_while(loaded, timeout, |loaded| !*loaded)
+            .unwrap_or_else(PoisonError::into_inner);
+        *loaded
+    }
+
+    /// The announcement watcher, for the [`Follower`](super::Follower).
+    pub(super) fn watcher(&self) -> Option<&dyn AnnouncementWatcher> {
+        self.inner.watcher.as_deref()
+    }
+
+    /// Java's `HollowClientUpdater.updateTo`; the caller holds the refresh
+    /// lock.
+    fn update_to(&self, info: VersionInfo, cancel: &CancelToken) -> Result<Arc<Bundle>, Error> {
+        let inner = &self.inner;
+        let current = self.current();
+        let current_version = current.version().unwrap_or(VERSION_NONE);
+        let requested = info.version;
+        if requested == current_version {
+            if requested == VERSION_NONE && !inner.initialized.load(Ordering::Acquire) {
+                // Nothing announced yet: start from the empty state, as
+                // Java does, and load a snapshot next time.
+                inner.initialized.store(true, Ordering::Release);
+                inner.force_double_snapshot.store(true, Ordering::Release);
+                return Ok(self.publish_state(&current, None, ReadState::empty()));
+            }
+            return Ok(current);
+        }
+
+        let listeners = Arc::clone(&lock(&inner.listeners));
+        let listeners = Listeners(&listeners);
+        listeners.each(|l| l.version_detected(&info));
+        let before = current.version();
+        listeners.each(|l| l.refresh_started(before, requested));
+        let fail = |error: Error| self.fail(&listeners, before, requested, error);
+
+        let planner = Planner {
+            retriever: &*inner.retriever,
+            max_deltas: inner.double_snapshot.max_deltas_before_double_snapshot,
+            cancel,
+        };
+        let allow_snapshot = inner.double_snapshot.allow_double_snapshot;
+        let plan = if self.should_create_snapshot_plan(&current, &info) {
+            planner.snapshot_plan(requested)
+        } else {
+            planner.plan(current_version, requested, allow_snapshot)
+        };
+        let plan = plan.map_err(fail)?;
+        listeners.each(|l| l.transitions_planned(before, requested, &plan));
+
+        if plan.is_empty() {
+            return Err(fail(Error::NoUpdatePlan { requested }));
+        }
+        let destination = plan::destination(&plan, current_version);
+        if destination == current_version {
+            return Ok(current);
+        }
+
+        let state = if plan::is_snapshot_plan(&plan) {
+            // A snapshot plan from a state is planned only when double
+            // snapshots are allowed; from no state (or the empty state),
+            // the first snapshot is loaded either way.
+            let state = self
+                .apply_snapshot_plan(&plan, cancel, &listeners)
+                .map_err(fail)?;
+            inner.force_double_snapshot.store(false, Ordering::Release);
+            state
+        } else {
+            match self.apply_delta_plan(&current, &plan, cancel, &listeners) {
+                Ok(state) => state,
+                Err(failure) => {
+                    if let (Some((version, state)), false) = (failure.reached, cancel.is_cancelled())
+                    {
+                        // Java stays on the last version a delta plan
+                        // reached; so does the consumer, with its
+                        // attachments.
+                        self.publish_state(&current, Some(version), state);
+                    }
+                    return Err(fail(failure.error));
+                }
+            }
+        };
+
+        let bundle = self.publish_state(&current, Some(destination), state);
+        inner.initialized.store(true, Ordering::Release);
+        listeners.each(|l| l.refresh_successful(before, bundle.version(), requested));
+        self.record_metrics(true);
+        *lock(&inner.loaded) = true;
+        inner.loaded_changed.notify_all();
+        Ok(bundle)
+    }
+
+    /// Tells listeners and metrics of a failed refresh, and makes the next
+    /// one a double snapshot unless it was cancelled.
+    fn fail(&self, listeners: &Listeners<'_>, before: Option<i64>, requested: i64, error: Error) -> Error {
+        if !matches!(error, Error::Cancelled) {
+            self.inner
+                .force_double_snapshot
+                .store(true, Ordering::Release);
+        }
+        let after = self.current().version();
+        listeners.each(|l| l.refresh_failed(before, after, requested, &error));
+        self.record_metrics(false);
+        error
+    }
+
+    /// Java's `shouldCreateSnapshotPlan`: from no state, after a failure
+    /// (when double snapshots are allowed), and on an announced schema
+    /// change.
+    fn should_create_snapshot_plan(&self, current: &Bundle, info: &VersionInfo) -> bool {
+        let config = &self.inner.double_snapshot;
+        if current.version().is_none()
+            || (self.inner.force_double_snapshot.load(Ordering::Acquire)
+                && config.allow_double_snapshot)
+        {
+            return true;
+        }
+        if !config.double_snapshot_on_schema_change || !config.allow_double_snapshot {
+            return false;
+        }
+        let Some(incoming) = info.metadata.get(SCHEMA_HASH) else {
+            return false;
+        };
+        // A filtered state holds only some of the producer's schemas, which
+        // never hash to the announced value: compare with the producer's
+        // hash, recorded in the header of the last blob applied, instead.
+        let filtered = *self.inner.read_options.type_filter() != TypeFilter::default();
+        let recorded = filtered
+            .then(|| current.state().header_tags().get(SCHEMA_HASH).cloned())
+            .flatten();
+        let current_hash = recorded.unwrap_or_else(|| schema_hash(current.state()));
+        current_hash != *incoming
+    }
+
+    /// Loads the snapshot of `plan` and applies its deltas; Java's
+    /// `HollowDataHolder.applySnapshotPlan`.
+    fn apply_snapshot_plan(
+        &self,
+        plan: &[Blob],
+        cancel: &CancelToken,
+        listeners: &Listeners<'_>,
+    ) -> Result<ReadState, Error> {
+        self.refuse_known_failures(plan)?;
+        let (&snapshot, deltas) = plan.split_first().expect("a snapshot plan is not empty");
+        let mut state = self.load(snapshot, cancel, |reader| {
+            self.inner.read_options.read_snapshot(reader)
+        })?;
+        listeners.each(|l| l.blob_loaded(&snapshot));
+        listeners.each(|l| l.snapshot_applied(snapshot.to_version(), &state));
+        for &delta in deltas {
+            state = self.apply_delta(&state, delta, cancel, listeners, true)?;
+        }
+        let version = plan::destination(plan, snapshot.to_version());
+        listeners.each(|l| l.snapshot_update_occurred(version, &state));
+        Ok(state)
+    }
+
+    /// Applies the deltas of `plan` to the current state; Java's
+    /// `applyDeltaOnlyPlan`. A failure reports the last state reached.
+    fn apply_delta_plan(
+        &self,
+        current: &Bundle,
+        plan: &[Blob],
+        cancel: &CancelToken,
+        listeners: &Listeners<'_>,
+    ) -> Result<ReadState, Failure> {
+        self.refuse_known_failures(plan).map_err(|error| Failure {
+            error,
+            reached: None,
+        })?;
+        let mut state = current.state().clone();
+        let mut reached = None;
+        for &delta in plan {
+            match self.apply_delta(&state, delta, cancel, listeners, false) {
+                Ok(next) => {
+                    state = next;
+                    reached = Some(delta.to_version());
+                }
+                Err(error) => {
+                    return Err(Failure {
+                        error,
+                        reached: reached.map(|version| (version, state)),
+                    });
+                }
+            }
+        }
+        Ok(state)
+    }
+
+    /// Applies one delta or reverse delta and tells listeners; Java's
+    /// `applyDeltaTransition`.
+    fn apply_delta(
+        &self,
+        state: &ReadState,
+        delta: Blob,
+        cancel: &CancelToken,
+        listeners: &Listeners<'_>,
+        in_snapshot_plan: bool,
+    ) -> Result<ReadState, Error> {
+        let next = self.load(delta, cancel, |reader| state.apply_delta(reader))?;
+        let (from, to) = (delta.from_version().unwrap_or(VERSION_NONE), delta.to_version());
+        listeners.each(|l| l.blob_loaded(&delta));
+        listeners.each(|l| {
+            if !in_snapshot_plan {
+                l.delta_update_occurred(to, &next);
+            }
+            l.delta_applied(from, to, &next);
+        });
+        Ok(next)
+    }
+
+    /// Fails a plan with a transition that failed before, while double
+    /// snapshots are allowed (Java's "Update plan contains known failing
+    /// transition").
+    fn refuse_known_failures(&self, plan: &[Blob]) -> Result<(), Error> {
+        if !self.inner.double_snapshot.allow_double_snapshot {
+            return Ok(());
+        }
+        let failed = lock(&self.inner.failed);
+        match plan.iter().find(|b| failed.contains(b)) {
+            Some(&blob) => Err(Error::KnownFailedTransition { blob }),
+            None => Ok(()),
+        }
+    }
+
+    /// Opens `blob` through the retriever (and the decompressor), with
+    /// reads that stop once `cancel` is cancelled, and reads it with
+    /// `read`. A failure that is not a cancellation is remembered as a
+    /// failed transition.
+    fn load<T>(
+        &self,
+        blob: Blob,
+        cancel: &CancelToken,
+        read: impl FnOnce(&mut dyn Read) -> Result<T, read::Error>,
+    ) -> Result<T, Error> {
+        let inner = &self.inner;
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let failed = |error: Error| {
+            if cancel.is_cancelled() {
+                return Error::Cancelled;
+            }
+            lock(&inner.failed).mark(blob);
+            error
+        };
+        let source = inner
+            .retriever
+            .open(&blob)
+            .map_err(|source| failed(Error::Open { blob, source }))?;
+        let source: Box<dyn Read + Send + '_> = Box::new(Cancellable {
+            inner: source,
+            cancel,
+        });
+        let mut reader = match &inner.compressor {
+            None => source,
+            Some(compressor) => compressor.decompress(source).map_err(|err| {
+                failed(Error::Read {
+                    blob,
+                    source: read::Error::Decode(err.into()),
+                })
+            })?,
+        };
+        let value = read(&mut reader).map_err(|source| failed(Error::Read { blob, source }))?;
+        // Read to the end, so that a retriever's reader sees the whole blob
+        // (a caching one saves it then).
+        let _ = io::copy(&mut reader, &mut io::sink());
+        Ok(value)
+    }
+
+    /// Builds the attachments for `state`, from `previous`'s values, and
+    /// publishes the bundle.
+    fn publish_state(&self, previous: &Bundle, version: Option<i64>, state: ReadState) -> Arc<Bundle> {
+        let attachments = self.build_attachments(previous, &state);
+        self.publish(Bundle::new(version, state, attachments))
+    }
+
+    /// Makes `bundle` current. The bundle it replaces is dropped after the
+    /// lock is released: freeing a state is not done under it.
+    fn publish(&self, bundle: Bundle) -> Arc<Bundle> {
+        let bundle = Arc::new(bundle);
+        let replaced = {
+            let mut current = self
+                .inner
+                .current
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            std::mem::replace(&mut *current, Arc::clone(&bundle))
+        };
+        drop(replaced);
+        bundle
+    }
+
+    /// The value of every live attachment for `state`: updated from its
+    /// value in `previous`, or built. Attachments are independent, so
+    /// several are built on several threads.
+    fn build_attachments(&self, previous: &Bundle, state: &ReadState) -> Box<[Option<Slot>]> {
+        let inner = &self.inner;
+        let (registrations, len) = {
+            let registrations = lock(&inner.registrations);
+            let live: Vec<Arc<Registration>> =
+                registrations.iter().filter_map(Weak::upgrade).collect();
+            (live, registrations.len())
+        };
+        let build = |registration: &Registration| -> Slot {
+            let previous_value = match previous.slots().get(registration.slot) {
+                Some(Some(slot)) if slot.registration == registration.id => slot.value.as_ref().ok(),
+                _ => None,
+            };
+            let value = match previous_value {
+                Some(value) => registration
+                    .attach
+                    .update_erased(&**value, previous.state(), state),
+                None => registration.attach.build_erased(state),
+            };
+            Slot {
+                registration: registration.id,
+                value,
+            }
+        };
+        let mut slots: Vec<Option<Slot>> = vec![None; len];
+        let workers = inner.read_options.threads().min(registrations.len());
+        if workers <= 1 {
+            for registration in &registrations {
+                slots[registration.slot] = Some(build(registration));
+            }
+            return slots.into_boxed_slice();
+        }
+        // Each worker takes the next attachment until none is left; the
+        // refreshing thread is one of them.
+        let next = AtomicUsize::new(0);
+        let work = || {
+            let mut built = Vec::new();
+            loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(registration) = registrations.get(i) else {
+                    return built;
+                };
+                built.push((registration.slot, build(registration)));
+            }
+        };
+        thread::scope(|scope| {
+            let helpers: Vec<_> = (1..workers)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let _refreshing = RefreshingThread::enter(inner.id);
+                        work()
+                    })
+                })
+                .collect();
+            let mut built = work();
+            for helper in helpers {
+                match helper.join() {
+                    Ok(more) => built.extend(more),
+                    Err(panic) => panic::resume_unwind(panic),
+                }
+            }
+            for (slot, value) in built {
+                slots[slot] = Some(value);
+            }
+        });
+        slots.into_boxed_slice()
+    }
+
+    /// Records a refresh's outcome in the metrics and passes them on.
+    fn record_metrics(&self, succeeded: bool) {
+        let inner = &self.inner;
+        let current = self.current();
+        let metrics = {
+            let mut metrics = lock(&inner.metrics);
+            if succeeded {
+                metrics.refreshes_succeeded += 1;
+                metrics.last_refresh_success = Some(SystemTime::now());
+            } else {
+                metrics.refreshes_failed += 1;
+            }
+            metrics.current_version = current.version();
+            metrics.total_populated_ordinals = current
+                .state()
+                .types()
+                .iter()
+                .map(|t| t.populated_ordinals().len() as u64)
+                .sum();
+            let failed = lock(&inner.failed);
+            metrics.failed_snapshot_transitions = failed.snapshots.len();
+            metrics.failed_delta_transitions = failed.deltas.len();
+            metrics.clone()
+        };
+        if let Some(collector) = &inner.metrics_collector {
+            collector.collect(&metrics);
+        }
     }
 }
 
 impl fmt::Debug for Consumer {
     /// The current version and the configuration, not the data.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        let inner = &self.inner;
+        f.debug_struct("Consumer")
+            .field("version", &self.current().version())
+            .field("announcement_watcher", &inner.watcher.is_some())
+            .field("read_options", &inner.read_options)
+            .field("double_snapshot", &inner.double_snapshot)
+            .field("listeners", &lock(&inner.listeners).len())
+            .field("compressor", &inner.compressor.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why a delta plan failed, and the last version and state it reached
+/// before the failure, if any.
+struct Failure {
+    error: Error,
+    reached: Option<(i64, ReadState)>,
+}
+
+/// The listeners of one refresh.
+struct Listeners<'a>(&'a [RegisteredListener]);
+
+impl Listeners<'_> {
+    /// Tells every listener, in registration order.
+    fn each(&self, mut tell: impl FnMut(&dyn RefreshListener)) {
+        for l in self.0 {
+            tell(&*l.listener);
+        }
+    }
+}
+
+/// The transitions that failed (Java's `FailedTransitionTracker`).
+#[derive(Default)]
+struct FailedTransitions {
+    /// The versions of snapshots that failed.
+    snapshots: HashSet<i64>,
+    /// The (from, to) versions of deltas and reverse deltas that failed.
+    deltas: HashSet<(i64, i64)>,
+}
+
+impl FailedTransitions {
+    fn mark(&mut self, blob: Blob) {
+        match blob.from_version() {
+            None => self.snapshots.insert(blob.to_version()),
+            Some(from) => self.deltas.insert((from, blob.to_version())),
+        };
+    }
+
+    fn contains(&self, blob: &Blob) -> bool {
+        match blob.from_version() {
+            None => self.snapshots.contains(&blob.to_version()),
+            Some(from) => self.deltas.contains(&(from, blob.to_version())),
+        }
+    }
+}
+
+/// A blob's reader that fails once its refresh is cancelled: Go's
+/// `ctxReadCloser`. Blobs are read through large buffers, so the check is
+/// cheap.
+struct Cancellable<'a> {
+    inner: Box<dyn Read + Send>,
+    cancel: &'a CancelToken,
+}
+
+impl Read for Cancellable<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.cancel.is_cancelled() {
+            return Err(io::Error::other("refresh cancelled"));
+        }
+        self.inner.read(buf)
+    }
+}
+
+/// The [`Attach`] of [`Consumer::attach_index`].
+struct IndexAttach<I, F> {
+    build: F,
+    index: PhantomData<fn() -> I>,
+}
+
+impl<I, F> Attach for IndexAttach<I, F>
+where
+    I: Updatable,
+    F: Fn(&ReadState) -> Result<I, index::Error> + Send + Sync + 'static,
+{
+    type Value = I;
+    type Error = index::Error;
+
+    fn build(&self, state: &ReadState) -> Result<I, index::Error> {
+        (self.build)(state)
+    }
+
+    fn update(&self, previous: &I, _: &ReadState, state: &ReadState) -> Result<I, index::Error> {
+        previous.updated(state)
+    }
+}
+
+/// Java's `HollowSchemaHash` of a state's schemas: Hollow's string hash of
+/// their text, in name order.
+fn schema_hash(state: &ReadState) -> String {
+    let mut types: Vec<_> = state.types().iter().collect();
+    // Java sorts the names in a TreeMap: by UTF-16 code units.
+    types.sort_by(|a, b| a.name().encode_utf16().cmp(b.name().encode_utf16()));
+    let text: String = types.iter().map(|t| t.schema().to_string()).collect();
+    crate::encoding::hash::hash_string(&text).to_string()
+}
+
+/// The refresh lock: one refresh (or registration) at a time, waited for
+/// with an optional cancel token.
+#[derive(Default)]
+struct RefreshLock {
+    busy: Mutex<bool>,
+    freed: Condvar,
+}
+
+/// How often a refresh waiting for the lock with a cancel token checks it.
+const CANCEL_POLL: Duration = Duration::from_millis(10);
+
+impl RefreshLock {
+    /// Waits for the lock; gives up with [`Error::Cancelled`] when `cancel`
+    /// is cancelled first.
+    fn lock(&self, cancel: Option<&CancelToken>) -> Result<RefreshGuard<'_>, Error> {
+        let mut busy = lock(&self.busy);
+        while *busy {
+            busy = match cancel {
+                None => self.freed.wait(busy).unwrap_or_else(PoisonError::into_inner),
+                Some(cancel) => {
+                    if cancel.is_cancelled() {
+                        return Err(Error::Cancelled);
+                    }
+                    self.freed
+                        .wait_timeout(busy, CANCEL_POLL)
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0
+                }
+            };
+        }
+        *busy = true;
+        Ok(RefreshGuard { lock: self })
+    }
+}
+
+/// Holds the refresh lock; releases it when dropped, a panic included.
+struct RefreshGuard<'a> {
+    lock: &'a RefreshLock,
+}
+
+impl Drop for RefreshGuard<'_> {
+    fn drop(&mut self) {
+        *lock(&self.lock.busy) = false;
+        self.lock.freed.notify_one();
+    }
+}
+
+thread_local! {
+    /// The consumers for which this thread is refreshing (or registering
+    /// an attachment): a call from it that waits for their refresh lock
+    /// would wait for itself.
+    static REFRESHING: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Marks the current thread as running a refresh of one consumer, until
+/// dropped.
+struct RefreshingThread(u64);
+
+impl RefreshingThread {
+    fn enter(consumer: u64) -> RefreshingThread {
+        REFRESHING.with(|r| r.borrow_mut().push(consumer));
+        RefreshingThread(consumer)
+    }
+
+    /// Panics when the current thread runs a refresh of `consumer`: `what`
+    /// would wait for itself.
+    fn check(consumer: u64, what: &str) {
+        if REFRESHING.with(|r| r.borrow().contains(&consumer)) {
+            panic!(
+                "Consumer::{what} called from a listener, metrics collector or attachment builder \
+                 of the same consumer: it would wait for the refresh that called it"
+            );
+        }
+    }
+}
+
+impl Drop for RefreshingThread {
+    fn drop(&mut self) {
+        REFRESHING.with(|r| {
+            let mut r = r.borrow_mut();
+            if let Some(i) = r.iter().rposition(|&c| c == self.0) {
+                r.remove(i);
+            }
+        });
     }
 }
 
@@ -351,14 +1128,54 @@ impl ConsumerBuilder {
     /// The consumer, with no state yet: call [`Consumer::refresh`], or start
     /// a [`Follower`](super::Follower).
     pub fn build(self) -> Consumer {
-        todo!()
+        static NEXT_CONSUMER: AtomicU64 = AtomicU64::new(1);
+        let listeners: Arc<[RegisteredListener]> = self
+            .listeners
+            .into_iter()
+            .zip(0..)
+            .map(|(listener, id)| RegisteredListener { id, listener })
+            .collect();
+        let next_listener = listeners.len() as u64;
+        Consumer {
+            inner: ConsumerInner {
+                id: NEXT_CONSUMER.fetch_add(1, Ordering::Relaxed),
+                retriever: self.retriever,
+                watcher: self.watcher,
+                read_options: self.read_options,
+                double_snapshot: self.double_snapshot,
+                metrics_collector: self.metrics_collector,
+                compressor: self.compressor,
+                current: RwLock::new(Arc::new(Bundle::new(
+                    None,
+                    ReadState::empty(),
+                    Box::new([]),
+                ))),
+                refresh_lock: RefreshLock::default(),
+                registrations: Mutex::new(Vec::new()),
+                listeners: Mutex::new(listeners),
+                next_listener: AtomicU64::new(next_listener),
+                initialized: AtomicBool::new(false),
+                force_double_snapshot: AtomicBool::new(false),
+                failed: Mutex::new(FailedTransitions::default()),
+                metrics: Mutex::new(Metrics::default()),
+                loaded: Mutex::new(false),
+                loaded_changed: Condvar::new(),
+            },
+        }
     }
 }
 
 impl fmt::Debug for ConsumerBuilder {
     /// The configuration, without the trait objects' contents.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        f.debug_struct("ConsumerBuilder")
+            .field("announcement_watcher", &self.watcher.is_some())
+            .field("read_options", &self.read_options)
+            .field("double_snapshot", &self.double_snapshot)
+            .field("listeners", &self.listeners.len())
+            .field("metrics_collector", &self.metrics_collector.is_some())
+            .field("compressor", &self.compressor.is_some())
+            .finish()
     }
 }
 

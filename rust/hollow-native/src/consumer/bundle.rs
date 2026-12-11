@@ -7,6 +7,7 @@ use std::error;
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::Error;
 use crate::read::ReadState;
@@ -26,18 +27,44 @@ use crate::read::ReadState;
 pub struct Bundle {
     version: Option<i64>,
     state: ReadState,
-    attachments: Box<[Slot]>,
+    /// Indexed by a registration's slot; `None` where no attachment was
+    /// built (a slot free when the bundle was published).
+    attachments: Box<[Option<Slot>]>,
 }
 
 /// The value of one attachment in a bundle: the registration it belongs
-/// to, and the value or the error of building it. Designed by the
-/// implementation.
-struct Slot {
-    registration: u64,
-    value: Result<Box<dyn Any + Send + Sync>, Arc<dyn error::Error + Send + Sync>>,
+/// to, and the value or the error of building it. Values are shared, so
+/// that a bundle republished for the same version (an attachment added)
+/// carries the others' values without rebuilding them.
+#[derive(Clone)]
+pub(super) struct Slot {
+    pub(super) registration: u64,
+    pub(super) value: SlotValue,
 }
 
+/// A built value, or why building it failed.
+pub(super) type SlotValue =
+    Result<Arc<dyn Any + Send + Sync>, Arc<dyn error::Error + Send + Sync>>;
+
 impl Bundle {
+    /// A bundle of `state` at `version` with `attachments`.
+    pub(super) fn new(
+        version: Option<i64>,
+        state: ReadState,
+        attachments: Box<[Option<Slot>]>,
+    ) -> Bundle {
+        Bundle {
+            version,
+            state,
+            attachments,
+        }
+    }
+
+    /// The values attached, by slot.
+    pub(super) fn slots(&self) -> &[Option<Slot>] {
+        &self.attachments
+    }
+
     /// The version, or `None` for a consumer that has loaded nothing (or
     /// refreshed to an empty announcement).
     pub fn version(&self) -> Option<i64> {
@@ -61,14 +88,31 @@ impl Bundle {
     ///   it was published before the attachment was registered, by another
     ///   consumer, or before the consumer loaded any version.
     pub fn get<T: Send + Sync + 'static>(&self, attachment: &Attachment<T>) -> Result<&T, Error> {
-        todo!()
+        let registration = &attachment.registration;
+        match self.attachments.get(registration.slot) {
+            Some(Some(slot)) if slot.registration == registration.id => match &slot.value {
+                Ok(value) => value.downcast_ref::<T>().ok_or(Error::NotAttached),
+                Err(err) => Err(Error::AttachmentFailed {
+                    version: self.version,
+                    source: Arc::clone(err),
+                }),
+            },
+            _ => Err(Error::NotAttached),
+        }
     }
 }
 
 impl fmt::Debug for Bundle {
     /// The version, the state's summary and the number of attachments.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        f.debug_struct("Bundle")
+            .field("version", &self.version)
+            .field("state", &self.state)
+            .field(
+                "attachments",
+                &self.attachments.iter().flatten().count(),
+            )
+            .finish()
     }
 }
 
@@ -85,8 +129,39 @@ pub struct Attachment<T> {
 }
 
 /// What a consumer needs to build an attachment, owned by the handles and
-/// seen weakly by the consumer. Designed by the implementation.
-struct Registration {}
+/// seen weakly by the consumer: dropping the last handle drops it, and the
+/// consumer stops building the value.
+pub(super) struct Registration {
+    /// Unique across every consumer of the process, so that a handle never
+    /// reads the value of another registration that took its slot after it
+    /// was dropped, or a slot of another consumer.
+    pub(super) id: u64,
+    /// The index of the value in every bundle that carries it.
+    pub(super) slot: usize,
+    pub(super) attach: Box<dyn ErasedAttach>,
+}
+
+impl Registration {
+    /// A registration of `attach` in `slot`, with a new id.
+    pub(super) fn new(slot: usize, attach: Box<dyn ErasedAttach>) -> Registration {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+        Registration {
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            slot,
+            attach,
+        }
+    }
+}
+
+impl<T> Attachment<T> {
+    /// The handle of `registration`.
+    pub(super) fn new(registration: Arc<Registration>) -> Attachment<T> {
+        Attachment {
+            registration,
+            value: PhantomData,
+        }
+    }
+}
 
 impl<T> Clone for Attachment<T> {
     fn clone(&self) -> Attachment<T> {
@@ -100,7 +175,10 @@ impl<T> Clone for Attachment<T> {
 impl<T> fmt::Debug for Attachment<T> {
     /// The registration's identity and the value's type name.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        f.debug_struct("Attachment")
+            .field("registration", &self.registration.id)
+            .field("value", &std::any::type_name::<T>())
+            .finish()
     }
 }
 
@@ -184,6 +262,7 @@ pub trait Attach: Send + Sync + 'static {
     /// # Errors
     ///
     /// As [`build`](Attach::build).
+    #[allow(unused_variables, reason = "the parameters are named for the documentation")]
     fn update(
         &self,
         previous: &Self::Value,
@@ -205,5 +284,50 @@ where
 
     fn build(&self, state: &ReadState) -> Result<T, E> {
         self(state)
+    }
+}
+
+/// An [`Attach`] with its value type erased: what a [`Registration`]
+/// holds.
+pub(super) trait ErasedAttach: Send + Sync {
+    /// [`Attach::build`].
+    fn build_erased(&self, state: &ReadState) -> SlotValue;
+
+    /// [`Attach::update`], or a build when `previous` is not of the value
+    /// type (it always is: a slot is read only by its registration).
+    fn update_erased(
+        &self,
+        previous: &(dyn Any + Send + Sync),
+        previous_state: &ReadState,
+        state: &ReadState,
+    ) -> SlotValue;
+}
+
+impl<A: Attach> ErasedAttach for A {
+    fn build_erased(&self, state: &ReadState) -> SlotValue {
+        erase(self.build(state))
+    }
+
+    fn update_erased(
+        &self,
+        previous: &(dyn Any + Send + Sync),
+        previous_state: &ReadState,
+        state: &ReadState,
+    ) -> SlotValue {
+        match previous.downcast_ref::<A::Value>() {
+            Some(previous) => erase(self.update(previous, previous_state, state)),
+            None => erase(self.build(state)),
+        }
+    }
+}
+
+fn erase<T, E>(result: Result<T, E>) -> SlotValue
+where
+    T: Send + Sync + 'static,
+    E: Into<Box<dyn error::Error + Send + Sync>>,
+{
+    match result {
+        Ok(value) => Ok(Arc::new(value)),
+        Err(err) => Err(Arc::from(err.into())),
     }
 }
