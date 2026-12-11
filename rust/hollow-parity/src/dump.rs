@@ -9,6 +9,11 @@
 //!
 //! A step that fails writes `step-<i>.error` and ends the command, which
 //! still succeeds: the failure is the step's result.
+//!
+//! With `--api generated`, [`crate::generated`] builds a program around the
+//! typed API `hollow_native::codegen` generates for the data model, and that
+//! program runs this command again through [`run_with`], with its records
+//! read through the generated handles ([`GeneratedApi`]).
 
 use std::collections::HashMap;
 use std::error::Error;
@@ -28,9 +33,21 @@ use hollow_native::schema::{FieldType, Schema};
 
 use crate::args::Args;
 use crate::filter::{Filter, FilterOp};
+use crate::genapi::GeneratedApi;
 
 pub(crate) fn run(args: &Args) -> Result<(), Box<dyn Error>> {
-    args.allow_only(&["blobs", "out", "filter", "mode", "api"])?;
+    match args.get("api") {
+        None => run_with(args, None),
+        Some("generated") => crate::generated::run(args),
+        Some(other) => Err(format!("unknown --api {other}").into()),
+    }
+}
+
+/// The dump command, reading the ordinal dump's records through `api` when
+/// one is given (the generated-API program), with the generic API
+/// otherwise.
+pub(crate) fn run_with(args: &Args, api: Option<&dyn GeneratedApi>) -> Result<(), Box<dyn Error>> {
+    args.allow_only(&["blobs", "out", "filter", "mode"])?;
     let blobs = Path::new(args.require("blobs")?);
     let out = Path::new(args.require("out")?);
     let mode = match args.get("mode").unwrap_or("both") {
@@ -48,11 +65,6 @@ pub(crate) fn run(args: &Args) -> Result<(), Box<dyn Error>> {
         },
         other => return Err(format!("unknown --mode {other}").into()),
     };
-    let generated = match args.get("api") {
-        None => false,
-        Some("generated") => true,
-        Some(other) => return Err(format!("unknown --api {other}").into()),
-    };
     let options = match args.get("filter") {
         None => ReadOptions::new(),
         Some(path) => ReadOptions::new().filter(load_filter(Path::new(path))?),
@@ -60,12 +72,7 @@ pub(crate) fn run(args: &Args) -> Result<(), Box<dyn Error>> {
     fs::create_dir_all(out)?;
     let mut session = Session::new(blobs, options);
     for (i, step) in args.positional().iter().enumerate() {
-        let result = if generated {
-            Err("the generated API (--api generated) is not implemented yet".to_owned())
-        } else {
-            session.apply(step)
-        };
-        let state = match result {
+        let state = match session.apply(step) {
             Ok(state) => state,
             Err(message) => {
                 fs::write(out.join(format!("step-{i}.error")), message)?;
@@ -75,7 +82,7 @@ pub(crate) fn run(args: &Args) -> Result<(), Box<dyn Error>> {
         if mode.ordinal {
             let consumer = session.consumer_lines();
             write_file(&out.join(format!("step-{i}.ordinal.dump")), |w| {
-                write_ordinal(w, &state, consumer.as_ref())
+                write_ordinal(w, &state, consumer.as_ref(), api)
             })?;
             write_file(&out.join(format!("step-{i}.checksum.dump")), |w| {
                 writeln!(w, "#hollow-parity-dump v1 checksum")?;
@@ -270,6 +277,7 @@ fn write_ordinal(
     w: &mut impl Write,
     state: &ReadState,
     consumer: Option<&ConsumerLines>,
+    api: Option<&dyn GeneratedApi>,
 ) -> io::Result<()> {
     writeln!(w, "#hollow-parity-dump v1 ordinal")?;
     if let Some(consumer) = consumer {
@@ -300,6 +308,19 @@ fn write_ordinal(
             t.shard_count()
         )?;
         writeln!(w, "schema {}", schema_line(t.schema()))?;
+        if let Some(api) = api {
+            let mut written = Ok(());
+            let known = api.records(state, t, &mut |ordinal, record| {
+                if written.is_ok() {
+                    written = writeln!(w, "{ordinal}\t{record}");
+                }
+            });
+            written?;
+            if !known {
+                writeln!(w, "!type {} is not in the generated API", t.name())?;
+            }
+            continue;
+        }
         let mut record = |ordinal: Ordinal, line: &mut String| -> io::Result<()> {
             write!(w, "{ordinal}\t")?;
             line.push('\n');
@@ -314,7 +335,7 @@ fn write_ordinal(
                             line.push('\t');
                         }
                         push_field(&mut line, objects, ordinal, field, |line, target| {
-                            write!(line, "@{target}").unwrap();
+                            crate::genapi::push_ref(line, Some(target));
                         });
                     }
                     record(ordinal, &mut line)?;
@@ -368,20 +389,18 @@ fn push_field(
     field: usize,
     push_ref: impl FnOnce(&mut String, Ordinal),
 ) {
+    use crate::genapi::{
+        push_bool, push_bytes, push_double, push_float, push_int, push_long, push_str,
+    };
     match objects.read_value(ordinal, field) {
         None => line.push('~'),
-        Some(FieldValue::Int(v)) => write!(line, "{v}").unwrap(),
-        Some(FieldValue::Long(v)) => write!(line, "{v}").unwrap(),
-        Some(FieldValue::Bool(v)) => write!(line, "{v}").unwrap(),
-        Some(FieldValue::Float(v)) => write!(line, "f{:08x}", v.to_bits()).unwrap(),
-        Some(FieldValue::Double(v)) => write!(line, "d{:016x}", v.to_bits()).unwrap(),
-        Some(FieldValue::String(s)) => push_hollow_str(line, s),
-        Some(FieldValue::Bytes(bytes)) => {
-            line.push('x');
-            for b in bytes {
-                write!(line, "{b:02x}").unwrap();
-            }
-        }
+        Some(FieldValue::Int(v)) => push_int(line, Some(v)),
+        Some(FieldValue::Long(v)) => push_long(line, Some(v)),
+        Some(FieldValue::Bool(v)) => push_bool(line, Some(v)),
+        Some(FieldValue::Float(v)) => push_float(line, Some(v)),
+        Some(FieldValue::Double(v)) => push_double(line, Some(v)),
+        Some(FieldValue::String(s)) => push_str(line, Some(s)),
+        Some(FieldValue::Bytes(bytes)) => push_bytes(line, Some(bytes)),
         Some(FieldValue::Ref(target)) => push_ref(line, target),
     }
 }
@@ -405,7 +424,7 @@ fn push_ordinals(
 
 /// Appends a stored string, quoted: printable ASCII as is, everything else
 /// as `\uXXXX` UTF-16 code units, unpaired surrogates included.
-fn push_hollow_str(line: &mut String, s: HollowStr<'_>) {
+pub(crate) fn push_hollow_str(line: &mut String, s: HollowStr<'_>) {
     match s.as_ascii_str() {
         Some(ascii) => push_quoted(line, ascii.encode_utf16()),
         None => push_quoted(line, s.code_units()),

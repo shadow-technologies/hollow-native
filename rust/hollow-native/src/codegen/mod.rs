@@ -194,7 +194,7 @@
 
 use std::{error, fmt};
 
-use crate::schema::{Schema, SchemaKind};
+use crate::schema::Schema;
 
 mod names;
 mod plan;
@@ -506,8 +506,7 @@ pub fn names(schemas: &[Schema], config: &Config) -> Result<Vec<TypeNames>, Erro
                 .map(|s| s.fields.iter().map(|f| f.ident.clone()).collect())
                 .unwrap_or_default();
             TypeNames {
-                name: name.to_owned(),
-                kind: schema.kind(),
+                schema: schema.clone(),
                 rust_type: plan.rust_type(name),
                 options: options_expr(&plan.parts(name), &config.crate_path),
                 getters,
@@ -541,8 +540,7 @@ fn options_expr(parts: &Parts, crate_path: &str) -> String {
 /// What [`generate`] calls one schema type in Rust ([`names`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeNames {
-    name: String,
-    kind: SchemaKind,
+    schema: Schema,
     rust_type: String,
     options: String,
     getters: Vec<String>,
@@ -551,12 +549,12 @@ pub struct TypeNames {
 impl TypeNames {
     /// The Hollow type's name.
     pub fn name(&self) -> &str {
-        &self.name
+        self.schema.name()
     }
 
-    /// The type's kind.
-    pub fn kind(&self) -> SchemaKind {
-        self.kind
+    /// The type's schema, as given.
+    pub fn schema(&self) -> &Schema {
+        &self.schema
     }
 
     /// The Rust type that maps to it, as written in the generated code: the
@@ -577,8 +575,9 @@ impl TypeNames {
         &self.options
     }
 
-    /// The getters of an object type's handle, in schema field order, as
-    /// written in source (`r#type`); empty for other kinds.
+    /// The getters of an object type's handle, one per field of its
+    /// [schema](TypeNames::schema), in order, as written in source
+    /// (`r#type`); empty for other kinds.
     pub fn getters(&self) -> &[String] {
         &self.getters
     }
