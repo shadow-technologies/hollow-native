@@ -49,6 +49,10 @@ use crate::read::ReadState;
 ///    [`refresh_failed`](RefreshListener::refresh_failed) at the point of
 ///    failure.
 ///
+/// Outside that order, [`watch_failed`](RefreshListener::watch_failed)
+/// tells of an announcement watcher that could not say which version to be
+/// on.
+///
 /// The states given to listeners are the states reached; the consumer
 /// publishes only the last ([`Consumer::refresh_with`](super::Consumer::refresh_with)).
 ///
@@ -114,6 +118,15 @@ pub trait RefreshListener: Send + Sync {
         error: &Error,
     ) {
     }
+
+    /// The consumer's [`AnnouncementWatcher`](super::AnnouncementWatcher)
+    /// failed (`error` is an [`Error::Watcher`]): a refresh to the
+    /// announced version ([`Consumer::refresh`](super::Consumer::refresh))
+    /// fails with it, and a [`Follower`](super::Follower) skips the check
+    /// and tries again at the next one. The consumer stays on its version;
+    /// [`Metrics::failed_watches`](super::Metrics::failed_watches) counts
+    /// these failures. No other event of a refresh comes with it.
+    fn watch_failed(&self, error: &Error) {}
 }
 
 /// A shared listener is a listener, so that the code that registers one can
@@ -121,6 +134,10 @@ pub trait RefreshListener: Send + Sync {
 impl<L: RefreshListener + ?Sized> RefreshListener for Arc<L> {
     fn version_detected(&self, info: &VersionInfo) {
         (**self).version_detected(info);
+    }
+
+    fn watch_failed(&self, error: &Error) {
+        (**self).watch_failed(error);
     }
 
     fn refresh_started(&self, current: Option<i64>, requested: i64) {

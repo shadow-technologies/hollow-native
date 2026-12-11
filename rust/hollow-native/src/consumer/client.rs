@@ -271,7 +271,7 @@ impl Consumer {
                 None => VersionInfo::new(LATEST_VERSION),
                 Some(watcher) => watcher
                     .latest()
-                    .map_err(Error::Watcher)?
+                    .map_err(|err| self.watch_failed(err))?
                     .unwrap_or_else(|| VersionInfo::announced(VERSION_NONE, BTreeMap::new())),
             },
         };
@@ -855,6 +855,28 @@ impl Consumer {
         slots.into_boxed_slice()
     }
 
+    /// Tells listeners and metrics that the announcement watcher failed
+    /// with `err`, and returns it as an [`Error::Watcher`].
+    pub(super) fn watch_failed(&self, err: io::Error) -> Error {
+        let error = Error::Watcher(err);
+        let metrics = {
+            let mut metrics = lock(&self.inner.metrics);
+            metrics.failed_watches += 1;
+            metrics.clone()
+        };
+        let listeners = Arc::clone(&lock(&self.inner.listeners));
+        Listeners(&listeners).each(|l| l.watch_failed(&error));
+        if let Some(collector) = &self.inner.metrics_collector {
+            collector.collect(&metrics);
+        }
+        error
+    }
+
+    /// Counts a panic a follower caught from a refresh.
+    pub(super) fn follower_panicked(&self) {
+        lock(&self.inner.metrics).follower_panics += 1;
+    }
+
     /// Records a refresh's outcome in the metrics and passes them on.
     fn record_metrics(&self, succeeded: bool) {
         let inner = &self.inner;
@@ -1355,6 +1377,13 @@ pub struct Metrics {
     /// Deltas that failed to apply and are remembered as failed (Java's
     /// `getNumFailedDeltaTransitions`).
     pub failed_delta_transitions: usize,
+    /// Times the announcement watcher failed
+    /// ([`RefreshListener::watch_failed`]).
+    pub failed_watches: u64,
+    /// Panics a [`Follower`](super::Follower) caught from a refresh (from a
+    /// listener, a metrics collector or an attachment builder). The
+    /// follower keeps following; the consumer stays on its bundle.
+    pub follower_panics: u64,
 }
 
 /// Receives a consumer's [`Metrics`] after every refresh that succeeds or

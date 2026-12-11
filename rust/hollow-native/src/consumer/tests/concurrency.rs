@@ -355,4 +355,42 @@ fn the_follower_survives_a_panicking_listener() {
     let _follower = Follower::spawn(Arc::clone(&consumer), Duration::from_millis(10)).unwrap();
     assert!(consumer.wait_for_initial_load(Duration::from_secs(10)));
     assert_eq!(consumer.current().version(), Some(4));
+    // The panic is counted.
+    assert_eq!(consumer.metrics().follower_panics, 1);
+}
+
+/// A watcher that fails (a corrupt announcement file) is reported at every
+/// check, to the listeners and the metrics, and the follower goes on once
+/// it is readable again. It used to drop the error: refreshes stopped for
+/// good, and nothing said so.
+#[test]
+fn the_follower_reports_a_failing_watcher() {
+    #[derive(Default)]
+    struct Watches(AtomicUsize);
+    impl RefreshListener for Watches {
+        fn watch_failed(&self, error: &Error) {
+            assert!(matches!(error, Error::Watcher(_)), "{error}");
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    let dir = TempDir::new("follower-watch");
+    RESHARD.write_to(dir.path());
+    std::fs::write(dir.path().join(crate::blob::ANNOUNCEMENT_FILE), "not a version").unwrap();
+    let watches = Arc::new(Watches::default());
+    let consumer = Arc::new(
+        Consumer::builder(FilesystemRetriever::new(dir.path()))
+            .announcement_watcher(FilesystemAnnouncementWatcher::new(dir.path()))
+            .listener(Arc::clone(&watches))
+            .build(),
+    );
+    let follower = Follower::spawn(Arc::clone(&consumer), Duration::from_millis(10)).unwrap();
+    assert!(eventually(|| watches.0.load(Ordering::Relaxed) >= 2));
+    assert!(consumer.metrics().failed_watches >= 2);
+    assert_eq!(consumer.current().version(), None);
+    // A refresh to the announced version fails alike.
+    assert!(matches!(consumer.refresh(), Err(Error::Watcher(_))));
+    write_announcement(dir.path(), 2).unwrap();
+    assert!(consumer.wait_for_initial_load(Duration::from_secs(10)));
+    assert_eq!(consumer.current().version(), Some(2));
+    drop(follower);
 }

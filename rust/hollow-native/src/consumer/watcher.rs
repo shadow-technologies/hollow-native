@@ -84,7 +84,19 @@ impl AnnouncementWatcher for FilesystemAnnouncementWatcher {
 /// refreshes to it ([`Consumer::refresh`]). Without a watcher it refreshes
 /// to the newest version the blob store reaches at every tick. A failed
 /// refresh is reported to the consumer's listeners and metrics, like any
-/// other, and tried again at the next tick.
+/// other, and tried again at the next tick; so is a watcher that fails
+/// ([`RefreshListener::watch_failed`](super::RefreshListener::watch_failed),
+/// [`Metrics::failed_watches`](super::Metrics::failed_watches)): a corrupt
+/// announcement file is reported at every tick until it is fixed.
+///
+/// A panic in a refresh (from a listener, the metrics collector or an
+/// attachment builder) is caught, counted in
+/// [`Metrics::follower_panics`](super::Metrics::follower_panics) (the
+/// panic hook has printed it, as for any panic), and the follower keeps
+/// following: the consumer is left on its bundle, usable, by a panicking
+/// refresh, and the next version may well succeed where this one did not,
+/// so stopping would turn one bad version into a consumer that stops
+/// updating without anyone being told.
 ///
 /// Dropping the follower (or calling [`stop`](Follower::stop)) stops it:
 /// the refresh in progress, if any, is cancelled (it was given a
@@ -185,8 +197,10 @@ impl fmt::Debug for Follower {
 /// `cancel` is cancelled.
 fn follow(consumer: &Consumer, interval: Duration, cancel: &CancelToken) {
     while !cancel.is_cancelled() {
-        // A panicking listener fails this check only; the next one runs.
-        let _ = panic::catch_unwind(AssertUnwindSafe(|| check(consumer, cancel)));
+        // A panic fails this check only (see `Follower`); the next one runs.
+        if panic::catch_unwind(AssertUnwindSafe(|| check(consumer, cancel))).is_err() {
+            consumer.follower_panicked();
+        }
         let deadline = Instant::now() + interval;
         loop {
             if cancel.is_cancelled() {
@@ -203,14 +217,18 @@ fn follow(consumer: &Consumer, interval: Duration, cancel: &CancelToken) {
 }
 
 /// Refreshes `consumer` if the announced version is not its version, or
-/// to the newest version without a watcher. A failure is the consumer's
-/// listeners' and metrics' to report; the next check tries again.
+/// to the newest version without a watcher. A failure, of the watcher or
+/// of the refresh, is reported to the consumer's listeners and metrics;
+/// the next check tries again.
 fn check(consumer: &Consumer, cancel: &CancelToken) {
     let target = match consumer.watcher() {
         None => RefreshTarget::Announced,
         Some(watcher) => match watcher.latest() {
-            // Nothing announced, or unreadable for now.
-            Ok(None) | Err(_) => return,
+            Ok(None) => return,
+            Err(err) => {
+                consumer.watch_failed(err);
+                return;
+            }
             Ok(Some(info)) if Some(info.version) == consumer.current().version() => return,
             Ok(Some(info)) => RefreshTarget::Version(info),
         },

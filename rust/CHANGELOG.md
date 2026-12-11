@@ -278,3 +278,10 @@ Defects found by an independent review of the library:
   directory; `FilesystemRetriever`'s cache syncs a blob saved from its
   fallback before giving it the blob's name, so a file under a blob's
   name is always complete.
+- `Follower`: a failing announcement watcher (a corrupt announcement file)
+  is reported at every check through the new
+  `RefreshListener::watch_failed` and `Metrics::failed_watches` (as is a
+  failing watcher in `Consumer::refresh`); the follower dropped the error
+  and stopped updating without telling anyone. A panic in a refresh is
+  counted in the new `Metrics::follower_panics` and the follower keeps
+  following, as its documentation now says.
