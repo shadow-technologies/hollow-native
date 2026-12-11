@@ -245,18 +245,19 @@ fn finish(
     let mut words = Vec::with_capacity(need.max(old_words.len()));
     words.extend_from_slice(old_words);
     words.resize(need.max(old_words.len()), 0);
-    let mut touched = Vec::new();
+    // The ordinals removed or added, as bits over the same range: a removed
+    // ordinal beyond it held no record before or after.
+    let mut touched_bits = vec![0u64; words.len()];
+    let mut touched_count = 0;
     for i in 0..n {
         let changed = shards.ordinals(i);
-        touched.reserve(changed.removed.len() + changed.added.len());
+        touched_count += changed.removed.len() + changed.added.len();
         for &o in &changed.removed {
             let g = global(i, o);
-            if let Some(w) = words.get_mut((g >> 6) as usize) {
-                *w &= !(1 << (g & 63));
-            }
-            // Ordinals beyond 2^32 hold no record anywhere.
-            if let Ok(g) = u32::try_from(g) {
-                touched.push(g);
+            let w = (g >> 6) as usize;
+            if w < words.len() {
+                words[w] &= !(1 << (g & 63));
+                touched_bits[w] |= 1 << (g & 63);
             }
         }
         for &o in &changed.added {
@@ -264,7 +265,16 @@ fn finish(
             // max ordinal: the word exists.
             let g = global(i, o);
             words[(g >> 6) as usize] |= 1 << (g & 63);
-            touched.push(g as u32);
+            touched_bits[(g >> 6) as usize] |= 1 << (g & 63);
+        }
+    }
+    // In ascending order without a sort: O(words + ordinals).
+    let mut touched = Vec::with_capacity(touched_count);
+    for (w, &bits) in touched_bits.iter().enumerate() {
+        let mut bits = bits;
+        while bits != 0 {
+            touched.push((w as u32) << 6 | bits.trailing_zeros());
+            bits &= bits - 1;
         }
     }
     // A record the delta neither removes nor keeps room for is corrupt
@@ -281,8 +291,6 @@ fn finish(
     }
     let populated = OrdinalSet::from_words(ordinals::trim(words, max_ordinal));
     check_shard_bounds(&populated, &shard_records)?;
-    touched.sort_unstable();
-    touched.dedup();
     Ok(TypeDelta {
         index,
         shards,
