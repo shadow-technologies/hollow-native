@@ -12,6 +12,7 @@
 //! - [`hollow_native::blob::Compressor`]
 //! - [`hollow_native::codegen`]
 //! - [`hollow_native::codegen::generate`]
+//! - [`hollow_native::codegen::names`]
 //! - [`hollow_native::consumer`]
 //! - [`hollow_native::consumer::AnnouncementWatcher`]
 //! - [`hollow_native::consumer::Attach`]
@@ -40,6 +41,7 @@
 //! - [`hollow_native::index`]
 //! - [`hollow_native::model`]
 //! - [`hollow_native::model::Error`]
+//! - [`hollow_native::model::HollowType::read_owned`]
 //! - [`hollow_native::model::MapOf`]
 //! - [`hollow_native::model::Model`]
 //! - [`hollow_native::model::PrimaryKeyIndex`]
@@ -66,11 +68,16 @@
 //! - [`hollow_native::producer::Publisher::withdraw`]
 //! - [`hollow_native::producer::validation`]
 //! - [`hollow_native::read`]
+//! - [`hollow_native::read::Column`]
+//! - [`hollow_native::read::FieldValue`]
 //! - [`hollow_native::read::HollowStr`]
+//! - [`hollow_native::read::ObjectRecord`]
+//! - [`hollow_native::read::ObjectState`]
 //! - [`hollow_native::read::OrdinalSet`]
 //! - [`hollow_native::read::ReadOptions`]
 //! - [`hollow_native::read::ReadState`]
 //! - [`hollow_native::read::ReadState::changes_since`]
+//! - [`hollow_native::read::ReadState::object_type`]
 //! - [`hollow_native::read::TypeFilter`]
 //! - [`hollow_native::schema`]
 //! - [`hollow_native::schema::Schema::parse`]
@@ -89,6 +96,7 @@ use hollow_native::blob as _;
 use hollow_native::blob::Compressor as _;
 use hollow_native::codegen as _;
 use hollow_native::codegen::generate as _;
+use hollow_native::codegen::names as _;
 use hollow_native::consumer as _;
 use hollow_native::consumer::AnnouncementWatcher as _;
 use hollow_native::consumer::Attach as _;
@@ -110,6 +118,7 @@ use hollow_native::consumer::VersionInfo as _;
 use hollow_native::index as _;
 use hollow_native::model as _;
 use hollow_native::model::Error as _;
+use hollow_native::model::HollowType as _;
 use hollow_native::model::MapOf as _;
 use hollow_native::model::Model as _;
 use hollow_native::model::PrimaryKeyIndex as _;
@@ -128,7 +137,11 @@ use hollow_native::producer::ProducerBuilder as _;
 use hollow_native::producer::Publisher as _;
 use hollow_native::producer::validation as _;
 use hollow_native::read as _;
+use hollow_native::read::Column as _;
+use hollow_native::read::FieldValue as _;
 use hollow_native::read::HollowStr as _;
+use hollow_native::read::ObjectRecord as _;
+use hollow_native::read::ObjectState as _;
 use hollow_native::read::OrdinalSet as _;
 use hollow_native::read::ReadOptions as _;
 use hollow_native::read::ReadState as _;

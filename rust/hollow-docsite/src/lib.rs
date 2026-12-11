@@ -48,6 +48,8 @@ mod model_data;
 #[cfg(test)]
 mod produce;
 #[cfg(test)]
+mod read_data;
+#[cfg(test)]
 mod testing;
 #[cfg(test)]
 mod walkthrough;

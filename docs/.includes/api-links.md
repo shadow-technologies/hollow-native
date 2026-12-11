@@ -116,6 +116,7 @@
 [hollow_native::blob::Compressor]: https://docs.rs/hollow-native/latest/hollow_native/blob/trait.Compressor.html
 [hollow_native::codegen]: https://docs.rs/hollow-native/latest/hollow_native/codegen/index.html
 [hollow_native::codegen::generate]: https://docs.rs/hollow-native/latest/hollow_native/codegen/fn.generate.html
+[hollow_native::codegen::names]: https://docs.rs/hollow-native/latest/hollow_native/codegen/fn.names.html
 [hollow_native::consumer]: https://docs.rs/hollow-native/latest/hollow_native/consumer/index.html
 [hollow_native::consumer::AnnouncementWatcher]: https://docs.rs/hollow-native/latest/hollow_native/consumer/trait.AnnouncementWatcher.html
 [hollow_native::consumer::Attach]: https://docs.rs/hollow-native/latest/hollow_native/consumer/trait.Attach.html
@@ -144,6 +145,7 @@
 [hollow_native::index]: https://docs.rs/hollow-native/latest/hollow_native/index/index.html
 [hollow_native::model]: https://docs.rs/hollow-native/latest/hollow_native/model/index.html
 [hollow_native::model::Error]: https://docs.rs/hollow-native/latest/hollow_native/model/enum.Error.html
+[hollow_native::model::HollowType::read_owned]: https://docs.rs/hollow-native/latest/hollow_native/model/trait.HollowType.html#tymethod.read_owned
 [hollow_native::model::MapOf]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.MapOf.html
 [hollow_native::model::Model]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.Model.html
 [hollow_native::model::PrimaryKeyIndex]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.PrimaryKeyIndex.html
@@ -170,11 +172,16 @@
 [hollow_native::producer::Publisher::withdraw]: https://docs.rs/hollow-native/latest/hollow_native/producer/trait.Publisher.html#method.withdraw
 [hollow_native::producer::validation]: https://docs.rs/hollow-native/latest/hollow_native/producer/validation/index.html
 [hollow_native::read]: https://docs.rs/hollow-native/latest/hollow_native/read/index.html
+[hollow_native::read::Column]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.Column.html
+[hollow_native::read::FieldValue]: https://docs.rs/hollow-native/latest/hollow_native/read/enum.FieldValue.html
 [hollow_native::read::HollowStr]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.HollowStr.html
+[hollow_native::read::ObjectRecord]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ObjectRecord.html
+[hollow_native::read::ObjectState]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ObjectState.html
 [hollow_native::read::OrdinalSet]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.OrdinalSet.html
 [hollow_native::read::ReadOptions]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ReadOptions.html
 [hollow_native::read::ReadState]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ReadState.html
 [hollow_native::read::ReadState::changes_since]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ReadState.html#method.changes_since
+[hollow_native::read::ReadState::object_type]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ReadState.html#method.object_type
 [hollow_native::read::TypeFilter]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.TypeFilter.html
 [hollow_native::schema]: https://docs.rs/hollow-native/latest/hollow_native/schema/index.html
 [hollow_native::schema::Schema::parse]: https://docs.rs/hollow-native/latest/hollow_native/schema/enum.Schema.html#method.parse
