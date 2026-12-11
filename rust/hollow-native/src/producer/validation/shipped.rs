@@ -27,6 +27,21 @@ const MAX_NULL_KEYS: usize = 100;
 /// Hollow's limit on a type's records, which a minimum may not exceed.
 const MAX_TYPE_RECORDS: i64 = 1 << 29;
 
+/// The message of an index that cannot be built, as Java words the one
+/// Java's index throws for a key path through a null reference.
+fn index_error(err: &crate::index::Error) -> String {
+    match err {
+        crate::index::Error::NullKeyField {
+            type_name,
+            path,
+            ordinal,
+        } => format!(
+            "Cannot hash null primary-key field \"{path}\" in type {type_name} at ordinal {ordinal}"
+        ),
+        err => err.to_string(),
+    }
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -255,7 +270,7 @@ impl DuplicateDataDetectionValidator {
     fn full_scan(&self, state: &ReadState, fields: &[String], paths: &str, b: ValidationResultBuilder) -> ValidationResult {
         match UniqueKeyIndex::new(state, &self.inner.type_name, fields) {
             Ok(index) => self.check_duplicates(&index, paths, b),
-            Err(err) => ValidationResult::builder(&*self.inner.name).error(err.to_string()),
+            Err(err) => ValidationResult::builder(&*self.inner.name).error(index_error(&err)),
         }
     }
 
@@ -409,7 +424,7 @@ impl Validator for DuplicateDataDetectionValidator {
                     lagged.action = Action::BuiltBaseline;
                     result
                 }
-                Err(err) => ValidationResult::builder(&*inner.name).error(err.to_string()),
+                Err(err) => ValidationResult::builder(&*inner.name).error(index_error(&err)),
             };
         }
         lagged.action = Action::RanDelta;
@@ -877,7 +892,7 @@ impl RecordCountPercentChangeValidator {
             return Ok((a, r, 0));
         };
         let removed: HashSet<Ordinal> = removed.into_iter().collect();
-        let index = UniqueKeyIndex::new(prior, name, key).map_err(|e| e.to_string())?;
+        let index = UniqueKeyIndex::new(prior, name, key).map_err(|e| index_error(&e))?;
         let reader = KeyReader::new(produced.state, name, key)?;
         let mut matched = HashSet::new();
         for o in added {
@@ -1088,7 +1103,7 @@ pub(super) fn modifications(
     };
     let current = match UniqueKeyIndex::new(produced.state, type_name, &key) {
         Ok(index) => index,
-        Err(err) => return thrown(err.to_string()),
+        Err(err) => return thrown(index_error(&err)),
     };
     let reader = match KeyReader::new(prior, type_name, &key) {
         Ok(reader) => reader,

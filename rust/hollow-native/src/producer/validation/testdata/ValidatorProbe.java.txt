@@ -1,0 +1,296 @@
+// ValidatorProbe runs Java's stock producer validators over a scenario
+// script (see validation's probe_test.go) and prints every cycle's
+// validation results. Build and run it against the parity driver's jar:
+//
+//   javac -cp $JAR -d classes ValidatorProbe.java
+//   java -cp $JAR:classes ValidatorProbe script.txt > java.out
+import com.netflix.hollow.api.consumer.fs.HollowFilesystemBlobRetriever;
+import com.netflix.hollow.api.producer.HollowProducer;
+import com.netflix.hollow.api.producer.fs.HollowFilesystemPublisher;
+import com.netflix.hollow.api.producer.fs.HollowInMemoryBlobStager;
+import com.netflix.hollow.api.producer.validation.DuplicateDataDetectionValidator;
+import com.netflix.hollow.api.producer.validation.MinimumRecordCountValidator;
+import com.netflix.hollow.api.producer.validation.NullPrimaryKeyFieldValidator;
+import com.netflix.hollow.api.producer.validation.ObjectModificationValidator;
+import com.netflix.hollow.api.producer.validation.RecordCountPercentChangeValidator;
+import com.netflix.hollow.api.producer.validation.RecordCountVarianceValidator;
+import com.netflix.hollow.api.producer.validation.ValidationResult;
+import com.netflix.hollow.api.producer.validation.ValidationStatus;
+import com.netflix.hollow.api.producer.validation.ValidationStatusListener;
+import com.netflix.hollow.api.producer.validation.ValidatorListener;
+import com.netflix.hollow.api.custom.HollowAPI;
+import com.netflix.hollow.api.objects.generic.GenericHollowObject;
+import com.netflix.hollow.core.write.objectmapper.HollowInline;
+import com.netflix.hollow.core.write.objectmapper.HollowPrimaryKey;
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+
+public class ValidatorProbe {
+    @HollowPrimaryKey(fields = {"id"})
+    static class TypeWithPrimaryKey {
+        int id;
+        String name;
+        TypeWithPrimaryKey(int id, String name) { this.id = id; this.name = name; }
+    }
+
+    @HollowPrimaryKey(fields = {"id", "name"})
+    static class VarianceRecord {
+        int id;
+        String name;
+        String desc;
+        VarianceRecord(int id, String name, String desc) { this.id = id; this.name = name; this.desc = desc; }
+    }
+
+    @HollowPrimaryKey(fields = {"id", "code"})
+    static class TypeA {
+        int id;
+        String code;
+        String data;
+        TypeA(int id, String code, String data) { this.id = id; this.code = code; this.data = data; }
+    }
+
+    // Nullable keys: inline (INT and STRING fields), several fields, a path
+    // through a reference, and a reference to a boxed type.
+    @HollowPrimaryKey(fields = {"id"})
+    static class NullableKey {
+        @HollowInline Integer id;
+        @HollowInline String name;
+        NullableKey(Integer id, String name) { this.id = id; this.name = name; }
+    }
+
+    @HollowPrimaryKey(fields = {"id", "name"})
+    static class NullableMultiKey {
+        @HollowInline Integer id;
+        @HollowInline String name;
+        NullableMultiKey(Integer id, String name) { this.id = id; this.name = name; }
+    }
+
+    @HollowPrimaryKey(fields = {"nested.id"})
+    static class NestedKey {
+        NestedValue nested;
+        NestedKey(NestedValue nested) { this.nested = nested; }
+    }
+
+    static class NestedValue {
+        Integer id;
+        NestedValue(Integer id) { this.id = id; }
+    }
+
+    @HollowPrimaryKey(fields = {"id"})
+    static class RefKey {
+        Integer id;
+        String name;
+        RefKey(Integer id, String name) { this.id = id; this.name = name; }
+    }
+
+    static final class Toggle implements ValidatorListener {
+        final AtomicBoolean fail = new AtomicBoolean();
+        public String getName() { return "ToggleValidator"; }
+        public ValidationResult onValidate(HollowProducer.ReadState readState) {
+            return fail.get() ? ValidationResult.from(this).failed("forced failure") : ValidationResult.from(this).passed();
+        }
+    }
+
+    static final class Recorder implements ValidationStatusListener {
+        ValidationStatus status;
+        public void onValidationStatusStart(long version) { status = null; }
+        public void onValidationStatusComplete(ValidationStatus status, long version, Duration elapsed) { this.status = status; }
+    }
+
+    public static void main(String[] args) throws Exception {
+        List<String> lines = Files.readAllLines(new File(args[0]).toPath());
+        AtomicBoolean incremental = new AtomicBoolean(true);
+        AtomicReference<Float> threshold = new AtomicReference<>(0f);
+        AtomicReference<Integer> minCount = new AtomicReference<>(0);
+        Toggle other = new Toggle();
+        List<Object> validators = new ArrayList<>();
+        String kind = "";
+        HollowProducer producer = null;
+        Path dir = null;
+        Recorder recorder = null;
+        AtomicLong versions = new AtomicLong();
+        StringBuilder out = new StringBuilder();
+        for (String line : lines) {
+            line = line.trim();
+            if (line.isEmpty()) continue;
+            String[] f = line.split(" ");
+            out.append("> ").append(line).append('\n');
+            switch (f[0]) {
+                case "#":
+                    break;
+                case "new": {
+                    kind = f[1];
+                    incremental.set(true);
+                    other.fail.set(false);
+                    validators = new ArrayList<>();
+                    switch (kind) {
+                        case "ddd": validators.add(new DuplicateDataDetectionValidator(TypeWithPrimaryKey.class)); break;
+                        case "ddd-inc": validators.add(new DuplicateDataDetectionValidator(TypeWithPrimaryKey.class, incremental::get)); break;
+                        case "ddd-name": validators.add(new DuplicateDataDetectionValidator("TypeWithPrimaryKey", new String[] {"name"})); break;
+                        case "ddd-missing": validators.add(new DuplicateDataDetectionValidator("Missing")); break;
+                        case "variance": {
+                            threshold.set(Float.parseFloat(f[2]));
+                            validators.add(new RecordCountVarianceValidator("VarianceRecord", threshold::get));
+                            break;
+                        }
+                        case "ddd-null": validators.add(new DuplicateDataDetectionValidator(NullableKey.class, incremental::get)); break;
+                        case "ddd-null-name": validators.add(new DuplicateDataDetectionValidator("NullableKey", new String[] {"name"}, incremental::get)); break;
+                        case "ddd-null-ref": validators.add(new DuplicateDataDetectionValidator(RefKey.class, incremental::get)); break;
+                        case "min":
+                            minCount.set(f[2].equals("null") ? null : Integer.valueOf(f[2]));
+                            validators.add(new MinimumRecordCountValidator("TypeWithPrimaryKey", minCount::get));
+                            break;
+                        case "min-missing": validators.add(new MinimumRecordCountValidator("Missing", () -> 0)); break;
+                        case "nullpk-single": validators.add(new NullPrimaryKeyFieldValidator("NullableKey")); break;
+                        case "nullpk-multi": validators.add(new NullPrimaryKeyFieldValidator("NullableMultiKey")); break;
+                        case "nullpk-nested": validators.add(new NullPrimaryKeyFieldValidator("NestedKey")); break;
+                        case "nullpk-nokey": validators.add(new NullPrimaryKeyFieldValidator("NestedValue")); break;
+                        case "nullpk-missing": validators.add(new NullPrimaryKeyFieldValidator("Missing")); break;
+                        case "percent": {
+                            RecordCountPercentChangeValidator.Threshold.ThresholdBuilder tb = RecordCountPercentChangeValidator.Threshold.builder();
+                            if (!f[2].equals("-")) { float x = Float.parseFloat(f[2]); tb.withRemovedPercentageThreshold(() -> x); }
+                            if (!f[3].equals("-")) { float x = Float.parseFloat(f[3]); tb.withAddedPercentageThreshold(() -> x); }
+                            if (!f[4].equals("-")) { float x = Float.parseFloat(f[4]); tb.withUpdatedPercentageThreshold(() -> x); }
+                            validators.add(new RecordCountPercentChangeValidator("VarianceRecord", tb.build()));
+                            break;
+                        }
+                        case "percent-null": {
+                            validators.add(new RecordCountPercentChangeValidator("NullableKey",
+                                RecordCountPercentChangeValidator.Threshold.builder().withAddedPercentageThreshold(() -> 0.5f).build()));
+                            break;
+                        }
+                        case "percent-nokey": {
+                            validators.add(new RecordCountPercentChangeValidator("NestedValue",
+                                RecordCountPercentChangeValidator.Threshold.builder().withAddedPercentageThreshold(() -> 0.5f).build()));
+                            break;
+                        }
+                        case "percent-missing": {
+                            validators.add(new RecordCountPercentChangeValidator("Missing",
+                                RecordCountPercentChangeValidator.Threshold.builder().withAddedPercentageThreshold(() -> 0.5f).build()));
+                            break;
+                        }
+                        case "modification-null":
+                            validators.add(new ObjectModificationValidator<HollowAPI, GenericHollowObject>("NullableKey",
+                                (a, b) -> true, HollowAPI::new, (api, ordinal) -> new GenericHollowObject(api.getDataAccess(), "NullableKey", ordinal)));
+                            break;
+                        case "modification":
+                            validators.add(new ObjectModificationValidator<HollowAPI, GenericHollowObject>("TypeA",
+                                (a, b) -> a.getObject("data").getString("value").length() <= b.getObject("data").getString("value").length(),
+                                HollowAPI::new, (api, ordinal) -> new GenericHollowObject(api.getDataAccess(), "TypeA", ordinal)));
+                            break;
+                        default: throw new IllegalArgumentException(kind);
+                    }
+                    validators.add(other);
+                }
+                // fall through: a new producer
+                case "reuse": {
+                    dir = Files.createTempDirectory("validator-probe");
+                    recorder = new Recorder();
+                    versions.set(0);
+                    HollowProducer.Builder<?> b = HollowProducer.withPublisher(new HollowFilesystemPublisher(dir))
+                            .withBlobStager(new HollowInMemoryBlobStager())
+                            .withVersionMinter(versions::incrementAndGet)
+                            .withListener(recorder);
+                    for (Object v : validators) b.withListener((ValidatorListener) v);
+                    producer = b.build();
+                    // The kinds with nullable keys declare their data model up front.
+                    if (kind.startsWith("ddd-null") || kind.startsWith("nullpk") || kind.equals("percent-null") || kind.equals("percent-nokey") || kind.equals("modification-null")) {
+                        producer.initializeDataModel(recordClass(kind));
+                    }
+                    break;
+                }
+                case "init":
+                    producer.initializeDataModel(recordClass(kind));
+                    break;
+                case "incremental": incremental.set(f[1].equals("on")); break;
+                case "other": other.fail.set(f[1].equals("fail")); break;
+                case "threshold":
+                    if (kind.equals("min")) minCount.set(f[1].equals("null") ? null : Integer.valueOf(f[1]));
+                    else threshold.set(f[1].equals("null") ? null : Float.parseFloat(f[1]));
+                    break;
+                case "restore":
+                    producer.restore(Long.parseLong(f[1]), new HollowFilesystemBlobRetriever(dir));
+                    break;
+                case "range":
+                case "nulls":
+                case "cycle": {
+                    final String k = kind;
+                    final String[] recs;
+                    if (f[0].equals("range")) {
+                        int from = Integer.parseInt(f[1]), to = Integer.parseInt(f[2]);
+                        recs = new String[to - from + 2];
+                        recs[0] = "range";
+                        for (int i = from; i <= to; i++) recs[i - from + 1] = i + ":r" + i + ":";
+                    } else if (f[0].equals("nulls")) {
+                        int n = Integer.parseInt(f[1]);
+                        recs = new String[n + 1];
+                        recs[0] = "nulls";
+                        for (int i = 0; i < n; i++) recs[i + 1] = "~:n" + i;
+                    } else {
+                        recs = f;
+                    }
+                    try {
+                        long v = producer.runCycle(ws -> {
+                            for (int i = 1; i < recs.length; i++) {
+                                String[] p = recs[i].split(":", -1);
+                                ws.add(record(k, p));
+                            }
+                        });
+                        out.append("ok ").append(v).append('\n');
+                    } catch (RuntimeException e) {
+                        out.append("failed\n");
+                    }
+                    if (recorder.status != null) {
+                        for (ValidationResult r : recorder.status.getResults()) {
+                            out.append("  ").append(r.getResultType()).append(' ').append(r.getName())
+                               .append(" | ").append(r.getMessage())
+                               .append(" | ").append(new TreeMap<>(r.getDetails())).append('\n');
+                        }
+                    }
+                    recorder.status = null;
+                    break;
+                }
+                default: throw new IllegalArgumentException(line);
+            }
+        }
+        System.out.print(out);
+    }
+
+    static Class<?> recordClass(String kind) {
+        if (kind.equals("ddd-null-ref")) return RefKey.class;
+        if (kind.equals("nullpk-multi")) return NullableMultiKey.class;
+        if (kind.equals("nullpk-nested") || kind.equals("nullpk-nokey") || kind.equals("percent-nokey")) return NestedKey.class;
+        if (kind.startsWith("ddd-null") || kind.startsWith("nullpk") || kind.equals("percent-null") || kind.equals("modification-null")) return NullableKey.class;
+        if (kind.startsWith("ddd") || kind.startsWith("min")) return TypeWithPrimaryKey.class;
+        if (kind.startsWith("percent")) return VarianceRecord.class;
+        if (kind.equals("variance")) return VarianceRecord.class;
+        return TypeA.class;
+    }
+
+    // A record of the kind: id:name, with "~" for a null; for NestedKey a
+    // nested id, "~" for a null id and "-" for a null nested record.
+    static Object record(String kind, String[] p) {
+        Class<?> c = recordClass(kind);
+        if (c == NestedKey.class) return new NestedKey(p[0].equals("-") ? null : new NestedValue(nullableInt(p[0])));
+        if (c == NullableKey.class) return new NullableKey(nullableInt(p[0]), nullable(p[1]));
+        if (c == NullableMultiKey.class) return new NullableMultiKey(nullableInt(p[0]), nullable(p[1]));
+        if (c == RefKey.class) return new RefKey(nullableInt(p[0]), nullable(p[1]));
+        int id = Integer.parseInt(p[0]);
+        if (c == TypeWithPrimaryKey.class) return new TypeWithPrimaryKey(id, p[1]);
+        if (c == VarianceRecord.class) return new VarianceRecord(id, p[1], p[2]);
+        return new TypeA(id, p[1], p[2]);
+    }
+
+    static Integer nullableInt(String s) { return s.equals("~") ? null : Integer.valueOf(s); }
+
+    static String nullable(String s) { return s.equals("~") ? null : s; }
+}

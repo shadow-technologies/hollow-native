@@ -79,6 +79,8 @@ use super::{Listener, ProducedState};
 
 mod javafmt;
 mod shipped;
+#[cfg(test)]
+mod tests;
 
 pub use shipped::{
     DuplicateDataDetectionValidator, MinimumRecordCountValidator, NullPrimaryKeyFieldValidator,
