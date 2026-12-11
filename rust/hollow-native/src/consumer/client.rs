@@ -152,6 +152,13 @@ impl CurrentBundle {
 /// returns its own bundle when it has not moved; only after a refresh does
 /// it take the lock, once, to catch up.
 ///
+/// Measured on the performance comparison's dataset (4 CPUs, heavily
+/// loaded): `Consumer::current` takes 11 ns from one thread, but four
+/// threads together made fewer calls than one (about 100 against 335
+/// million in 4 s), with a p99 of 2.4 microseconds; `BundleReader::current`
+/// takes 0.7 ns (p99 1.4 ns) and scales, refreshes on another thread
+/// included.
+///
 /// A reader is owned (it shares the consumer's current bundle, not the
 /// consumer), `Send`, and meant for one thread: give each worker thread its
 /// own, made once. It keeps the bundle it last returned alive until its next
