@@ -67,6 +67,10 @@ macro_rules! scalars {
                 view.get(ordinal)
             }
 
+            fn all(view: &BoxedView<$col>) -> impl Iterator<Item = $col> + '_ {
+                view.values()
+            }
+
             fn read_owned(value: $col) -> Result<$ty, Error> {
                 <$ty as Field>::read_owned(Some(value))
             }
@@ -317,6 +321,10 @@ impl HollowType for String {
     #[inline]
     fn get(view: &BoxedView<str>, ordinal: Ordinal) -> Option<HollowStr<'_>> {
         view.get(ordinal)
+    }
+
+    fn all(view: &BoxedView<str>) -> impl Iterator<Item = HollowStr<'_>> + '_ {
+        view.values()
     }
 
     /// Decodes the text; unpaired surrogates become U+FFFD (see
@@ -666,6 +674,10 @@ macro_rules! transparent {
                 T::get(view, ordinal)
             }
 
+            fn all(view: &T::TypeView) -> impl Iterator<Item = T::Value<'_>> + '_ {
+                T::all(view)
+            }
+
             fn read_owned(value: T::Value<'_>) -> Result<$ptr<T>, Error> {
                 T::read_owned(value).map($ptr::new)
             }
@@ -770,6 +782,10 @@ impl<T: HollowType> HollowType for Vec<T> {
         view.get(ordinal)
     }
 
+    fn all(view: &ListView<T>) -> impl Iterator<Item = ListRef<'_, T>> + '_ {
+        view.all()
+    }
+
     fn read_owned(value: ListRef<'_, T>) -> Result<Vec<T>, Error> {
         value.read_owned()
     }
@@ -813,6 +829,10 @@ where
         view.get(ordinal)
     }
 
+    fn all(view: &SetView<T>) -> impl Iterator<Item = SetRef<'_, T>> + '_ {
+        view.all()
+    }
+
     fn read_owned(value: SetRef<'_, T>) -> Result<HashSet<T, S>, Error> {
         Ok(value.read_owned()?.into_iter().collect())
     }
@@ -848,6 +868,10 @@ impl<T: HollowType + Ord> HollowType for BTreeSet<T> {
     #[inline]
     fn get(view: &SetView<T>, ordinal: Ordinal) -> Option<SetRef<'_, T>> {
         view.get(ordinal)
+    }
+
+    fn all(view: &SetView<T>) -> impl Iterator<Item = SetRef<'_, T>> + '_ {
+        view.all()
     }
 
     fn read_owned(value: SetRef<'_, T>) -> Result<BTreeSet<T>, Error> {
@@ -895,6 +919,10 @@ where
         view.get(ordinal)
     }
 
+    fn all(view: &MapView<K, V>) -> impl Iterator<Item = MapRef<'_, K, V>> + '_ {
+        view.all()
+    }
+
     fn read_owned(value: MapRef<'_, K, V>) -> Result<HashMap<K, V, S>, Error> {
         Ok(value.read_owned()?.into_iter().collect())
     }
@@ -930,6 +958,10 @@ impl<K: HollowType + Ord, V: HollowType> HollowType for BTreeMap<K, V> {
     #[inline]
     fn get(view: &MapView<K, V>, ordinal: Ordinal) -> Option<MapRef<'_, K, V>> {
         view.get(ordinal)
+    }
+
+    fn all(view: &MapView<K, V>) -> impl Iterator<Item = MapRef<'_, K, V>> + '_ {
+        view.all()
     }
 
     fn read_owned(value: MapRef<'_, K, V>) -> Result<BTreeMap<K, V>, Error> {
@@ -970,6 +1002,10 @@ impl<T: HollowType> HollowType for SetOf<T> {
         view.get(ordinal)
     }
 
+    fn all(view: &SetView<T>) -> impl Iterator<Item = SetRef<'_, T>> + '_ {
+        view.all()
+    }
+
     /// The elements in the set's bucket order.
     fn read_owned(value: SetRef<'_, T>) -> Result<SetOf<T>, Error> {
         value.read_owned().map(SetOf)
@@ -1007,6 +1043,10 @@ impl<K: HollowType, V: HollowType> HollowType for MapOf<K, V> {
     #[inline]
     fn get(view: &MapView<K, V>, ordinal: Ordinal) -> Option<MapRef<'_, K, V>> {
         view.get(ordinal)
+    }
+
+    fn all(view: &MapView<K, V>) -> impl Iterator<Item = MapRef<'_, K, V>> + '_ {
+        view.all()
     }
 
     /// The entries in the map's bucket order.

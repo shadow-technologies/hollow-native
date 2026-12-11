@@ -19,7 +19,7 @@ macro_rules! derived_struct {
         #[derive(Clone, Copy)]
         pub(crate) struct $handle<'a> {
             view: &'a <$ty as ::hollow_native::model::HollowType>::TypeView,
-            ordinal: ::hollow_native::read::Ordinal,
+            at: ::hollow_native::model::RecordAt<'a>,
         }
 
         const _: () = {
@@ -72,7 +72,14 @@ macro_rules! derived_struct {
                     view: &Self::TypeView,
                     ordinal: ::hollow_native::read::Ordinal,
                 ) -> ::core::option::Option<$handle<'_>> {
-                    ::core::option::Option::Some($handle { view, ordinal })
+                    ::core::option::Option::Some($handle {
+                        view,
+                        at: view.at(ordinal),
+                    })
+                }
+
+                fn all(view: &Self::TypeView) -> impl ::core::iter::Iterator<Item = $handle<'_>> + '_ {
+                    view.all().map(move |at| $handle { view, at })
                 }
 
                 fn read_owned(value: $handle<'_>) -> ::core::result::Result<$ty, __model::Error> {
@@ -127,17 +134,18 @@ macro_rules! derived_struct {
             impl<'a> $handle<'a> {
                 /// The record's ordinal.
                 pub(crate) fn ordinal(self) -> ::hollow_native::read::Ordinal {
-                    self.ordinal
+                    self.at.ordinal()
                 }
 
                 $(
                     #[doc = concat!("The `", $fname, "` field.")]
+                    #[inline]
                     pub(crate) fn $field(
                         self,
                     ) -> ::core::option::Option<<$fty as __model::Field<__model::$mode>>::Value<'a>> {
                         <$fty as __model::Field<__model::$mode>>::get(
                             &self.view.fields().$pos,
-                            self.view.record(self.ordinal)?,
+                            self.view.record(self.at)?,
                         )
                     }
                 )*

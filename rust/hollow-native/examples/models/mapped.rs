@@ -406,7 +406,7 @@ derived_struct! {
 #[derive(Clone, Copy)]
 pub(crate) struct MovieRef<'a> {
     view: &'a <Movie as ::hollow_native::model::HollowType>::TypeView,
-    ordinal: ::hollow_native::read::Ordinal,
+    at: ::hollow_native::model::RecordAt<'a>,
 }
 
 const _: () = {
@@ -670,7 +670,14 @@ const _: () = {
             view: &Self::TypeView,
             ordinal: ::hollow_native::read::Ordinal,
         ) -> ::core::option::Option<MovieRef<'_>> {
-            ::core::option::Option::Some(MovieRef { view, ordinal })
+            ::core::option::Option::Some(MovieRef {
+                view,
+                at: view.at(ordinal),
+            })
+        }
+
+        fn all(view: &Self::TypeView) -> impl ::core::iter::Iterator<Item = MovieRef<'_>> + '_ {
+            view.all().map(move |at| MovieRef { view, at })
         }
 
         fn read_owned(m: MovieRef<'_>) -> ::core::result::Result<Movie, __model::Error> {
@@ -833,7 +840,7 @@ const _: () = {
                     ) -> ::core::option::Option<<$ty as __model::Field<__model::$mode>>::Value<'a>> {
                         <$ty as __model::Field<__model::$mode>>::get(
                             &self.view.fields().$pos,
-                            self.view.record(self.ordinal)?,
+                            self.view.record(self.at)?,
                         )
                     }
                 )*
@@ -880,7 +887,7 @@ const _: () = {
     impl MovieRef<'_> {
         /// The record's ordinal.
         pub(crate) fn ordinal(self) -> ::hollow_native::read::Ordinal {
-            self.ordinal
+            self.at.ordinal()
         }
 
         /// Reads the record, and everything it references, into an owned

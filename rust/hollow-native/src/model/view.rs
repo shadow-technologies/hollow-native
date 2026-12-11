@@ -207,10 +207,7 @@ impl<T: HollowType> View<T> {
     /// Every record of `T`, in ascending ordinal order (Java's
     /// `getAllMovie()`). Allocates nothing.
     pub fn all(&self) -> impl Iterator<Item = T::Value<'_>> + '_ {
-        T::populated_ordinals(&self.root)
-            .into_iter()
-            .flat_map(|ordinals| ordinals.iter())
-            .filter_map(|ordinal| T::get(&self.root, ordinal))
+        T::all(&self.root)
     }
 
     /// The number of records of `T` (Java's `getAllMovie().size()`).

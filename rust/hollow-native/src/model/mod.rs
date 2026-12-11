@@ -373,7 +373,7 @@ mod view;
 pub use add::{AddContext, FieldWriter, ObjectWriter};
 pub use bind::{
     BindContext, BoxedView, FieldBind, InlineView, ListView, MapView, ObjectBind, ObjectView,
-    RefView, SetView,
+    RecordAt, RefView, SetView,
 };
 pub use describe::{Describe, FieldDescribe, FieldOptions, ObjectDescribe, ObjectOptions};
 pub(crate) use describe::{Described, Shape};
@@ -449,11 +449,24 @@ pub trait HollowType: Sized + 'static {
     /// the state does not hold the type.
     fn populated_ordinals(view: &Self::TypeView) -> Option<&OrdinalSet>;
 
-    /// Reads the record at `ordinal`. For a struct, the handle (always
-    /// `Some`: its getters read `None` when `ordinal` holds no record); for
-    /// a one-field type such as `String`, the value, `None` when it is null
-    /// or `ordinal` holds no record.
+    /// Reads the record at `ordinal`. For a struct or a collection, the
+    /// handle, which reads nothing yet: always `Some` when the state holds
+    /// the type, and read as absent (getters `None`, collections empty) when
+    /// `ordinal` holds no record. For a one-field type such as `String`, the
+    /// value, `None` when it is null or `ordinal` holds no record.
     fn get(view: &Self::TypeView, ordinal: Ordinal) -> Option<Self::Value<'_>>;
+
+    /// Every record of the type, in ascending ordinal order: what
+    /// [`View::all`] iterates. The default reads each populated ordinal
+    /// with [`get`](HollowType::get); structs and collections override it to
+    /// hand out handles whose records are located as the state's records
+    /// are iterated, so that their reads locate nothing again.
+    fn all(view: &Self::TypeView) -> impl Iterator<Item = Self::Value<'_>> + '_ {
+        Self::populated_ordinals(view)
+            .into_iter()
+            .flat_map(|ordinals| ordinals.iter())
+            .filter_map(move |ordinal| Self::get(view, ordinal))
+    }
 
     /// Deserialises a record into an owned value (Java's
     /// `HollowObjectMapper.readHollowRecord`): allocates what the value

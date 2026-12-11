@@ -18,8 +18,8 @@ use std::sync::Arc;
 use super::describe::{Described, Shape};
 use super::{Field, HollowType, ListRef, MapRef, Mode, SetRef};
 use crate::read::{
-    ColumnType, ListState, MapState, ObjectRecord, ObjectState, Ordinal, OrdinalSet, ReadState,
-    SetState, reads_as,
+    ColumnType, ListRecord, ListState, MapRecord, MapState, ObjectRecord, ObjectState, Ordinal,
+    OrdinalSet, ReadState, SetRecord, SetState, reads_as,
 };
 use crate::schema::FieldType;
 
@@ -437,12 +437,33 @@ impl<F> ObjectView<F> {
         &self.fields
     }
 
-    /// The record at `ordinal`, located for its fields to be read
-    /// ([`Field::get`]); `None` when the state holds no record there, or
-    /// does not hold the type.
+    /// The record at `ordinal`, not located yet: what a handle built from
+    /// a reference holds ([`HollowType::get`]).
     #[inline]
-    pub fn record(&self, ordinal: Ordinal) -> Option<ObjectRecord<'_>> {
-        self.state.as_deref()?.record(ordinal)
+    pub fn at(&self, ordinal: Ordinal) -> RecordAt<'_> {
+        RecordAt::Ordinal(ordinal)
+    }
+
+    /// Every record of the type, located, in ascending ordinal order: what
+    /// a derived struct's [`HollowType::all`] hands out handles of.
+    #[inline]
+    pub fn all(&self) -> impl Iterator<Item = RecordAt<'_>> + '_ {
+        self.state
+            .as_deref()
+            .into_iter()
+            .flat_map(ObjectState::records)
+            .map(RecordAt::Located)
+    }
+
+    /// The record `at` refers to, for its fields to be read ([`Field::get`]):
+    /// as located, or located now; `None` when the state holds no record
+    /// there, or does not hold the type.
+    #[inline]
+    pub fn record<'a>(&'a self, at: RecordAt<'a>) -> Option<ObjectRecord<'a>> {
+        match at {
+            RecordAt::Located(record) => Some(record),
+            RecordAt::Ordinal(ordinal) => self.state.as_deref()?.record(ordinal),
+        }
     }
 
     /// The ordinals of the type's records, `None` when the state does not
@@ -458,6 +479,30 @@ impl<F> fmt::Debug for ObjectView<F> {
         f.debug_struct("ObjectView")
             .field("state", &self.state)
             .finish_non_exhaustive()
+    }
+}
+
+/// Where a struct handle's record is: located once, by the iteration that
+/// handed the handle out ([`ObjectView::all`]), so that every getter reads
+/// its field with no other work; or an ordinal, from a reference, located
+/// by each getter, so that following a reference reads nothing until a
+/// field is read. `Copy`, three words.
+#[derive(Clone, Copy, Debug)]
+pub enum RecordAt<'a> {
+    /// The located record.
+    Located(ObjectRecord<'a>),
+    /// The ordinal of a record not located yet.
+    Ordinal(Ordinal),
+}
+
+impl RecordAt<'_> {
+    /// The record's ordinal.
+    #[inline]
+    pub fn ordinal(self) -> Ordinal {
+        match self {
+            RecordAt::Located(record) => record.ordinal(),
+            RecordAt::Ordinal(ordinal) => ordinal,
+        }
     }
 }
 
@@ -513,6 +558,18 @@ impl<C: ColumnType + ?Sized> BoxedView<C> {
             .as_deref()?
             .record(ordinal)?
             .read_as::<C>(self.value)
+    }
+
+    /// The non-null values of every record, in ascending ordinal order:
+    /// what the one-field types' [`HollowType::all`] iterates.
+    #[inline]
+    pub fn values(&self) -> impl Iterator<Item = C::Value<'_>> + '_ {
+        let value = self.value;
+        self.state
+            .as_deref()
+            .into_iter()
+            .flat_map(ObjectState::records)
+            .filter_map(move |record| record.read_as::<C>(value))
     }
 
     /// The ordinals of the type's records, `None` when the state does not
@@ -584,11 +641,35 @@ pub struct ListView<T: HollowType> {
 }
 
 impl<T: HollowType> ListView<T> {
-    /// The list at `ordinal`, `None` when it holds no record.
+    /// The list at `ordinal`: a handle that locates the record when it is
+    /// read, and reads as empty when `ordinal` holds none; `None` when the
+    /// state does not hold the type.
     #[inline]
     pub fn get(&self, ordinal: Ordinal) -> Option<ListRef<'_, T>> {
-        let record = self.state.as_deref()?.record(ordinal)?;
-        Some(ListRef::<T>::new(record, &self.element))
+        self.state.as_ref()?;
+        Some(ListRef::new(self, ordinal))
+    }
+
+    /// Every list of the type, located, in ascending ordinal order.
+    #[inline]
+    pub(crate) fn all(&self) -> impl Iterator<Item = ListRef<'_, T>> + '_ {
+        self.state
+            .as_deref()
+            .into_iter()
+            .flat_map(ListState::records)
+            .map(move |record| ListRef::located(self, record))
+    }
+
+    /// The record at `ordinal`, `None` when it holds none.
+    #[inline]
+    pub(crate) fn record(&self, ordinal: Ordinal) -> Option<ListRecord<'_>> {
+        self.state.as_deref()?.record(ordinal)
+    }
+
+    /// The element type's view.
+    #[inline]
+    pub(crate) fn element(&self) -> &T::TypeView {
+        &self.element
     }
 
     /// The ordinals of the type's records, `None` when the state does not
@@ -616,11 +697,35 @@ pub struct SetView<T: HollowType> {
 }
 
 impl<T: HollowType> SetView<T> {
-    /// The set at `ordinal`, `None` when it holds no record.
+    /// The set at `ordinal`: a handle that locates the record when it is
+    /// read, and reads as empty when `ordinal` holds none; `None` when the
+    /// state does not hold the type.
     #[inline]
     pub fn get(&self, ordinal: Ordinal) -> Option<SetRef<'_, T>> {
-        let record = self.state.as_deref()?.record(ordinal)?;
-        Some(SetRef::<T>::new(record, &self.element))
+        self.state.as_ref()?;
+        Some(SetRef::new(self, ordinal))
+    }
+
+    /// Every set of the type, located, in ascending ordinal order.
+    #[inline]
+    pub(crate) fn all(&self) -> impl Iterator<Item = SetRef<'_, T>> + '_ {
+        self.state
+            .as_deref()
+            .into_iter()
+            .flat_map(SetState::records)
+            .map(move |record| SetRef::located(self, record))
+    }
+
+    /// The record at `ordinal`, `None` when it holds none.
+    #[inline]
+    pub(crate) fn record(&self, ordinal: Ordinal) -> Option<SetRecord<'_>> {
+        self.state.as_deref()?.record(ordinal)
+    }
+
+    /// The element type's view.
+    #[inline]
+    pub(crate) fn element(&self) -> &T::TypeView {
+        &self.element
     }
 
     /// The ordinals of the type's records, `None` when the state does not
@@ -650,11 +755,41 @@ pub struct MapView<K: HollowType, V: HollowType> {
 }
 
 impl<K: HollowType, V: HollowType> MapView<K, V> {
-    /// The map at `ordinal`, `None` when it holds no record.
+    /// The map at `ordinal`: a handle that locates the record when it is
+    /// read, and reads as empty when `ordinal` holds none; `None` when the
+    /// state does not hold the type.
     #[inline]
     pub fn get(&self, ordinal: Ordinal) -> Option<MapRef<'_, K, V>> {
-        let record = self.state.as_deref()?.record(ordinal)?;
-        Some(MapRef::<K, V>::new(record, &self.key, &self.value))
+        self.state.as_ref()?;
+        Some(MapRef::new(self, ordinal))
+    }
+
+    /// Every map of the type, located, in ascending ordinal order.
+    #[inline]
+    pub(crate) fn all(&self) -> impl Iterator<Item = MapRef<'_, K, V>> + '_ {
+        self.state
+            .as_deref()
+            .into_iter()
+            .flat_map(MapState::records)
+            .map(move |record| MapRef::located(self, record))
+    }
+
+    /// The record at `ordinal`, `None` when it holds none.
+    #[inline]
+    pub(crate) fn record(&self, ordinal: Ordinal) -> Option<MapRecord<'_>> {
+        self.state.as_deref()?.record(ordinal)
+    }
+
+    /// The key type's view.
+    #[inline]
+    pub(crate) fn key(&self) -> &K::TypeView {
+        &self.key
+    }
+
+    /// The value type's view.
+    #[inline]
+    pub(crate) fn value(&self) -> &V::TypeView {
+        &self.value
     }
 
     /// The ordinals of the type's records, `None` when the state does not
