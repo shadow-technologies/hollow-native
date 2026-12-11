@@ -127,12 +127,17 @@
 [hollow_native::consumer::RefreshListener]: https://docs.rs/hollow-native/latest/hollow_native/consumer/trait.RefreshListener.html
 [hollow_native::index]: https://docs.rs/hollow-native/latest/hollow_native/index/index.html
 [hollow_native::model]: https://docs.rs/hollow-native/latest/hollow_native/model/index.html
+[hollow_native::model::Error]: https://docs.rs/hollow-native/latest/hollow_native/model/enum.Error.html
+[hollow_native::model::MapOf]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.MapOf.html
 [hollow_native::model::Model]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.Model.html
 [hollow_native::model::PrimaryKeyIndex]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.PrimaryKeyIndex.html
+[hollow_native::model::PrimaryKeyIndex::find]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.PrimaryKeyIndex.html#method.find
+[hollow_native::model::SetOf]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.SetOf.html
 [hollow_native::model::View]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.View.html
 [hollow_native::producer]: https://docs.rs/hollow-native/latest/hollow_native/producer/index.html
 [hollow_native::producer::Announcer]: https://docs.rs/hollow-native/latest/hollow_native/producer/trait.Announcer.html
 [hollow_native::producer::Error::Populate]: https://docs.rs/hollow-native/latest/hollow_native/producer/enum.Error.html#variant.Populate
+[hollow_native::producer::Producer::initialize_data_model]: https://docs.rs/hollow-native/latest/hollow_native/producer/struct.Producer.html#method.initialize_data_model
 [hollow_native::producer::Producer::restore]: https://docs.rs/hollow-native/latest/hollow_native/producer/struct.Producer.html#method.restore
 [hollow_native::producer::Producer::run_cycle]: https://docs.rs/hollow-native/latest/hollow_native/producer/struct.Producer.html#method.run_cycle
 [hollow_native::producer::ProducerBuilder::build_incremental]: https://docs.rs/hollow-native/latest/hollow_native/producer/struct.ProducerBuilder.html#method.build_incremental
@@ -142,6 +147,9 @@
 [hollow_native::read::HollowStr]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.HollowStr.html
 [hollow_native::read::ReadState]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ReadState.html
 [hollow_native::schema]: https://docs.rs/hollow-native/latest/hollow_native/schema/index.html
+[hollow_native::schema::Schema::parse]: https://docs.rs/hollow-native/latest/hollow_native/schema/enum.Schema.html#method.parse
+[hollow_native::schema::parse_all]: https://docs.rs/hollow-native/latest/hollow_native/schema/fn.parse_all.html
 [hollow_native::write]: https://docs.rs/hollow-native/latest/hollow_native/write/index.html
+[hollow_native::write::Error::Value]: https://docs.rs/hollow-native/latest/hollow_native/write/enum.Error.html#variant.Value
 [hollow_native::write::Mutations]: https://docs.rs/hollow-native/latest/hollow_native/write/struct.Mutations.html
 [hollow_native::write::Writer]: https://docs.rs/hollow-native/latest/hollow_native/write/struct.Writer.html

@@ -23,12 +23,17 @@
 //! - [`hollow_native::consumer::RefreshListener`]
 //! - [`hollow_native::index`]
 //! - [`hollow_native::model`]
+//! - [`hollow_native::model::Error`]
+//! - [`hollow_native::model::MapOf`]
 //! - [`hollow_native::model::Model`]
 //! - [`hollow_native::model::PrimaryKeyIndex`]
+//! - [`hollow_native::model::PrimaryKeyIndex::find`]
+//! - [`hollow_native::model::SetOf`]
 //! - [`hollow_native::model::View`]
 //! - [`hollow_native::producer`]
 //! - [`hollow_native::producer::Announcer`]
 //! - [`hollow_native::producer::Error::Populate`]
+//! - [`hollow_native::producer::Producer::initialize_data_model`]
 //! - [`hollow_native::producer::Producer::restore`]
 //! - [`hollow_native::producer::Producer::run_cycle`]
 //! - [`hollow_native::producer::ProducerBuilder::build_incremental`]
@@ -38,7 +43,10 @@
 //! - [`hollow_native::read::HollowStr`]
 //! - [`hollow_native::read::ReadState`]
 //! - [`hollow_native::schema`]
+//! - [`hollow_native::schema::Schema::parse`]
+//! - [`hollow_native::schema::parse_all`]
 //! - [`hollow_native::write`]
+//! - [`hollow_native::write::Error::Value`]
 //! - [`hollow_native::write::Mutations`]
 //! - [`hollow_native::write::Writer`]
 
@@ -58,8 +66,11 @@ use hollow_native::consumer::Follower as _;
 use hollow_native::consumer::RefreshListener as _;
 use hollow_native::index as _;
 use hollow_native::model as _;
+use hollow_native::model::Error as _;
+use hollow_native::model::MapOf as _;
 use hollow_native::model::Model as _;
 use hollow_native::model::PrimaryKeyIndex as _;
+use hollow_native::model::SetOf as _;
 use hollow_native::model::View as _;
 use hollow_native::producer as _;
 use hollow_native::producer::Announcer as _;
@@ -72,6 +83,9 @@ use hollow_native::read as _;
 use hollow_native::read::HollowStr as _;
 use hollow_native::read::ReadState as _;
 use hollow_native::schema as _;
+use hollow_native::schema::Schema as _;
+use hollow_native::schema::parse_all as _;
 use hollow_native::write as _;
+use hollow_native::write::Error as _;
 use hollow_native::write::Mutations as _;
 use hollow_native::write::Writer as _;
