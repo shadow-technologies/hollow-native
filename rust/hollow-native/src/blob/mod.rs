@@ -13,18 +13,19 @@
 //!
 //! # Filesystem layout
 //!
-//! Hollow's filesystem publisher, in Java, Go and here, names blobs with
-//! [`local_name`] (`snapshot-<version>`, `delta-<from>-<to>`,
-//! `reversedelta-<from>-<to>`) and announces the latest version in the file
-//! [`ANNOUNCEMENT_FILE`], which [`write_announcement`] writes and
-//! [`read_announcement`] reads.
+//! Hollow's filesystem publisher, in Java, Go and here, names each blob as
+//! its [`Blob`] displays (`snapshot-<version>`, `delta-<from>-<to>`,
+//! `reversedelta-<from>-<to>`, `header-<version>`) and announces the latest
+//! version in the file [`ANNOUNCEMENT_FILE`], which [`write_announcement`]
+//! writes and [`read_announcement`] reads.
 //!
 //! # Coming from Java
 //!
 //! [`BlobHeader`] is `HollowBlobHeader`, read and written by
 //! `HollowBlobHeaderReader` and `HollowBlobHeaderWriter`. [`Compressor`] is
-//! `HollowProducer.BlobCompressor` and [`BlobKind`] is
-//! `HollowConsumer.Blob.BlobType`.
+//! `HollowProducer.BlobCompressor`. [`Blob`] is the identity of
+//! `HollowConsumer.Blob`, `HollowProducer.Blob` and `HeaderBlob`, and
+//! [`BlobKind`] their `BlobType` (with the header as a fourth kind).
 
 use std::fmt;
 use std::fs;
@@ -50,16 +51,21 @@ pub enum BlobKind {
     Delta,
     /// The changes from one state back to the previous one.
     ReverseDelta,
+    /// The header of a state alone: its tags and schemas, without records
+    /// (Java's `HollowProducer.HeaderBlob`). A producer publishes one for
+    /// every state; consumers never load it.
+    Header,
 }
 
 impl BlobKind {
-    /// The kind's name in Hollow's filesystem layout: `snapshot`, `delta`
-    /// or `reversedelta`.
+    /// The kind's name in Hollow's filesystem layout: `snapshot`, `delta`,
+    /// `reversedelta` or `header`.
     pub fn as_str(self) -> &'static str {
         match self {
             BlobKind::Snapshot => "snapshot",
             BlobKind::Delta => "delta",
             BlobKind::ReverseDelta => "reversedelta",
+            BlobKind::Header => "header",
         }
     }
 }
@@ -71,28 +77,141 @@ impl fmt::Display for BlobKind {
     }
 }
 
-/// The file name of a blob in Hollow's filesystem layout:
-/// `snapshot-<to_version>`, `delta-<from_version>-<to_version>` or
-/// `reversedelta-<from_version>-<to_version>`. A snapshot's name ignores
-/// `from_version`.
+/// One blob of a blob store, identified by its kind and versions: the
+/// vocabulary producers publish in and consumers retrieve in. Java's
+/// `HollowConsumer.Blob` and `HollowProducer.Blob` (and `HeaderBlob`)
+/// without their data.
+///
+/// Its [`Display`](fmt::Display) is the blob's name in Hollow's filesystem
+/// layout, which Java's `HollowFilesystemPublisher`, Go's and this crate's
+/// filesystem publishers write: `snapshot-<version>`, `delta-<from>-<to>`,
+/// `reversedelta-<from>-<to>` and `header-<version>`.
 ///
 /// ```
-/// use hollow_native::blob::{BlobKind, local_name};
+/// use hollow_native::blob::Blob;
 ///
-/// assert_eq!(local_name(BlobKind::Snapshot, 0, 3), "snapshot-3");
-/// assert_eq!(local_name(BlobKind::Delta, 3, 4), "delta-3-4");
-/// assert_eq!(local_name(BlobKind::ReverseDelta, 4, 3), "reversedelta-4-3");
+/// let delta = Blob::Delta { from: 3, to: 4 };
+/// assert_eq!(delta.to_string(), "delta-3-4");
+/// assert_eq!(Blob::from_local_name("delta-3-4"), Some(delta));
+/// assert_eq!(Blob::from_local_name("snapshot-x"), None);
 /// ```
-pub fn local_name(kind: BlobKind, from_version: i64, to_version: i64) -> String {
-    match kind {
-        BlobKind::Snapshot => format!("snapshot-{to_version}"),
-        BlobKind::Delta | BlobKind::ReverseDelta => format!("{kind}-{from_version}-{to_version}"),
+///
+/// A consumer's update plan holds snapshots, deltas and reverse deltas; a
+/// [`BlobRetriever`](crate::consumer::BlobRetriever) never returns a header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Blob {
+    /// The snapshot of a version.
+    Snapshot {
+        /// The version the snapshot holds.
+        version: i64,
+    },
+    /// A delta from one version to a later one.
+    Delta {
+        /// The version it applies to.
+        from: i64,
+        /// The version it leads to.
+        to: i64,
+    },
+    /// A reverse delta from one version to an earlier one.
+    ReverseDelta {
+        /// The version it applies to.
+        from: i64,
+        /// The version it leads to.
+        to: i64,
+    },
+    /// The header of a version (see [`BlobKind::Header`]).
+    Header {
+        /// The version whose header it holds.
+        version: i64,
+    },
+}
+
+impl Blob {
+    /// The blob's kind.
+    pub fn kind(self) -> BlobKind {
+        match self {
+            Blob::Snapshot { .. } => BlobKind::Snapshot,
+            Blob::Delta { .. } => BlobKind::Delta,
+            Blob::ReverseDelta { .. } => BlobKind::ReverseDelta,
+            Blob::Header { .. } => BlobKind::Header,
+        }
+    }
+
+    /// The version a delta applies to; `None` for a snapshot or a header.
+    pub fn from_version(self) -> Option<i64> {
+        match self {
+            Blob::Snapshot { .. } | Blob::Header { .. } => None,
+            Blob::Delta { from, .. } | Blob::ReverseDelta { from, .. } => Some(from),
+        }
+    }
+
+    /// The version the blob holds or leads to.
+    pub fn to_version(self) -> i64 {
+        match self {
+            Blob::Snapshot { version } | Blob::Header { version } => version,
+            Blob::Delta { to, .. } | Blob::ReverseDelta { to, .. } => to,
+        }
+    }
+
+    /// The path of the blob in the directory `root`, under its name in
+    /// Hollow's filesystem layout (its [`Display`](fmt::Display)).
+    ///
+    /// ```
+    /// use std::path::Path;
+    ///
+    /// use hollow_native::blob::Blob;
+    ///
+    /// let path = Blob::Snapshot { version: 3 }.local_path(Path::new("/blobs"));
+    /// assert_eq!(path, Path::new("/blobs/snapshot-3"));
+    /// ```
+    pub fn local_path(self, root: &Path) -> PathBuf {
+        root.join(self.to_string())
+    }
+
+    /// The blob a file of Hollow's filesystem layout holds, from the file's
+    /// name; `None` for any other name. Versions are decimal and may be
+    /// negative; nothing may follow them.
+    pub fn from_local_name(name: &str) -> Option<Blob> {
+        let (kind, versions) = name.split_once('-')?;
+        let two = || {
+            // A version may be negative, so split on the separator that
+            // follows a digit.
+            let at = versions
+                .char_indices()
+                .skip(1)
+                .find(|&(i, c)| c == '-' && versions.as_bytes()[i - 1].is_ascii_digit())?
+                .0;
+            Some((
+                versions[..at].parse().ok()?,
+                versions[at + 1..].parse().ok()?,
+            ))
+        };
+        match kind {
+            "snapshot" => Some(Blob::Snapshot {
+                version: versions.parse().ok()?,
+            }),
+            "header" => Some(Blob::Header {
+                version: versions.parse().ok()?,
+            }),
+            "delta" => two().map(|(from, to)| Blob::Delta { from, to }),
+            "reversedelta" => two().map(|(from, to)| Blob::ReverseDelta { from, to }),
+            _ => None,
+        }
     }
 }
 
-/// The path of a blob in the directory `root` (see [`local_name`]).
-pub fn local_path(root: &Path, kind: BlobKind, from_version: i64, to_version: i64) -> PathBuf {
-    root.join(local_name(kind, from_version, to_version))
+impl fmt::Display for Blob {
+    /// Writes the blob's name in Hollow's filesystem layout.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Blob::Snapshot { version } | Blob::Header { version } => {
+                write!(f, "{}-{version}", self.kind())
+            }
+            Blob::Delta { from, to } | Blob::ReverseDelta { from, to } => {
+                write!(f, "{}-{from}-{to}", self.kind())
+            }
+        }
+    }
 }
 
 /// The file in which Hollow's filesystem announcer records the announced
@@ -154,20 +273,113 @@ pub fn write_announcement(dir: &Path, version: i64) -> io::Result<()> {
 ///
 /// No codec is built in: implement this trait over the compression library
 /// of your choice. [`NoCompression`] stores blobs as they are.
+///
+/// Both directions take their stream by value, boxed, and return a boxed
+/// stream that owns it, so that a stream can cross threads and outlive the
+/// call: a consumer decompresses the reader its
+/// [`BlobRetriever`](crate::consumer::BlobRetriever) opened, a producer
+/// compresses into the writer of its
+/// [`BlobStager`](crate::producer::BlobStager). The lifetime `'a` lets a
+/// caller lend a stream it keeps (`Box::new(&mut file)`) instead of giving
+/// it away.
+///
+/// ```
+/// use std::io::{self, Read, Write};
+///
+/// use hollow_native::blob::{CompressWriter, Compressor};
+///
+/// /// A compressor that stores blobs reversed, standing in for a codec.
+/// struct Reversed;
+///
+/// struct ReversingWriter<'a> {
+///     buffer: Vec<u8>,
+///     sink: Box<dyn Write + Send + 'a>,
+/// }
+///
+/// impl Write for ReversingWriter<'_> {
+///     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+///         self.buffer.extend_from_slice(buf);
+///         Ok(buf.len())
+///     }
+///
+///     fn flush(&mut self) -> io::Result<()> {
+///         Ok(())
+///     }
+/// }
+///
+/// impl CompressWriter for ReversingWriter<'_> {
+///     fn finish(mut self: Box<Self>) -> io::Result<()> {
+///         self.buffer.reverse();
+///         self.sink.write_all(&self.buffer)?;
+///         self.sink.flush()
+///     }
+/// }
+///
+/// impl Compressor for Reversed {
+///     fn compress<'a>(
+///         &self,
+///         sink: Box<dyn Write + Send + 'a>,
+///     ) -> io::Result<Box<dyn CompressWriter + 'a>> {
+///         Ok(Box::new(ReversingWriter { buffer: Vec::new(), sink }))
+///     }
+///
+///     fn decompress<'a>(
+///         &self,
+///         mut source: Box<dyn Read + Send + 'a>,
+///     ) -> io::Result<Box<dyn Read + Send + 'a>> {
+///         let mut data = Vec::new();
+///         source.read_to_end(&mut data)?;
+///         data.reverse();
+///         Ok(Box::new(io::Cursor::new(data)))
+///     }
+/// }
+///
+/// let mut stored = Vec::new();
+/// let mut writer = Reversed.compress(Box::new(&mut stored))?;
+/// writer.write_all(b"hollow")?;
+/// writer.finish()?;
+/// assert_eq!(stored, b"wolloh");
+///
+/// let mut text = String::new();
+/// Reversed.decompress(Box::new(&stored[..]))?.read_to_string(&mut text)?;
+/// assert_eq!(text, "hollow");
+/// # Ok::<(), io::Error>(())
+/// ```
 pub trait Compressor: Send + Sync {
     /// A writer that compresses what is written to it into `sink`. Its
     /// [`finish`](CompressWriter::finish) completes the compressed stream
-    /// without closing `sink`.
-    fn compress<'a>(&self, sink: &'a mut dyn Write) -> io::Result<Box<dyn CompressWriter + 'a>>;
+    /// and flushes `sink`, which it then drops.
+    ///
+    /// # Errors
+    ///
+    /// When the compressed stream cannot be started, such as a header that
+    /// cannot be written.
+    fn compress<'a>(
+        &self,
+        sink: Box<dyn Write + Send + 'a>,
+    ) -> io::Result<Box<dyn CompressWriter + 'a>>;
 
     /// A reader of the data that `source` holds compressed.
-    fn decompress<'a>(&self, source: &'a mut dyn Read) -> io::Result<Box<dyn Read + 'a>>;
+    ///
+    /// # Errors
+    ///
+    /// When the compressed stream cannot be opened, such as a header that
+    /// does not decode. Errors while reading are the returned reader's.
+    fn decompress<'a>(
+        &self,
+        source: Box<dyn Read + Send + 'a>,
+    ) -> io::Result<Box<dyn Read + Send + 'a>>;
 }
 
 /// The writer a [`Compressor`] compresses through.
-pub trait CompressWriter: Write {
+pub trait CompressWriter: Write + Send {
     /// Writes the end of the compressed stream, such as a trailer, and
-    /// flushes it. What was written is incomplete until this returns `Ok`.
+    /// flushes the sink. What was written is incomplete until this returns
+    /// `Ok`; dropping the writer without calling it abandons the stream.
+    ///
+    /// # Errors
+    ///
+    /// When the end of the stream cannot be written or flushed.
     fn finish(self: Box<Self>) -> io::Result<()>;
 }
 
@@ -176,17 +388,23 @@ pub trait CompressWriter: Write {
 pub struct NoCompression;
 
 impl Compressor for NoCompression {
-    fn compress<'a>(&self, sink: &'a mut dyn Write) -> io::Result<Box<dyn CompressWriter + 'a>> {
+    fn compress<'a>(
+        &self,
+        sink: Box<dyn Write + Send + 'a>,
+    ) -> io::Result<Box<dyn CompressWriter + 'a>> {
         Ok(Box::new(Uncompressed(sink)))
     }
 
-    fn decompress<'a>(&self, source: &'a mut dyn Read) -> io::Result<Box<dyn Read + 'a>> {
-        Ok(Box::new(source))
+    fn decompress<'a>(
+        &self,
+        source: Box<dyn Read + Send + 'a>,
+    ) -> io::Result<Box<dyn Read + Send + 'a>> {
+        Ok(source)
     }
 }
 
 /// The [`CompressWriter`] of [`NoCompression`]: writes pass through.
-struct Uncompressed<'a>(&'a mut dyn Write);
+struct Uncompressed<'a>(Box<dyn Write + Send + 'a>);
 
 impl Write for Uncompressed<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
@@ -199,7 +417,7 @@ impl Write for Uncompressed<'_> {
 }
 
 impl CompressWriter for Uncompressed<'_> {
-    fn finish(self: Box<Self>) -> io::Result<()> {
+    fn finish(mut self: Box<Self>) -> io::Result<()> {
         self.0.flush()
     }
 }
@@ -211,15 +429,15 @@ mod tests {
     #[test]
     fn no_compression_passes_data_through() {
         let mut sink = Vec::new();
-        let mut writer = NoCompression.compress(&mut sink).unwrap();
+        let mut writer = NoCompression.compress(Box::new(&mut sink)).unwrap();
         writer.write_all(b"hollow").unwrap();
         writer.finish().unwrap();
         assert_eq!(sink, b"hollow");
 
-        let mut source: &[u8] = b"blob";
+        let source: &[u8] = b"blob";
         let mut out = String::new();
         NoCompression
-            .decompress(&mut source)
+            .decompress(Box::new(source))
             .unwrap()
             .read_to_string(&mut out)
             .unwrap();
@@ -230,11 +448,29 @@ mod tests {
     fn blob_names() {
         let root = Path::new("/blobs");
         assert_eq!(
-            local_path(root, BlobKind::Delta, 1, 2),
+            Blob::Delta { from: 1, to: 2 }.local_path(root),
             Path::new("/blobs/delta-1-2")
         );
-        assert_eq!(local_name(BlobKind::Snapshot, -1, 2), "snapshot-2");
-        assert_eq!(local_name(BlobKind::ReverseDelta, 2, 1), "reversedelta-2-1");
+        let blobs = [
+            (Blob::Snapshot { version: 2 }, "snapshot-2"),
+            (Blob::ReverseDelta { from: 2, to: 1 }, "reversedelta-2-1"),
+            (Blob::Header { version: 7 }, "header-7"),
+            (Blob::Delta { from: -3, to: -2 }, "delta--3--2"),
+        ];
+        for (blob, name) in blobs {
+            assert_eq!(blob.to_string(), name);
+            assert_eq!(Blob::from_local_name(name), Some(blob));
+        }
+        for name in [
+            "delta-1",
+            "snapshot-",
+            "snapshot-1-2",
+            "delta-1-2x",
+            "x-1",
+            "header",
+        ] {
+            assert_eq!(Blob::from_local_name(name), None, "{name}");
+        }
     }
 
     #[test]

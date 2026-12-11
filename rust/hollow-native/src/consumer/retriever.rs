@@ -8,83 +8,16 @@ use std::io::{self, Read};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::blob::BlobKind;
-
-/// One transition of a refresh: a snapshot, a delta or a reverse delta,
-/// identified by its versions. Java's `HollowConsumer.Blob` without its
-/// data, which [`BlobRetriever::open`] opens.
-///
-/// Its [`Display`](fmt::Display) is the blob's name in Hollow's filesystem
-/// layout ([`blob::local_name`](crate::blob::local_name)):
-/// `snapshot-<version>`, `delta-<from>-<to>`, `reversedelta-<from>-<to>`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Blob {
-    /// The snapshot of a version.
-    Snapshot {
-        /// The version the snapshot holds.
-        version: i64,
-    },
-    /// A delta from one version to a later one.
-    Delta {
-        /// The version it applies to.
-        from: i64,
-        /// The version it leads to.
-        to: i64,
-    },
-    /// A reverse delta from one version to an earlier one.
-    ReverseDelta {
-        /// The version it applies to.
-        from: i64,
-        /// The version it leads to.
-        to: i64,
-    },
-}
-
-impl Blob {
-    /// The blob's kind.
-    pub fn kind(self) -> BlobKind {
-        match self {
-            Blob::Snapshot { .. } => BlobKind::Snapshot,
-            Blob::Delta { .. } => BlobKind::Delta,
-            Blob::ReverseDelta { .. } => BlobKind::ReverseDelta,
-        }
-    }
-
-    /// The version a delta applies to; `None` for a snapshot.
-    pub fn from_version(self) -> Option<i64> {
-        match self {
-            Blob::Snapshot { .. } => None,
-            Blob::Delta { from, .. } | Blob::ReverseDelta { from, .. } => Some(from),
-        }
-    }
-
-    /// The version the blob leads to.
-    pub fn to_version(self) -> i64 {
-        match self {
-            Blob::Snapshot { version } => version,
-            Blob::Delta { to, .. } | Blob::ReverseDelta { to, .. } => to,
-        }
-    }
-}
-
-impl fmt::Display for Blob {
-    /// Writes the blob's name in Hollow's filesystem layout.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let from = self.from_version().unwrap_or(i64::MIN);
-        f.write_str(&crate::blob::local_name(
-            self.kind(),
-            from,
-            self.to_version(),
-        ))
-    }
-}
+use crate::blob::Blob;
 
 /// Finds and opens the blobs of a Hollow blob store: Java's
 /// `HollowConsumer.BlobRetriever`.
 ///
 /// A consumer plans a refresh from the three lookups, then opens the blobs
 /// of the plan one at a time. Each lookup returns the blob it found, or
-/// `None` when the store has none.
+/// `None` when the store has none; it never returns a
+/// [`Blob::Header`]. The transitions of a refresh are
+/// [`Blob`](crate::blob::Blob)s, the vocabulary a producer publishes in.
 ///
 /// Unlike Java's, the delta lookups also receive the version the refresh is
 /// heading for (`desired_version`, [`LATEST_VERSION`](super::LATEST_VERSION)
@@ -165,7 +98,7 @@ pub fn choose_delta(candidates: &[Blob], desired_version: i64) -> Option<Blob> {
 }
 
 /// Reads a blob store laid out on a filesystem as Java's
-/// `HollowFilesystemPublisher` writes it ([`blob::local_name`](crate::blob::local_name)):
+/// `HollowFilesystemPublisher` writes it (blobs named as [`Blob`] displays):
 /// Java's `HollowFilesystemBlobRetriever`.
 ///
 /// With a [`fallback`](FilesystemRetriever::fallback) it is a local blob

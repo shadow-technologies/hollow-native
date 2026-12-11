@@ -19,14 +19,23 @@
 //!   hash-key lookups are declared, documented and not built yet: they
 //!   panic with `todo!()`.
 //!
-//! The rest of the consumer side is designed but not built yet: its API is
-//! declared and documented, for review, and the functions that do the work
-//! panic with `todo!()`.
+//! Reading snapshots works. The rest of the consumer side and the producer
+//! side are designed but not built yet: their API is declared and
+//! documented, and the functions that do the work panic with `todo!()`.
 //!
 //! - [`index`]: unique key and hash indexes, as immutable values that
 //!   follow a state.
 //! - [`consumer`]: refreshing from a blob store, and publishing each version
 //!   as a bundle of its state and the values attached to it.
+//! - [`write`](mod@write): the write state, which records are added to from any number
+//!   of threads and which writes snapshots, deltas and reverse deltas.
+//! - [`producer`]: producer cycles (populate, publish, check, validate,
+//!   announce), the incremental producer, listeners and validators.
+//! - [`model`]: the typed layer that `#[derive(Hollow)]` (crate
+//!   `hollow-native-derive`) implements: Rust types mapped to Hollow types
+//!   with Java's rules, the object mapper, typed handles and indexes.
+//! - [`codegen`]: Rust structs for the derive, generated from schema text
+//!   at build time.
 //!
 //! ```
 //! use hollow_native::schema::{self, Schema};
@@ -43,10 +52,14 @@
 #![warn(missing_docs)]
 
 pub mod blob;
+pub mod codegen;
 pub mod consumer;
 pub mod index;
+pub mod model;
+pub mod producer;
 pub mod read;
 pub mod schema;
+pub mod write;
 
 // The crate-private foundations below are what the read engine, the delta
 // applier and the write engine are built from; until those land, parts of

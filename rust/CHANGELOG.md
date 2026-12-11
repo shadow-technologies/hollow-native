@@ -48,3 +48,20 @@ The Rust implementation is under construction and has not been released.
   `ReadState::checksum` and `checksum_with_common_schemas` compute Java's
   `HollowChecksum`. Still `todo!()`: applying deltas, `changes_since`, and
   hash-key lookups (`find`, `hash_key_types`).
+- `write`, `producer`, `model`, `codegen`: the producer side and the typed
+  layer, as a draft for review in the same form: the write state with
+  per-thread writers and by-position records, incremental mutations, the
+  producer and incremental producer with listeners and Java's validators,
+  the traits `#[derive(Hollow)]` implements and the runtime it calls
+  (schemas, object mapper, typed handles, typed indexes, a consumer
+  attachment), and the schema-to-struct generator. The examples
+  `derive_movie.rs` and `derive_mapped.rs` write out the derive's expansion.
+
+### Changed
+
+- `blob::Blob` (moved from `consumer`, which re-exports it) identifies a
+  blob for producers and consumers alike, header blobs included; its
+  `Display` is the filesystem name, and `Blob::local_path` and
+  `Blob::from_local_name` replace `blob::local_name` and `blob::local_path`.
+- `blob::Compressor` takes and returns boxed streams it owns, `Send`, so
+  that compressed streams can cross threads; `CompressWriter` is `Send`.

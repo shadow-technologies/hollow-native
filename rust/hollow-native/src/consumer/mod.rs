@@ -143,6 +143,7 @@ mod listener;
 mod retriever;
 mod watcher;
 
+pub use crate::blob::Blob;
 pub use bundle::{Attach, Attachment, Bundle};
 pub use client::{
     CancelToken, Consumer, ConsumerBuilder, DoubleSnapshotConfig, ListenerId, Metrics,
@@ -150,7 +151,7 @@ pub use client::{
 };
 pub use error::Error;
 pub use listener::RefreshListener;
-pub use retriever::{Blob, BlobRetriever, FilesystemRetriever, choose_delta};
+pub use retriever::{BlobRetriever, FilesystemRetriever, choose_delta};
 pub use watcher::{AnnouncementWatcher, FilesystemAnnouncementWatcher, Follower};
 
 /// The version a refresh heads for when it is to reach the newest version
