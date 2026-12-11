@@ -5,10 +5,13 @@
 
 use std::collections::BTreeSet;
 
+use std::sync::Arc;
+
+use super::path::find_type;
 use super::*;
 use crate::blob::{BlobHeader, DecodeError};
 use crate::encoding::BlobOutput;
-use crate::schema::{Schema, SchemaKind};
+use crate::schema::{FieldType, Schema, SchemaKind};
 use crate::test_util::{flip_bit, proper_prefixes};
 
 pub(crate) fn data(name: &str) -> Vec<u8> {
@@ -104,6 +107,11 @@ pub(crate) fn read_everything(state: &ReadState) -> usize {
                         );
                     }
                     let _ = set.contains(u32::MAX);
+                    // Lookups by key complete on any data, whatever the key.
+                    let _ = set.find(0i64);
+                    let _ = set.find("a");
+                    let _ = set.find((1, "b", 2.5));
+                    let _ = set.find(&[KeyValue::Null][..]);
                     let _ = format!("{set:?}");
                     n += elements.len() + 1;
                 }
@@ -121,6 +129,9 @@ pub(crate) fn read_everything(state: &ReadState) -> usize {
                         assert!(map.get(k).is_some() || state_is_corrupt());
                     }
                     let _ = map.get(u32::MAX);
+                    let _ = map.find(0i64);
+                    let _ = map.find("a");
+                    let _ = map.find((1, "b", 2.5));
                     let _ = format!("{map:?}");
                     n += entries.len() + 1;
                 }
@@ -285,6 +296,129 @@ fn sets_and_maps_find_their_elements_by_ordinal() {
         }
     }
     assert!(probed > 0);
+}
+
+/// A set or map type with a hash key places each element (entry) in the
+/// bucket of its key fields' hash, as Java's producer computed it:
+/// `String.hashCode` over UTF-16 code units for a string key, `rosé`
+/// included. Every element is found by its key, and by its ordinal through
+/// the same hash; keys of the wrong shape find nothing.
+#[test]
+fn sets_and_maps_find_elements_by_hash_key() {
+    let state = load("collections-snapshot-1.blob");
+    let tags = state.object_type("Tag").unwrap();
+    let name = tags.field_index("name").unwrap();
+    let name_of = |tag: Ordinal| tags.read_str(tag, name).unwrap().to_string();
+    let sets = state.set_type("SetOfTag").unwrap();
+    let maps = state.map_type("MapOfTagToBook").unwrap();
+    assert_eq!(sets.hash_key_types(), Some(&[FieldType::String][..]));
+    assert_eq!(maps.hash_key_types(), Some(&[FieldType::String][..]));
+    assert_eq!(state.set_type("SetOfBook").unwrap().hash_key_types(), None);
+
+    let mut names = BTreeSet::new();
+    for set in sets.records() {
+        for tag in set.iter() {
+            let key = name_of(tag);
+            assert_eq!(set.find(key.as_str()), Some(tag), "{key}");
+            assert_eq!(set.find(&key), Some(tag));
+            assert_eq!(set.find(KeyValue::String(&key)), Some(tag));
+            assert_eq!(set.find(&[KeyValue::String(&key)][..]), Some(tag));
+            assert!(set.contains(tag));
+            // The wrong number of values, or of the wrong type.
+            assert_eq!(set.find((key.as_str(), 1)), None);
+            assert_eq!(set.find(&[] as &[KeyValue<'_>]), None);
+            assert_eq!(set.find(1i32), None);
+            names.insert(key);
+        }
+        assert_eq!(set.find("no such tag"), None);
+        assert_eq!(set.find("ros\u{e8}"), None);
+        assert_eq!(set.find(KeyValue::Null), None);
+        assert!(!set.contains(u32::MAX));
+    }
+    assert!(names.contains("rosé"), "{names:?}");
+
+    let mut entries = 0;
+    for map in maps.records() {
+        for (tag, book) in map.iter() {
+            let key = name_of(tag);
+            assert_eq!(map.find(key.as_str()), Some((tag, book)), "{key}");
+            assert_eq!(map.get(tag), Some(book));
+            assert_eq!(map.find(2i64), None);
+            entries += 1;
+        }
+        assert_eq!(map.find("no such tag"), None);
+    }
+    assert!(entries > 0);
+}
+
+/// A hash key whose types a filter removed cannot be bound, as Java has no
+/// key deriver then: lookups by key find nothing, and lookups by ordinal
+/// scan.
+#[test]
+fn hash_keys_over_filtered_types_are_unbound() {
+    let blob = data("collections-snapshot-1.blob");
+    let full = load("collections-snapshot-1.blob");
+    let state = ReadOptions::new()
+        .filter(TypeFilter::new().exclude("Tag"))
+        .read_snapshot(&blob[..])
+        .unwrap();
+    assert!(state.object_type("Tag").is_none());
+    for (filtered, full) in [
+        (state.set_type("SetOfTag").unwrap(), full.set_type("SetOfTag").unwrap()),
+    ] {
+        assert_eq!(filtered.hash_key_types(), None);
+        for (set, full_set) in filtered.records().zip(full.records()) {
+            for tag in full_set.iter() {
+                assert!(set.contains(tag));
+                assert_eq!(set.find("red"), None);
+            }
+        }
+    }
+    let maps = state.map_type("MapOfTagToBook").unwrap();
+    assert_eq!(maps.hash_key_types(), None);
+    let full_maps = full.map_type("MapOfTagToBook").unwrap();
+    for (map, full_map) in maps.records().zip(full_maps.records()) {
+        for (tag, book) in full_map.iter() {
+            assert_eq!(map.get(tag), Some(book));
+        }
+        assert_eq!(map.find("red"), None);
+    }
+}
+
+/// Binding is idempotent and shares what it can: binding a state's types
+/// again changes nothing, and a set whose element type was replaced is
+/// bound again, as a copy that shares its shards.
+#[test]
+fn binding_hash_keys_again_changes_only_stale_sets() {
+    let state = load("collections-snapshot-1.blob");
+    let mut types = state.types().to_vec();
+    bind_hash_keys(&mut types);
+    for (a, b) in types.iter().zip(state.types()) {
+        assert!(a.ptr_eq(b), "{}", a.name());
+    }
+    // Another state's Tag type: SetOfTag and MapOfTagToBook read it.
+    let other = load("collections-snapshot-1.blob");
+    let tag = types.iter().position(|t| t.name() == "Tag").unwrap();
+    types[tag] = other.type_state("Tag").unwrap().clone();
+    bind_hash_keys(&mut types);
+    for (a, b) in types.iter().zip(state.types()) {
+        let rebound = matches!(a.name(), "Tag" | "SetOfTag" | "MapOfTagToBook");
+        assert_eq!(a.ptr_eq(b), !rebound, "{}", a.name());
+    }
+    let (TypeState::Set(new), TypeState::Set(old)) = (
+        find_type(&types, "SetOfTag").unwrap(),
+        state.type_state("SetOfTag").unwrap(),
+    ) else {
+        panic!("SetOfTag is a set type");
+    };
+    for (a, b) in new.coll().shards().iter().zip(old.coll().shards()) {
+        assert!(Arc::ptr_eq(a, b), "the copy shares its shards");
+    }
+    for set in new.records() {
+        for tag in set.iter() {
+            assert!(set.contains(tag));
+        }
+    }
 }
 
 /// Hollow's checksum of each snapshot is what Java's `HollowChecksum`

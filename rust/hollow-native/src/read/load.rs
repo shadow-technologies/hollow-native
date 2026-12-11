@@ -69,6 +69,7 @@ pub(crate) fn read_snapshot<R: Read>(
         }
     }
     types.sort_unstable_by(|a, b| a.name().cmp(b.name()));
+    super::bind_hash_keys(&mut types);
     Ok(ReadState::new(
         header,
         types.into_boxed_slice(),
