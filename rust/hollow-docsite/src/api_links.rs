@@ -14,14 +14,29 @@
 //! - [`hollow_native::codegen::generate`]
 //! - [`hollow_native::consumer`]
 //! - [`hollow_native::consumer::AnnouncementWatcher`]
+//! - [`hollow_native::consumer::Attach`]
+//! - [`hollow_native::consumer::Attachment`]
 //! - [`hollow_native::consumer::BlobRetriever`]
 //! - [`hollow_native::consumer::Bundle`]
+//! - [`hollow_native::consumer::BundleReader`]
+//! - [`hollow_native::consumer::CancelToken`]
+//! - [`hollow_native::consumer::Consumer`]
+//! - [`hollow_native::consumer::Consumer::attach`]
+//! - [`hollow_native::consumer::Consumer::attach_index`]
+//! - [`hollow_native::consumer::Consumer::builder`]
 //! - [`hollow_native::consumer::Consumer::current`]
 //! - [`hollow_native::consumer::Consumer::refresh`]
+//! - [`hollow_native::consumer::Consumer::refresh_to`]
+//! - [`hollow_native::consumer::Consumer::refresh_with`]
+//! - [`hollow_native::consumer::ConsumerBuilder`]
+//! - [`hollow_native::consumer::DoubleSnapshotConfig`]
 //! - [`hollow_native::consumer::FilesystemAnnouncementWatcher`]
 //! - [`hollow_native::consumer::FilesystemRetriever`]
 //! - [`hollow_native::consumer::Follower`]
+//! - [`hollow_native::consumer::Metrics`]
+//! - [`hollow_native::consumer::MetricsCollector`]
 //! - [`hollow_native::consumer::RefreshListener`]
+//! - [`hollow_native::consumer::VersionInfo`]
 //! - [`hollow_native::index`]
 //! - [`hollow_native::model`]
 //! - [`hollow_native::model::Error`]
@@ -52,7 +67,11 @@
 //! - [`hollow_native::producer::validation`]
 //! - [`hollow_native::read`]
 //! - [`hollow_native::read::HollowStr`]
+//! - [`hollow_native::read::OrdinalSet`]
+//! - [`hollow_native::read::ReadOptions`]
 //! - [`hollow_native::read::ReadState`]
+//! - [`hollow_native::read::ReadState::changes_since`]
+//! - [`hollow_native::read::TypeFilter`]
 //! - [`hollow_native::schema`]
 //! - [`hollow_native::schema::Schema::parse`]
 //! - [`hollow_native::schema::parse_all`]
@@ -72,13 +91,22 @@ use hollow_native::codegen as _;
 use hollow_native::codegen::generate as _;
 use hollow_native::consumer as _;
 use hollow_native::consumer::AnnouncementWatcher as _;
+use hollow_native::consumer::Attach as _;
+use hollow_native::consumer::Attachment as _;
 use hollow_native::consumer::BlobRetriever as _;
 use hollow_native::consumer::Bundle as _;
+use hollow_native::consumer::BundleReader as _;
+use hollow_native::consumer::CancelToken as _;
 use hollow_native::consumer::Consumer as _;
+use hollow_native::consumer::ConsumerBuilder as _;
+use hollow_native::consumer::DoubleSnapshotConfig as _;
 use hollow_native::consumer::FilesystemAnnouncementWatcher as _;
 use hollow_native::consumer::FilesystemRetriever as _;
 use hollow_native::consumer::Follower as _;
+use hollow_native::consumer::Metrics as _;
+use hollow_native::consumer::MetricsCollector as _;
 use hollow_native::consumer::RefreshListener as _;
+use hollow_native::consumer::VersionInfo as _;
 use hollow_native::index as _;
 use hollow_native::model as _;
 use hollow_native::model::Error as _;
@@ -101,7 +129,10 @@ use hollow_native::producer::Publisher as _;
 use hollow_native::producer::validation as _;
 use hollow_native::read as _;
 use hollow_native::read::HollowStr as _;
+use hollow_native::read::OrdinalSet as _;
+use hollow_native::read::ReadOptions as _;
 use hollow_native::read::ReadState as _;
+use hollow_native::read::TypeFilter as _;
 use hollow_native::schema as _;
 use hollow_native::schema::Schema as _;
 use hollow_native::schema::parse_all as _;

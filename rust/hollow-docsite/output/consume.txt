@@ -1,0 +1,16 @@
+4 movies:
+- The Matrix
+- Beasts of No Nation
+- Goodfellas
+- Inception
+---
+Movie: 1 removed, 2 added
+---
+Movie @PrimaryKey(id) {
+	long id;
+	string title;
+	int releaseYear;
+	SetOfActor actors;
+}
+---
+movie 6: actors set true, 0 actors

@@ -42,6 +42,8 @@ pub mod quickstart;
 #[cfg(test)]
 mod add_records;
 #[cfg(test)]
+mod consume;
+#[cfg(test)]
 mod model_data;
 #[cfg(test)]
 mod produce;
