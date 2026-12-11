@@ -2,47 +2,92 @@
 
 //! A native Rust implementation of Netflix Hollow.
 //!
-//! Hollow keeps a read-only data set in memory on every consumer and moves it
-//! from one version to the next with snapshots and deltas. This crate reads
-//! and writes the same blobs as Java Hollow.
+//! Hollow distributes a read-only data set from one *producer* to many
+//! *consumers*, each of which keeps the whole data set in memory, in a
+//! compact encoding, and reads it with no network call. The producer
+//! publishes each version of the data set as files (*blobs*) to a blob
+//! store: a *snapshot* holds a whole version, and a *delta* turns one
+//! version into the next, so that consumers follow changes cheaply. This
+//! crate reads and writes the same blobs as Java Hollow, so Rust producers
+//! and consumers mix with Java and Go ones.
 //!
-//! The crate has both sides of Hollow, from the data model to the blob
-//! store:
+//! # Modules
 //!
-//! - [`schema`]: the data model of Hollow types, the schema language
-//!   (`.hollow` text) and the binary form schemas take inside blobs.
-//! - [`blob`]: the header every blob starts with, blob kinds and file names,
-//!   compression hooks, the announcement file, and [`blob::DecodeError`],
-//!   the error every decoder of blob data returns.
-//! - [`read`]: immutable read states, loaded from snapshots and moved from
-//!   version to version by deltas and reverse deltas; records read in
-//!   place, lookups by hash key inside sets and maps, type filters, the
-//!   changes between two states and the state checksum.
-//! - [`index`]: unique key and hash indexes, as immutable values that
-//!   follow a state.
-//! - [`consumer`]: refreshing from a blob store, and publishing each version
-//!   as a bundle of its state and the values attached to it.
-//! - [`write`](mod@write): the write state, which records are added to from
-//!   any number of threads and which writes snapshots, deltas and reverse
-//!   deltas, applies incremental mutations and compacts.
-//! - [`producer`]: producer cycles (populate, publish, check, validate,
-//!   announce), the incremental producer, listeners and validators.
-//! - [`model`]: the typed layer that `#[derive(Hollow)]` (crate
-//!   `hollow-native-derive`) implements: Rust types mapped to Hollow types
-//!   with Java's rules, the object mapper, typed handles and indexes.
-//! - [`codegen`]: Rust structs for the derive, generated from schema text
-//!   at build time.
+//! | Module | Java counterpart | Role |
+//! | --- | --- | --- |
+//! | [`producer`] | `HollowProducer` | Producer cycles (populate, publish, check, validate, announce), the incremental producer, listeners, metrics, and the traits to a blob store. |
+//! | [`producer::validation`] | `com.netflix.hollow.api.producer.validation` | The validator trait and the validators Java ships. |
+//! | [`consumer`] | `HollowConsumer` | Refreshing from a blob store, and publishing each version as a bundle of its state and the indexes and views attached to it. |
+//! | [`model`] | `HollowObjectMapper`, the generated `HollowAPI` | The typed layer `#[derive(Hollow)]` implements: Rust types mapped to Hollow types, the object mapper, typed handles and indexes. |
+//! | [`codegen`] | `HollowAPIGenerator` | Rust structs for the derive, generated from schema text at build time. |
+//! | [`write`](mod@write) | `HollowWriteStateEngine`, `HollowBlobWriter` | The write state: records added from any number of threads; snapshots, deltas and reverse deltas; mutations; compaction. |
+//! | [`read`] | `HollowReadStateEngine`, `HollowBlobReader`, `HollowChecksum` | Immutable read states loaded from snapshots and moved by deltas; records read in place; filters, hash-key lookups, checksums. |
+//! | [`index`] | `HollowPrimaryKeyIndex`, `HollowHashIndex` | Unique key and hash indexes over any read state. |
+//! | [`schema`] | `HollowSchema`, `HollowSchemaParser` | The data model's types, the schema language, and their binary form. |
+//! | [`blob`] | `HollowBlobHeader`, `BlobCompressor` | Blob identities and headers, decoding errors, compression hooks, the filesystem layout's announcement file. |
+//!
+//! A service uses [`producer`] or [`consumer`] with [`model`] and
+//! `#[derive(Hollow)]`; [`read`], [`write`](mod@write) and [`index`] are the
+//! layer below, for tools, tests and data models known only at run time.
+//!
+//! # A first example
+//!
+//! A state built from schema text, written as a snapshot and read back,
+//! without a producer or consumer (the documentation site's first-run page
+//! runs both, with the derive):
 //!
 //! ```
-//! use hollow_native::schema::{self, Schema};
+//! use hollow_native::read::ReadState;
+//! use hollow_native::schema;
+//! use hollow_native::write::WriteState;
 //!
-//! let schemas = schema::parse_all(
-//!     "Movie @PrimaryKey(id) { long id; string title; }
-//!      MovieList List<Movie>;",
-//! )?;
-//! assert_eq!(schemas[1].to_string(), "MovieList List<Movie>;");
-//! # Ok::<(), schema::ParseError>(())
+//! let mut state = WriteState::new();
+//! for s in schema::parse_all("Movie @PrimaryKey(id) { long id; string title; }")? {
+//!     state.add_type(s)?;
+//! }
+//! let movie = state.object_type("Movie")?;
+//! state.writer().object(&movie).set_long(0, 1).set_str(1, "The Matrix").add()?;
+//!
+//! let mut snapshot = Vec::new();
+//! state.write_snapshot(&mut snapshot)?;
+//! let read = ReadState::read_snapshot(&snapshot[..])?;
+//! let movies = read.object_type("Movie").ok_or("no Movie type")?;
+//! let title = movies.read_str(0, 1).ok_or("no title")?;
+//! assert_eq!(title, "The Matrix");
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
+//!
+//! # Features
+//!
+//! - `derive` (off by default): `#[derive(Hollow)]`, re-exported as
+//!   [`Hollow`](macro@Hollow) from the crate `hollow-native-derive`, which
+//!   maps a Rust type to Hollow types and generates its typed read handle
+//!   ([`model`] documents the mapping and its attributes). Without it the
+//!   crate has no dependency at all.
+//!
+//! # Requirements and design
+//!
+//! Rust 1.85 or later (edition 2024). The crate uses nothing but the
+//! standard library and contains no `unsafe` code. It is synchronous by
+//! design: blob I/O is [`std::io`], cycles and refreshes block the calling
+//! thread, and no thread runs unless a program starts it (a
+//! [`consumer::Follower`]). Every type is `Send + Sync` where it is shared,
+//! and states are immutable values shared through `Arc`. Corrupt or
+//! truncated blobs are errors, never panics.
+//!
+//! Compatibility with Java Hollow 7.17.0 is what the repository's parity
+//! suite establishes, by running this crate and Java over the same
+//! scenarios; it finds no difference. The crate is not yet released.
+//!
+//! # Documentation
+//!
+//! The [documentation site](https://github.com/shadow-technologies/hollow-native/blob/main/docs/rust/index.md)
+//! of the repository has a guide to this crate (install and first run, a
+//! walkthrough, modelling, producing, consuming, indexing, validating,
+//! running in production, testing, migrating from Java), Hollow's concepts,
+//! and how compatibility with Java is established. The
+//! [`examples`](https://github.com/shadow-technologies/hollow-native/tree/main/rust/hollow-native/examples)
+//! directory holds complete programs.
 
 #![deny(unsafe_code)]
 #![warn(missing_docs)]

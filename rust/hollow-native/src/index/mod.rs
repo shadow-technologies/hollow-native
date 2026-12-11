@@ -11,11 +11,15 @@
 //!   paths; [`find`](UniqueKeyIndex::find) returns the ordinal of the record
 //!   with a key.
 //! - [`HashIndex::new`] indexes an object type by one or more match paths,
-//!   and selects records along a select path from each match;
-//!   [`find_matches`](HashIndex::find_matches) returns every selected
-//!   ordinal.
+//!   and [`HashIndex::with_select`] also selects records along a select
+//!   path from each match; [`find_matches`](HashIndex::find_matches)
+//!   returns every matching (or selected) ordinal.
 //! - A [`Consumer`](crate::consumer::Consumer) keeps indexes in step with
 //!   the versions it publishes: [`Consumer::attach_index`](crate::consumer::Consumer::attach_index).
+//! - For a data model with Rust types, the typed indexes of
+//!   [`model`](crate::model) ([`PrimaryKeyIndex`](crate::model::PrimaryKeyIndex),
+//!   [`UniqueIndex`](crate::model::UniqueIndex),
+//!   [`HashIndex`](crate::model::HashIndex)) wrap these and return handles.
 //!
 //! # Hollow concepts
 //!
@@ -95,7 +99,7 @@
 //! | `HollowPrimaryKeyIndex(engine, primaryKey)` | [`UniqueKeyIndex::primary_key`] |
 //! | `getMatchingOrdinal(keys...)` | [`UniqueKeyIndex::find`], `Option<Ordinal>` |
 //! | `containsDuplicates()`, `getDuplicateKeys()` | [`UniqueKeyIndex::contains_duplicates`], [`UniqueKeyIndex::duplicate_keys`] |
-//! | `HollowHashIndex(engine, type, select, match...)` | [`HashIndex::new`] |
+//! | `HollowHashIndex(engine, type, "", match...)`, `HollowHashIndex(engine, type, select, match...)` | [`HashIndex::new`], [`HashIndex::with_select`] |
 //! | `findMatches(...)`, `HollowHashIndexResult`, `HollowOrdinalIterator` | [`HashIndex::find_matches`], [`Matches`] |
 //! | `listenForDeltaUpdates()`, `detachFromDeltaUpdates()` | [`updated`](UniqueKeyIndex::updated), and [`Consumer::attach_index`](crate::consumer::Consumer::attach_index) with dropping its handle |
 //! | `approxHeapFootprintInBytes()` | [`UniqueKeyIndex::approx_heap_size`], [`HashIndex::approx_heap_size`] |

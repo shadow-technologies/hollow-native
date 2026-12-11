@@ -721,3 +721,47 @@ func TestGeneratedAPIIsCurrent(t *testing.T) {
 		t.Error("movieapi/api_gen.go is stale; run go generate ./internal/docsite")
 	}
 }
+
+// rustReadmes are the READMEs whose Rust blocks must be code of the Rust
+// samples: the crates' pages on crates.io, and the repository's.
+var rustReadmes = []string{
+	"../../../README.md",
+	"../../../rust/hollow-native/README.md",
+	"../../../rust/hollow-native-derive/README.md",
+}
+
+// TestReadmeRustBlocksAreTested checks that every Rust block of the
+// READMEs is code of rust/hollow-docsite, which cargo test compiles and
+// runs, as the site's Rust blocks are.
+func TestReadmeRustBlocksAreTested(t *testing.T) {
+	var rust language
+	for _, l := range languages {
+		if l.name == "Rust" {
+			rust = l
+		}
+	}
+	sources := sampleSources(t, rust)
+	n := 0
+	for _, path := range rustReadmes {
+		for _, m := range fence.FindAllStringSubmatch(readFile(t, path), -1) {
+			if m[1] != rust.fence {
+				continue
+			}
+			n++
+			snippet := normalize(m[3])
+			found := false
+			for _, s := range sources {
+				if strings.Contains(s, snippet) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Errorf("%s: rust block is not code of the Rust samples (%s):\n%s", path, rust.samples, m[3])
+			}
+		}
+	}
+	if n == 0 {
+		t.Error("no rust blocks found in the READMEs")
+	}
+}

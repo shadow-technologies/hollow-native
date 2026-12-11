@@ -1,58 +1,98 @@
 # hollow-native
 
 A native Rust implementation of [Netflix Hollow](https://github.com/Netflix/hollow),
-the format for disseminating an in-memory data set from a single producer
-to many consumers. It reads and writes the blobs Java Hollow reads and
-writes (snapshots, deltas, reverse deltas and headers), so Rust producers
-and consumers can be mixed with Java and Go ones.
+the format for distributing an in-memory data set from a single producer to
+many consumers. It reads and writes the blobs Java Hollow reads and writes
+(snapshots, deltas, reverse deltas and headers), so Rust producers and
+consumers can be mixed with Java and Go ones.
 
 ## Status
 
-**In development, not yet released.** The crate is built in the
+**Not yet released.** The crate is built in the
 [hollow-native repository](https://github.com/shadow-technologies/hollow-native),
-alongside a Go implementation, and parts of its API are still being built:
-the [crate documentation](https://docs.rs/hollow-native) says, module by
-module, what works.
+alongside a Go implementation. It covers the core of Java Hollow: the
+producer and the incremental producer, the consumer, the read and write
+states, indexes, the object mapper and a typed read API
+(`#[derive(Hollow)]`, or structs generated from schema text), the
+validators Java ships, filters and checksums.
 
 Compatibility with Java Hollow is not claimed by reading code: it is what
 the repository's [parity suite](https://github.com/shadow-technologies/hollow-native/blob/main/parity/README.md)
 establishes, by running this crate and Java Hollow over the same scenarios
-and comparing what each produces and reads. A release is made only when the
-suite finds no difference from Java.
+and comparing what each produces and reads. It finds no difference from
+Java Hollow 7.17.0.
 
-Releases follow [semantic versioning](https://semver.org). While the major
-version is 0, a minor release may change the API, and a patch release never
-does; the data format never changes. Each release's changes are in the
-[changelog](https://github.com/shadow-technologies/hollow-native/blob/main/rust/CHANGELOG.md),
+Releases will follow [semantic versioning](https://semver.org). While the
+major version is 0, a minor release may change the API, and a patch
+release never does; the data format never changes. Each release's changes
+are in the [changelog](https://github.com/shadow-technologies/hollow-native/blob/main/rust/CHANGELOG.md),
 and the policy is in
 [RELEASING.md](https://github.com/shadow-technologies/hollow-native/blob/main/RELEASING.md).
 
 ## Requirements
 
 Rust 1.85 or later (edition 2024). At run time the library uses nothing but
-the standard library, and it contains no `unsafe` code.
+the standard library, and it contains no `unsafe` code. The `derive`
+feature, off by default, adds `#[derive(Hollow)]` from the crate
+`hollow-native-derive`. From the first release on:
+
+```toml
+[dependencies]
+hollow-native = { version = "0.1", features = ["derive"] }
+```
 
 ## Example
 
-Load a snapshot and read a field of every record, here the title of every
-`Movie` (a reference to a `String` record):
+A data model as a Rust struct, a producer that publishes it to a directory,
+and a consumer that loads it with a typed primary key index (the imports
+are `hollow_native::Hollow` and items of the modules `consumer`, `model`,
+`producer` and `write`):
 
 ```rust
-use std::fs::File;
-use std::io::BufReader;
+#[derive(Hollow)]
+struct Movie {
+    #[hollow(key)]
+    id: i64,
+    #[hollow(inline)]
+    title: String,
+    release_year: i32,
+}
 
-use hollow_native::read::{Column, Ordinal, ReadState};
+fn publish_and_read(dir: &Path) -> Result<(), Box<dyn Error>> {
+    // A producer publishes each version of the data set to a blob store,
+    // here a directory, and announces it.
+    let mut producer = Producer::builder(FilesystemPublisher::new(dir))
+        .announcer(FilesystemAnnouncer::new(dir))
+        .build()?;
+    producer.run_cycle(|cycle| {
+        let mut writer = cycle.writer();
+        writer.add(&Movie {
+            id: 1,
+            title: "The Matrix".into(),
+            release_year: 1999,
+        })?;
+        writer.add(&Movie {
+            id: 2,
+            title: "Inception".into(),
+            release_year: 2010,
+        })?;
+        Ok::<(), write::Error>(())
+    })?;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path = "blobs/snapshot-1";
-    let state = ReadState::read_snapshot(BufReader::new(File::open(path)?))?;
-    let movies = state.object_type("Movie").ok_or("no movies")?;
-    let strings = state.object_type("String").ok_or("no strings")?;
-    let title: Column<Ordinal> = Column::new(movies, "title")?;
-    let text: Column<str> = Column::new(strings, "value")?;
-    for ordinal in movies.populated_ordinals() {
-        if let Some(title) = title.get(ordinal).and_then(|t| text.get(t)) {
-            println!("{title}");
+    // A consumer loads the announced version, with a typed primary key
+    // index attached: every version it loads carries the index built for it.
+    let consumer = Consumer::builder(FilesystemRetriever::new(dir))
+        .announcement_watcher(FilesystemAnnouncementWatcher::new(dir))
+        .build();
+    let movies = Model::<Movie>::new()?;
+    let by_id = consumer.attach_index(move |state| PrimaryKeyIndex::new(&movies, state));
+    consumer.refresh()?;
+
+    // Per request: one consistent version, read in place.
+    let bundle = consumer.current();
+    if let Some(movie) = bundle.get(&by_id)?.find(2) {
+        if let (Some(title), Some(year)) = (movie.title(), movie.release_year()) {
+            println!("{title} ({year})"); // Inception (2010)
         }
     }
     Ok(())
@@ -60,16 +100,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 The [`examples`](https://github.com/shadow-technologies/hollow-native/tree/main/rust/hollow-native/examples)
-directory has more: producing a data set, following a delta chain,
-indexes, filters, and the typed layer.
+directory has more: producing with validators and several threads, the
+incremental producer, following a blob store, delta chains, hash keys,
+filters, and data models known only at run time.
 
 ## Documentation
 
-- [API documentation](https://docs.rs/hollow-native) on docs.rs, with the
-  Java counterpart of each part of the API.
-- The [documentation site](https://github.com/shadow-technologies/hollow-native/blob/main/docs/index.md)
-  of the repository: Hollow's concepts, shared by every implementation, and
-  how compatibility with Java Hollow is established.
+- The [documentation site](https://github.com/shadow-technologies/hollow-native/blob/main/docs/rust/index.md)
+  of the repository: a guide to this crate (install and first run, a
+  walkthrough, modelling, producing, consuming, indexing, validating,
+  running in production, testing, migrating from Java), Hollow's concepts,
+  and how compatibility with Java Hollow is established.
+- The [API documentation](https://docs.rs/hollow-native), with the Java
+  counterpart of each part of the API.
 
 ## License
 
