@@ -30,3 +30,9 @@ debug = "line-tables-only"
 
 [profile.dev]
 debug = "line-tables-only"
+
+[profile.test]
+# The corruption sweeps (every truncation and bit flip of real blobs) run the
+# decoders millions of times: at opt-level 0 they take four to five minutes,
+# at opt-level 1 well under one, for a few seconds more of compilation.
+opt-level = 1
