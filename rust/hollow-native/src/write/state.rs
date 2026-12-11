@@ -864,6 +864,18 @@ impl WriteState {
         self.inner.threads = threads;
     }
 
+    /// The state of a type, for tests.
+    #[cfg(test)]
+    pub(super) fn type_state(&self, name: &str) -> Option<&TypeState> {
+        self.inner.type_named(name)
+    }
+
+    /// Every type's state, mutably, for tests.
+    #[cfg(test)]
+    pub(super) fn type_states_mut(&mut self) -> impl Iterator<Item = &mut TypeState> {
+        self.inner.types.iter_mut()
+    }
+
     /// Ends the adding phase of the cycle, once: freezes every type and
     /// computes its write plans (Java's `prepareForWrite`).
     fn prepare_for_write(&mut self) -> Result<(), Error> {
