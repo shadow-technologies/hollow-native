@@ -256,7 +256,10 @@ fn the_struct_expansion_has_every_item() {
         // Getters are called by path, never as methods: a field named
         // after a trait method (`clone`) would call the trait's.
         "read_owned(MovieRef::id(value))",
-        ".field(\"title\",&MovieRef::title(*self))",
+        ".field(\"title\",&MovieRef::title(*this))",
+        // A referenced record is located once for all its fields.
+        "pub(crate)fnlocated(self)->Self{MovieRef{view:self.view,at:self.view.locate(self.at)}}",
+        "letvalue=MovieRef::located(value);",
         // No method of a prelude trait is called as a method: the
         // expansion compiles under `#![no_implicit_prelude]`.
         "::core::iter::Iterator::map(view.all(),",
@@ -796,6 +799,14 @@ fn fields_named_as_handle_methods_are_refused() {
             }
         ),
         &["cannot be named `read_owned`"],
+    );
+    assert_refused(
+        quote!(
+            struct S {
+                located: i32,
+            }
+        ),
+        &["cannot be named `located`"],
     );
     // A skipped field has no getter.
     expand(quote!(

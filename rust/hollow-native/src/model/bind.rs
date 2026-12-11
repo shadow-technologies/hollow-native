@@ -539,6 +539,18 @@ impl<F> ObjectView<F> {
         }
     }
 
+    /// `at`, located: the record it refers to found once, so that reads of
+    /// several of its fields do not each locate it (a handle from a
+    /// reference holds an ordinal). `at` itself when it is located already,
+    /// or holds no record.
+    #[inline]
+    pub fn locate<'a>(&'a self, at: RecordAt<'a>) -> RecordAt<'a> {
+        match at {
+            RecordAt::Ordinal(_) => self.record(at).map_or(at, RecordAt::Located),
+            RecordAt::Located(_) => at,
+        }
+    }
+
     /// The ordinals of the type's records, `None` when the state does not
     /// hold the type.
     pub fn populated_ordinals(&self) -> Option<&OrdinalSet> {

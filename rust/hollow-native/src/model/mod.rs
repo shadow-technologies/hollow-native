@@ -313,8 +313,8 @@
 //! other option, `key` with the struct's `primary_key`, an empty name,
 //! `shards` that is not a power of two, more than twelve `key` fields (a
 //! typed key is a tuple of up to twelve), two fields (or variants) with
-//! one name, a field named `ordinal` or `read_owned` (the handle's
-//! methods), a struct that names itself in a field's type (`Self`, or its
+//! one name, a field named `ordinal`, `located` or `read_owned` (the
+//! handle's methods), a struct that names itself in a field's type (`Self`, or its
 //! identifier, at any depth), generic parameters, lifetimes, tuple, unit
 //! and `#[repr(packed)]` structs, unions, and enum variants with fields.
 //!

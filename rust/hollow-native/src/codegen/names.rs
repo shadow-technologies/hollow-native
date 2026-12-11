@@ -90,7 +90,7 @@ const PRELUDE: &[&str] = &[
 
 /// The methods of a generated handle besides its getters: a field takes
 /// another identifier (the derive refuses these).
-pub(super) const HANDLE_METHODS: &[&str] = &["ordinal", "read_owned"];
+pub(super) const HANDLE_METHODS: &[&str] = &["ordinal", "located", "read_owned"];
 
 /// A type's identifier before collisions are resolved: the name's words,
 /// each starting upper case (the rest kept, so that `Foo` and `FOO` stay

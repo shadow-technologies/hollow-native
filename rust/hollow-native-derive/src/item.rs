@@ -223,7 +223,7 @@ fn packed(attrs: &[syn::Attribute]) -> Option<Span> {
 }
 
 /// The methods of a handle, which no field can be named.
-const HANDLE_METHODS: [&str; 2] = ["ordinal", "read_owned"];
+const HANDLE_METHODS: [&str; 3] = ["ordinal", "located", "read_owned"];
 
 fn parse_field(field: &syn::Field, ident: Ident, owner: &Ident) -> Result<FieldItem> {
     let options = attr::parse(&field.attrs, Site::Field)?;

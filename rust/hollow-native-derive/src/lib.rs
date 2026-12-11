@@ -91,8 +91,8 @@
 //! referenced type, `skip` with any other option, `key` fields together
 //! with `primary_key`, more than twelve `key` fields (the typed key is a
 //! tuple of up to twelve: declare a longer key with `primary_key`), two
-//! fields (or variants) with one Hollow name, a field named `ordinal` or
-//! `read_owned` (the handle's methods), a struct that refers to itself
+//! fields (or variants) with one Hollow name, a field named `ordinal`,
+//! `located` or `read_owned` (the handle's methods), a struct that refers to itself
 //! (`Self`, or its own name, at any depth: Hollow data models have no
 //! cycles), a `#[repr(packed)]` struct (the expansion borrows its fields),
 //! and the refused shapes above.
@@ -124,7 +124,8 @@
 //!   several), so that `PrimaryKeyIndex<Movie>::find` takes a typed key;
 //! - the handle `MovieRef<'a>`: a record read in place, `Copy`, four words
 //!   (the bound view of the type and where its record is), with the struct's
-//!   visibility, the methods `ordinal()` and `read_owned()`, one
+//!   visibility, the methods `ordinal()`, `located()` (the same record,
+//!   located once for reads of several fields) and `read_owned()`, one
 //!   `#[inline(always)]` getter per mapped field, named as the field, with
 //!   the field's visibility (a private field's getter is private to the
 //!   module), returning `Option<<F as Field<M>>::Value<'a>>`, and `Debug`.

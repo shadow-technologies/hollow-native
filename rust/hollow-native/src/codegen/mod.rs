@@ -162,8 +162,8 @@
 //!   takes a number (`Foo2`, `Foo3`, ...), a field trailing underscores
 //!   (`foo_bar_`). Struct identifiers are claimed first, in type name
 //!   order, then the handles (`<Struct>Ref`, given with `handle = "..."`
-//!   when taken), in the same order; within a struct, `ordinal` and
-//!   `read_owned` (the handle's methods) first, then the fields in schema
+//!   when taken), in the same order; within a struct, `ordinal`, `located`
+//!   and `read_owned` (the handle's methods) first, then the fields in schema
 //!   order.
 //!
 //! Names reach the output only inside string literals, escaped (any
