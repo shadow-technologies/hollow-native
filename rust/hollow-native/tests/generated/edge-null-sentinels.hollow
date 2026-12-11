@@ -1,0 +1,10 @@
+Sentinel @PrimaryKey(id) {
+    long id;
+    int i;
+    long l;
+    float f;
+    double d;
+    boolean b;
+    string s;
+    bytes y;
+}

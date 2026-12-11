@@ -230,7 +230,7 @@ fn expand_struct(s: &StructItem) -> TokenStream {
 
     quote! {
         #[doc = #handle_doc]
-        #[allow(dead_code)]
+        #[allow(dead_code, non_camel_case_types)]
         #vis struct #handle<'a> {
             view: &'a <#ident as #krate::model::HollowType>::TypeView,
             at: #krate::model::RecordAt<'a>,
