@@ -77,6 +77,7 @@ use std::{error, fmt};
 
 use super::{Listener, ProducedState};
 
+mod javafmt;
 mod shipped;
 
 pub use shipped::{
