@@ -126,6 +126,16 @@ The Rust implementation has not been released yet.
   `::hollow_native::Hollow`. `Error::InvalidKeyPath` replaces
   `Error::Unsupported`: nothing is unsupported any more.
 
+- Documentation: the crate-level page gives what Hollow is, the modules
+  with their Java counterparts, a first example and the `derive` feature;
+  the repository's documentation site has a Rust section (install and
+  first run, a walkthrough, modelling, producing, consuming, reading,
+  indexing, validating, running in production, testing, tools, the state
+  engines, migrating from Java), whose code samples are the tested crate
+  `hollow-docsite` (unpublished). The site's production page explains why
+  glibc's default allocator settings cost a consumer time on every state
+  it replaces, with measurements, and what to set.
+
 ### Changed
 
 - `model` (the typed layer's draft, as measured on the performance
