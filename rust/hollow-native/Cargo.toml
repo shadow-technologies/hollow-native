@@ -24,9 +24,42 @@ include = [
   "/NOTICE",
 ]
 
-# No dependencies, and no dev-dependencies: the library and its tests need
-# only the standard library.
+# No dependencies but the derive macro, optional and off by default: the
+# library and its tests need only the standard library, and an application
+# that does not derive builds nothing else. The derive is released with the
+# library as a pair, hence the exact requirement (RELEASING.md). No
+# dev-dependencies.
 [dependencies]
+hollow-native-derive = { version = "=0.1.0", path = "../hollow-native-derive", optional = true }
+
+[features]
+# `#[derive(Hollow)]`, re-exported as `hollow_native::Hollow`.
+derive = ["dep:hollow-native-derive"]
+
+# The examples that derive their models need the `derive` feature.
+[[example]]
+name = "derive_movie"
+required-features = ["derive"]
+
+[[example]]
+name = "derive_mapped"
+required-features = ["derive"]
+
+[[example]]
+name = "produce"
+required-features = ["derive"]
+
+[[example]]
+name = "produce_incremental"
+required-features = ["derive"]
+
+[[test]]
+name = "model"
+required-features = ["derive"]
+
+[[test]]
+name = "typed_producer"
+required-features = ["derive"]
 
 [lints]
 workspace = true

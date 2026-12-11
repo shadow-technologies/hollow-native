@@ -523,11 +523,13 @@ pub trait HollowType: Sized + 'static {
     /// the state does not hold the type.
     fn populated_ordinals(view: &Self::TypeView) -> Option<&OrdinalSet>;
 
-    /// Reads the record at `ordinal`. For a struct or a collection, the
-    /// handle, which reads nothing yet: always `Some` when the state holds
-    /// the type, and read as absent (getters `None`, collections empty) when
-    /// `ordinal` holds no record. For a one-field type such as `String`, the
-    /// value, `None` when it is null or `ordinal` holds no record.
+    /// Reads the record at `ordinal`. For a struct, an enum or a
+    /// collection, the handle, which reads nothing yet: always `Some`, with
+    /// the ordinal, and read as absent (getters `None`, collections empty)
+    /// when `ordinal` holds no record or the state does not hold the type,
+    /// as Java's generated API reads a reference to a missing type. For a
+    /// one-field type such as `String`, the value, `None` when it is null
+    /// or `ordinal` holds no record.
     fn get(view: &Self::TypeView, ordinal: Ordinal) -> Option<Self::Value<'_>>;
 
     /// Every record of the type, in ascending ordinal order: what

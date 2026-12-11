@@ -43,6 +43,9 @@ pub struct FieldOptions {
     value_type_name: Option<&'static str>,
     hash_key: Option<&'static [&'static str]>,
     shards: Option<u32>,
+    element: Option<&'static FieldOptions>,
+    map_key: Option<&'static FieldOptions>,
+    map_value: Option<&'static FieldOptions>,
 }
 
 impl FieldOptions {
@@ -55,6 +58,9 @@ impl FieldOptions {
             value_type_name: None,
             hash_key: None,
             shards: None,
+            element: None,
+            map_key: None,
+            map_value: None,
         }
     }
 
@@ -95,6 +101,40 @@ impl FieldOptions {
         self
     }
 
+    /// `element(...)`: the options of a list's or set's element type, for
+    /// an element that is itself a collection (its name, hash key, shards
+    /// and parts); `element_type_name` is `element(type_name = ...)` written
+    /// short. Generated code builds the part's options as a constant of
+    /// their own:
+    ///
+    /// ```
+    /// use hollow_native::model::FieldOptions;
+    ///
+    /// // `#[hollow(element(type_name = "TagSet", hash_key = ""))]` on a
+    /// // `Vec<SetOf<Tag>>`: sets named `TagSet`, hashed by ordinal.
+    /// const ELEMENT: FieldOptions = FieldOptions::new().with_type_name("TagSet").with_hash_key(&[]);
+    /// const FIELD: FieldOptions = FieldOptions::new().with_element(&ELEMENT);
+    /// assert_eq!(FIELD.element(), Some(&ELEMENT));
+    /// ```
+    pub const fn with_element(mut self, options: &'static FieldOptions) -> FieldOptions {
+        self.element = Some(options);
+        self
+    }
+
+    /// `map_key(...)`: the options of a map's key type, as
+    /// [`with_element`](FieldOptions::with_element) for an element.
+    pub const fn with_map_key(mut self, options: &'static FieldOptions) -> FieldOptions {
+        self.map_key = Some(options);
+        self
+    }
+
+    /// `map_value(...)`: the options of a map's value type, as
+    /// [`with_element`](FieldOptions::with_element) for an element.
+    pub const fn with_map_value(mut self, options: &'static FieldOptions) -> FieldOptions {
+        self.map_value = Some(options);
+        self
+    }
+
     /// The name given to the referenced type.
     pub fn type_name(&self) -> Option<&'static str> {
         self.type_name
@@ -126,6 +166,21 @@ impl FieldOptions {
         self.shards
     }
 
+    /// The options of a list's or set's element type.
+    pub fn element(&self) -> Option<&'static FieldOptions> {
+        self.element
+    }
+
+    /// The options of a map's key type.
+    pub fn map_key(&self) -> Option<&'static FieldOptions> {
+        self.map_key
+    }
+
+    /// The options of a map's value type.
+    pub fn map_value(&self) -> Option<&'static FieldOptions> {
+        self.map_value
+    }
+
     /// The options that select a mapping: all but `shards`, which pins the
     /// shard count of whatever the mapping is.
     fn mapping(self) -> FieldOptions {
@@ -135,13 +190,16 @@ impl FieldOptions {
         }
     }
 
-    /// The options of an element, key or value type named `name` (or by
-    /// default).
-    fn named(name: Option<&'static str>) -> FieldOptions {
-        FieldOptions {
-            type_name: name,
-            ..FieldOptions::new()
-        }
+    /// Whether any option of a collection is set: the options a type that
+    /// is not a collection refuses.
+    fn has_collection_options(&self) -> bool {
+        self.element_type_name.is_some()
+            || self.key_type_name.is_some()
+            || self.value_type_name.is_some()
+            || self.hash_key.is_some()
+            || self.element.is_some()
+            || self.map_key.is_some()
+            || self.map_value.is_some()
     }
 }
 
@@ -373,15 +431,35 @@ impl DescribeInner {
         }
     }
 
-    /// Describes an element, key or value of the collection `node`.
+    /// Describes an element, key or value of the collection `node`, with
+    /// the part's options (`element(...)`, `map_key(...)`,
+    /// `map_value(...)`) and its name (`element_type_name`, ...), and pins
+    /// its shard count when the part's options give one.
     fn describe_part<T: HollowType>(
         &mut self,
         node: usize,
         part: &'static str,
         name: Option<&'static str>,
+        nested: Option<&'static FieldOptions>,
     ) -> Result<usize, Error> {
+        let mut options = nested.copied().unwrap_or_default();
+        if let Some(name) = name {
+            if options.type_name.is_some() {
+                return Err(self.invalid_option(
+                    node,
+                    "a part's name is given twice, as `..._type_name` and in the part's options; give one",
+                ));
+            }
+            options.type_name = Some(name);
+        }
         self.frames.push((node, part.to_owned()));
-        let result = self.describe_type::<T>(FieldOptions::named(name));
+        let result = self.describe_type::<T>(options).and_then(|target| {
+            if let Some(shards) = options.shards {
+                let owner = self.nodes[node].name.clone();
+                self.pin_field_shards(target, shards, &owner, part)?;
+            }
+            Ok(target)
+        });
         self.frames.pop();
         result
     }
@@ -639,10 +717,14 @@ impl Describe<'_> {
     /// The error of collection options on a type that is not a collection.
     fn check_not_collection(&self) -> Result<(), Error> {
         let o = &self.options;
-        let reason = if o.element_type_name.is_some() {
-            "element_type_name applies to lists and sets"
-        } else if o.key_type_name.is_some() || o.value_type_name.is_some() {
-            "key_type_name and value_type_name apply to maps"
+        let reason = if o.element_type_name.is_some() || o.element.is_some() {
+            "element_type_name and element(...) apply to lists and sets"
+        } else if o.key_type_name.is_some()
+            || o.value_type_name.is_some()
+            || o.map_key.is_some()
+            || o.map_value.is_some()
+        {
+            "key_type_name, value_type_name, map_key(...) and map_value(...) apply to maps"
         } else if o.hash_key.is_some() {
             "hash_key applies to sets and maps"
         } else {
@@ -703,19 +785,24 @@ impl Describe<'_> {
     /// [`Error::InvalidOption`] for map or hash key options.
     pub fn list<T: HollowType>(&mut self) -> Result<(), Error> {
         let o = self.options;
-        if o.key_type_name.is_some() || o.value_type_name.is_some() {
-            return Err(self
-                .inner
-                .invalid_option(self.node, "key_type_name and value_type_name apply to maps"));
+        if o.key_type_name.is_some()
+            || o.value_type_name.is_some()
+            || o.map_key.is_some()
+            || o.map_value.is_some()
+        {
+            return Err(self.inner.invalid_option(
+                self.node,
+                "key_type_name, value_type_name, map_key(...) and map_value(...) apply to maps",
+            ));
         }
         if o.hash_key.is_some() {
             return Err(self
                 .inner
                 .invalid_option(self.node, "hash_key applies to sets and maps"));
         }
-        let element = self
-            .inner
-            .describe_part::<T>(self.node, "element", o.element_type_name)?;
+        let element =
+            self.inner
+                .describe_part::<T>(self.node, "element", o.element_type_name, o.element)?;
         let schema = ListSchema::new(
             self.type_name().to_owned(),
             self.inner.nodes[element].name.clone(),
@@ -734,14 +821,19 @@ impl Describe<'_> {
     /// described).
     pub fn set<T: HollowType>(&mut self) -> Result<(), Error> {
         let o = self.options;
-        if o.key_type_name.is_some() || o.value_type_name.is_some() {
-            return Err(self
-                .inner
-                .invalid_option(self.node, "key_type_name and value_type_name apply to maps"));
+        if o.key_type_name.is_some()
+            || o.value_type_name.is_some()
+            || o.map_key.is_some()
+            || o.map_value.is_some()
+        {
+            return Err(self.inner.invalid_option(
+                self.node,
+                "key_type_name, value_type_name, map_key(...) and map_value(...) apply to maps",
+            ));
         }
-        let element = self
-            .inner
-            .describe_part::<T>(self.node, "element", o.element_type_name)?;
+        let element =
+            self.inner
+                .describe_part::<T>(self.node, "element", o.element_type_name, o.element)?;
         let element_node = &self.inner.nodes[element];
         let hash_key = match o.hash_key {
             Some(paths) => paths.to_vec(),
@@ -765,18 +857,18 @@ impl Describe<'_> {
     /// `element_type_name`.
     pub fn map<K: HollowType, V: HollowType>(&mut self) -> Result<(), Error> {
         let o = self.options;
-        if o.element_type_name.is_some() {
+        if o.element_type_name.is_some() || o.element.is_some() {
             return Err(self.inner.invalid_option(
                 self.node,
-                "element_type_name applies to lists and sets; name a map's types with key_type_name and value_type_name",
+                "element_type_name and element(...) apply to lists and sets; shape a map's types with key_type_name, value_type_name, map_key(...) and map_value(...)",
             ));
         }
         let key = self
             .inner
-            .describe_part::<K>(self.node, "key", o.key_type_name)?;
-        let value = self
-            .inner
-            .describe_part::<V>(self.node, "value", o.value_type_name)?;
+            .describe_part::<K>(self.node, "key", o.key_type_name, o.map_key)?;
+        let value =
+            self.inner
+                .describe_part::<V>(self.node, "value", o.value_type_name, o.map_value)?;
         let key_node = &self.inner.nodes[key];
         let hash_key = match o.hash_key {
             Some(paths) => paths.to_vec(),
@@ -952,11 +1044,7 @@ impl FieldDescribe<'_> {
                 "type_name applies to referenced fields, and this field is stored in the record",
             ));
         }
-        if o.element_type_name.is_some()
-            || o.key_type_name.is_some()
-            || o.value_type_name.is_some()
-            || o.hash_key.is_some()
-        {
+        if o.has_collection_options() {
             return Err(self.invalid(
                 "collection options apply to lists, sets and maps, and this field is stored in the record",
             ));

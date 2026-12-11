@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "hollow-native-derive"
+description = "#[derive(Hollow)] for hollow-native: Rust types mapped to Netflix Hollow types"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/hollow-native-derive"
+readme = "README.md"
+keywords = ["hollow", "derive", "dataset", "object-mapper"]
+categories = ["data-structures", "encoding"]
+# What crates.io receives: the sources, the README it shows, and the
+# license and attribution files.
+include = ["/src/**/*.rs", "/README.md", "/LICENSE", "/NOTICE"]
+
+[lib]
+proc-macro = true
+
+# The only dependencies of the derive, and the only ones in the repository's
+# published crates: the library itself has none (it depends on this crate
+# only through its optional `derive` feature). `syn` without `full`: a
+# derive input is all it parses.
+[dependencies]
+proc-macro2 = { version = "1.0.60", default-features = false, features = ["proc-macro"] }
+quote = { version = "1.0.35", default-features = false, features = ["proc-macro"] }
+syn = { version = "2.0.46", default-features = false, features = ["clone-impls", "derive", "parsing", "printing", "proc-macro"] }
+
+[lints]
+workspace = true
