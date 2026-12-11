@@ -6,7 +6,7 @@
 use std::error::Error;
 use std::io::Write;
 
-use hollow_native::model::View;
+use hollow_native::model::{PrimaryKeyIndex, View};
 use hollow_native::read::{Column, Ordinal, ReadState};
 
 use crate::movie::{Movie, MovieRef};
@@ -23,6 +23,21 @@ fn print_cast(out: &mut impl Write, movie: MovieRef<'_>) -> std::io::Result<()> 
         }
     }
     Ok(())
+}
+
+/// A movie found by its key. An index hands out a handle holding the
+/// record's ordinal: `located` finds the record once for the fields read.
+fn print_movie(
+    out: &mut impl Write,
+    by_id: &PrimaryKeyIndex<Movie>,
+    id: i64,
+) -> std::io::Result<()> {
+    let Some(movie) = by_id.find(id).map(MovieRef::located) else {
+        return writeln!(out, "no movie {id}");
+    };
+    let title = movie.title().map(|t| t.to_string()).unwrap_or_default();
+    let year = movie.release_year().unwrap_or_default();
+    writeln!(out, "{title} ({year})")
 }
 
 pub(crate) fn count_movies_from(view: &View<Movie>, year: i32) -> usize {
@@ -133,6 +148,9 @@ mod tests {
         print_cast(&mut out, event_horizon).unwrap();
         writeln!(out, "---").unwrap();
         print_cast_generic(&mut out, &state, event_horizon.ordinal()).unwrap();
+        writeln!(out, "---").unwrap();
+        let by_id = PrimaryKeyIndex::new(&Model::<Movie>::new().unwrap(), &state).unwrap();
+        print_movie(&mut out, &by_id, 6).unwrap();
         check_output("read-data", &String::from_utf8(out).unwrap());
 
         assert_eq!(count_movies_from(&view, 1999), 1);

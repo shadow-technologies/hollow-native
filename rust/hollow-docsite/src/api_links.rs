@@ -59,6 +59,7 @@
 //! - [`hollow_native::index::UniqueKeyIndex::primary_key`]
 //! - [`hollow_native::index::Updatable`]
 //! - [`hollow_native::model`]
+//! - [`hollow_native::model::EnumRef`]
 //! - [`hollow_native::model::Error`]
 //! - [`hollow_native::model::HashIndex`]
 //! - [`hollow_native::model::HollowType::read_owned`]
@@ -190,6 +191,7 @@ use hollow_native::index::Matches as _;
 use hollow_native::index::UniqueKeyIndex as _;
 use hollow_native::index::Updatable as _;
 use hollow_native::model as _;
+use hollow_native::model::EnumRef as _;
 use hollow_native::model::Error as _;
 use hollow_native::model::HashIndex as _;
 use hollow_native::model::HollowType as _;

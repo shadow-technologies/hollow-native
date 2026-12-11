@@ -180,10 +180,13 @@ A key made of `key` fields gets a key type checked at compile time: `i64`
 for `Movie`, a tuple such as `(i64, &str)` for a compound key, which
 [`PrimaryKeyIndex::find`][hollow_native::model::PrimaryKeyIndex::find] takes.
 `key` therefore applies to fields that have a key form: scalars, strings,
-bytes, enums and dates, and their `Option`s.
+bytes, enums and dates, and their `Option`s. A typed key is a tuple of at
+most twelve fields: a thirteenth `key` field is a compile error, and a
+longer key is declared with `primary_key` below.
 
-A key that reaches into referenced types, or is not in field order, is
-declared on the struct as field paths, with `primary_key`:
+A key that reaches into referenced types, is not in field order, or has
+more than twelve fields, is declared on the struct as field paths, with
+`primary_key`:
 
 ```rust
 #[derive(Hollow)]
@@ -350,6 +353,78 @@ with `Default::default()`. In `Show` above, `cache` is left out. As with
 Java's mapper, which maps private fields, every field a struct declares is
 mapped whatever its visibility (Go's mapping leaves unexported fields out).
 
+### Visibility
+
+The derive generates a handle, `ListingRef<'a>` for `Listing`, with a getter
+per mapped field ([Read data](read-data.md#record-handles)). The handle has
+the struct's visibility, and each getter its field's: a private field is
+mapped and published like any other, but its getter is private to the
+module that declares the struct, as the field is. Every mapped field's type
+must be at least as visible as the struct, because the struct's
+implementation of the model's traits names it; a less visible one is
+`error[E0446]: private type in public interface`, reported on the derive.
+Make the field's type as visible as the struct, or leave the field out
+with `skip`:
+
+```rust
+/// A module that shares part of what it maps.
+mod catalog {
+    use hollow_native::Hollow;
+
+    /// The handle, `ListingRef`, has the struct's visibility, and each
+    /// getter its field's: `title()` is visible in the crate, `cost()` in
+    /// this module only.
+    #[derive(Hollow)]
+    pub(crate) struct Listing {
+        #[hollow(key)]
+        pub(crate) id: i64,
+        #[hollow(inline)]
+        pub(crate) title: String,
+        pub(crate) region: Region, // at least as visible as Listing
+        cost: i64,
+    }
+
+    /// A field's type is at least as visible as the struct: `Region` is
+    /// `pub(crate)` because `Listing` is.
+    #[derive(Hollow)]
+    pub(crate) struct Region {
+        #[hollow(inline)]
+        pub(crate) code: String,
+    }
+
+    impl Listing {
+        pub(crate) fn new(id: i64, title: &str, region: &str, cost: i64) -> Listing {
+            let code = region.to_owned();
+            Listing {
+                id,
+                title: title.to_owned(),
+                region: Region { code },
+                cost,
+            }
+        }
+    }
+
+    /// What the module offers outside it for its private field.
+    pub(crate) fn is_free(listing: ListingRef<'_>) -> bool {
+        listing.cost() == Some(0)
+    }
+}
+```
+
+Code outside `catalog` reads `listing.title()` and `catalog::is_free(listing)`,
+not `listing.cost()`. A consumer that needs every field, a tool for
+example, reads private fields through the
+[generic API](read-data.md#the-generic-api), which knows no visibility.
+
+### Field names
+
+A field may have any name, a Rust keyword written raw (`r#type` is `type`)
+or the name of a method of a common trait (`clone`, `fmt`, `into`) included:
+the getter reads the field. Three names are refused, because the handle has
+methods of those names: `ordinal`, `located` and `read_owned`. Name the
+Rust field otherwise and give it the Hollow name with `name`:
+`#[hollow(name = "ordinal")] position: i32`.
+
 To group fields whose values vary together into a type of their own, which
 [saves memory](../concepts/data-model.md#grouping-associated-fields), declare
 them as a struct and reference it.
@@ -463,7 +538,10 @@ Credits {
 A fieldless enum with `#[derive(Hollow)]` maps as a Java enum does: to a
 reference to a type named after it, with the single field `_name`, holding
 the variant's name. Java's is the constant's name, so a model shared with
-Java names its variants with `name`. `SystemTime` maps as Java's `Date`: to a
+Java names its variants with `name`. The enum need not be `Copy` or
+`Clone`; it is read back as
+[`EnumRef`][hollow_native::model::EnumRef]`<'a, E>`, whose `get` gives the
+variant ([Read data](read-data.md#record-handles)). `SystemTime` maps as Java's `Date`: to a
 reference to `Date`, which holds the milliseconds since the epoch. On a
 struct, `primary_key` gives the primary key as field paths, and `shards = N`
 pins the type's [shard count](../concepts/memory-and-sharding.md#type-sharding)
@@ -474,7 +552,7 @@ a positive power of two.
 ```rust
 /// An enum: its type has the single field `_name`. A model shared with
 /// Java names the variants as Java's constants are named.
-#[derive(Hollow, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Hollow, Debug, PartialEq)]
 enum MaturityRating {
     #[hollow(name = "G")]
     General,
