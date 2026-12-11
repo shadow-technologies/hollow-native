@@ -58,6 +58,8 @@ mod test_page;
 #[cfg(test)]
 mod testing;
 #[cfg(test)]
+mod tools;
+#[cfg(test)]
 mod validate;
 #[cfg(test)]
 mod walkthrough;
