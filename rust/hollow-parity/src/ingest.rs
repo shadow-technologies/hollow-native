@@ -285,7 +285,7 @@ impl Scratch {
 
 /// Decodes a hex string into `out`, as Go's `hex.DecodeString` (an odd
 /// length or a non-hex digit is an error).
-fn unhex(hex: &str, out: &mut Vec<u8>) -> Option<()> {
+pub(crate) fn unhex(hex: &str, out: &mut Vec<u8>) -> Option<()> {
     out.clear();
     let digits = hex.as_bytes();
     if digits.len() % 2 != 0 {
