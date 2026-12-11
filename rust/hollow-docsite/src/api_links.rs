@@ -46,6 +46,7 @@
 //! - [`hollow_native::index::HashIndex::approx_heap_size`]
 //! - [`hollow_native::index::HashIndex::new`]
 //! - [`hollow_native::index::HashIndex::with_select`]
+//! - [`hollow_native::index::Matches`]
 //! - [`hollow_native::index::UniqueKeyIndex::approx_heap_size`]
 //! - [`hollow_native::index::UniqueKeyIndex::check_key`]
 //! - [`hollow_native::index::UniqueKeyIndex::new`]
@@ -54,9 +55,11 @@
 //! - [`hollow_native::model::Error`]
 //! - [`hollow_native::model::HashIndex`]
 //! - [`hollow_native::model::HollowType::read_owned`]
+//! - [`hollow_native::model::ListRef`]
 //! - [`hollow_native::model::MapOf`]
 //! - [`hollow_native::model::MapRef`]
 //! - [`hollow_native::model::Model`]
+//! - [`hollow_native::model::Model::schemas`]
 //! - [`hollow_native::model::PrimaryKeyIndex`]
 //! - [`hollow_native::model::PrimaryKeyIndex::find`]
 //! - [`hollow_native::model::SetOf`]
@@ -134,6 +137,7 @@
 //! - [`hollow_native::write::WriteState::add_type_with_shards`]
 //! - [`hollow_native::write::WriteState::apply_mutations`]
 //! - [`hollow_native::write::Writer`]
+//! - [`hollow_native::write::Writer::add`]
 
 #![allow(unused_imports)]
 
@@ -166,11 +170,13 @@ use hollow_native::consumer::choose_delta as _;
 use hollow_native::index as _;
 use hollow_native::index::Error as _;
 use hollow_native::index::HashIndex as _;
+use hollow_native::index::Matches as _;
 use hollow_native::index::UniqueKeyIndex as _;
 use hollow_native::model as _;
 use hollow_native::model::Error as _;
 use hollow_native::model::HashIndex as _;
 use hollow_native::model::HollowType as _;
+use hollow_native::model::ListRef as _;
 use hollow_native::model::MapOf as _;
 use hollow_native::model::MapRef as _;
 use hollow_native::model::Model as _;

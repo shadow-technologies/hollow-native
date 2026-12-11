@@ -150,6 +150,7 @@
 [hollow_native::index::HashIndex::approx_heap_size]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.HashIndex.html#method.approx_heap_size
 [hollow_native::index::HashIndex::new]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.HashIndex.html#method.new
 [hollow_native::index::HashIndex::with_select]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.HashIndex.html#method.with_select
+[hollow_native::index::Matches]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.Matches.html
 [hollow_native::index::UniqueKeyIndex::approx_heap_size]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.UniqueKeyIndex.html#method.approx_heap_size
 [hollow_native::index::UniqueKeyIndex::check_key]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.UniqueKeyIndex.html#method.check_key
 [hollow_native::index::UniqueKeyIndex::new]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.UniqueKeyIndex.html#method.new
@@ -158,9 +159,11 @@
 [hollow_native::model::Error]: https://docs.rs/hollow-native/latest/hollow_native/model/enum.Error.html
 [hollow_native::model::HashIndex]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.HashIndex.html
 [hollow_native::model::HollowType::read_owned]: https://docs.rs/hollow-native/latest/hollow_native/model/trait.HollowType.html#tymethod.read_owned
+[hollow_native::model::ListRef]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.ListRef.html
 [hollow_native::model::MapOf]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.MapOf.html
 [hollow_native::model::MapRef]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.MapRef.html
 [hollow_native::model::Model]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.Model.html
+[hollow_native::model::Model::schemas]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.Model.html#method.schemas
 [hollow_native::model::PrimaryKeyIndex]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.PrimaryKeyIndex.html
 [hollow_native::model::PrimaryKeyIndex::find]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.PrimaryKeyIndex.html#method.find
 [hollow_native::model::SetOf]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.SetOf.html
@@ -238,3 +241,4 @@
 [hollow_native::write::WriteState::add_type_with_shards]: https://docs.rs/hollow-native/latest/hollow_native/write/struct.WriteState.html#method.add_type_with_shards
 [hollow_native::write::WriteState::apply_mutations]: https://docs.rs/hollow-native/latest/hollow_native/write/struct.WriteState.html#method.apply_mutations
 [hollow_native::write::Writer]: https://docs.rs/hollow-native/latest/hollow_native/write/struct.Writer.html
+[hollow_native::write::Writer::add]: https://docs.rs/hollow-native/latest/hollow_native/write/struct.Writer.html#method.add
