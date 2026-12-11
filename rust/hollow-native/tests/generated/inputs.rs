@@ -17,11 +17,14 @@ pub(crate) const GOLDENS: &[&str] = &[
     "awkward",
     "catalog",
     "collections",
+    "deep",
     "edge-dedup",
     "edge-empty-types",
     "edge-null-sentinels",
     "mapped",
+    "method-names",
     "movie",
+    "wide-keys",
 ];
 
 pub(crate) fn dir() -> PathBuf {

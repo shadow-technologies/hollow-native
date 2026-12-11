@@ -35,6 +35,9 @@ mod catalog;
 #[path = "generated/collections.rs"]
 #[rustfmt::skip]
 mod collections;
+#[path = "generated/deep.rs"]
+#[rustfmt::skip]
+mod deep;
 #[path = "generated/edge-dedup.rs"]
 #[rustfmt::skip]
 mod edge_dedup;
@@ -49,9 +52,15 @@ mod edge_null_sentinels;
 mod mapped;
 #[path = "../examples/models/mapped.rs"]
 mod mapped_model;
+#[path = "generated/method-names.rs"]
+#[rustfmt::skip]
+mod method_names;
 #[path = "generated/movie.rs"]
 #[rustfmt::skip]
 mod movie;
+#[path = "generated/wide-keys.rs"]
+#[rustfmt::skip]
+mod wide_keys;
 
 /// The object mapper's model, as schemas: the golden's input is what the
 /// derived `mapped_model` describes.
@@ -123,6 +132,20 @@ round_trip!(
     [Sentinel]
 );
 round_trip!(mapped_round_trips, "mapped", mapped, [Movie]);
+// Chains of 24 references, the generator's default limit, through structs
+// keyed by the next one and through nested lists, sets and maps: they
+// compile at Rust's default recursion limit.
+round_trip!(deep_round_trips, "deep", deep, [Chain0, Nest]);
+// Fields named after trait methods and the handle's own methods.
+round_trip!(method_names_round_trip, "method-names", method_names, [Methods]);
+// Keys of seven and twelve `key` fields (typed tuples), and of thirteen
+// (`primary_key`).
+round_trip!(
+    wide_keys_round_trip,
+    "wide-keys",
+    wide_keys,
+    [Seven, Twelve, Thirteen]
+);
 round_trip!(
     awkward_round_trips,
     "awkward",
@@ -154,4 +177,100 @@ fn names_give_each_type_its_rust_form() {
     let set = &described["SetOfInteger"];
     assert_eq!(set.to_string(), "SetOfInteger Set<Integer>;");
     assert_eq!(by_name["Catalog"].getters()[..2], ["id", "tags"]);
+}
+
+/// The generated structs work end to end: fields named after trait
+/// methods read back and print, and keys of seven and twelve fields are
+/// typed tuples a primary key index takes; one of thirteen is looked up
+/// with dynamically typed keys.
+#[test]
+fn generated_structs_with_method_names_and_wide_keys_read_back() {
+    use hollow_native::model::{PrimaryKeyIndex, UniqueIndex};
+    use hollow_native::read::ReadState;
+    use hollow_native::write::WriteState;
+
+    let methods = method_names::Methods {
+        clone: Some(1),
+        fmt: Some(2),
+        to_string: Some(3),
+        ordinal_: Some(4),
+        located_: Some(5),
+        read_owned_: Some(6),
+        text: Some(method_names::HString {
+            value: Some("text".to_owned()),
+        }),
+        ..Default::default()
+    };
+    let seven = wide_keys::Seven {
+        a: Some(1),
+        b: Some(2),
+        c: Some("c".to_owned()),
+        d: Some(true),
+        e: Some(5),
+        f: Some(vec![6]),
+        g: Some(7),
+        value: Some(70),
+    };
+    let twelve = wide_keys::Twelve {
+        k0: Some(0),
+        k1: Some(1),
+        k2: Some(2),
+        k3: Some(3),
+        k4: Some(4),
+        k5: Some(5),
+        k6: Some(6),
+        k7: Some(7),
+        k8: Some(8),
+        k9: Some(9),
+        k10: Some(10),
+        k11: Some(11),
+    };
+    let thirteen = wide_keys::Thirteen {
+        k0: Some(0),
+        k1: Some(1),
+        k2: Some(2),
+        k3: Some(3),
+        k4: Some(4),
+        k5: Some(5),
+        k6: Some(6),
+        k7: Some(7),
+        k8: Some(8),
+        k9: Some(9),
+        k10: Some(10),
+        k11: Some(11),
+        k12: Some(12),
+        value: Some(1300),
+    };
+    let mut state = WriteState::new();
+    {
+        let mut writer = state.writer();
+        writer.add(&methods).unwrap();
+        writer.add(&seven).unwrap();
+        writer.add(&twelve).unwrap();
+        writer.add(&thirteen).unwrap();
+    }
+    let mut blob = Vec::new();
+    state.write_snapshot(&mut blob).unwrap();
+    let read = ReadState::read_snapshot(&blob[..]).unwrap();
+
+    let view = Model::<method_names::Methods>::new().unwrap().bind(&read);
+    let handle = view.all().next().unwrap();
+    assert_eq!((handle.clone(), handle.fmt(), handle.to_string()), (Some(1), Some(2), Some(3)));
+    assert_eq!(handle.ordinal(), 0);
+    assert_eq!((handle.ordinal_(), handle.located_(), handle.read_owned_()), (Some(4), Some(5), Some(6)));
+    let debug = format!("{handle:?}");
+    assert!(debug.contains("clone: Some(1), clone_from: None, fmt: Some(2)"), "{debug}");
+    assert_eq!(handle.read_owned().unwrap(), methods);
+
+    let sevens = PrimaryKeyIndex::new(&Model::<wide_keys::Seven>::new().unwrap(), &read).unwrap();
+    let found = sevens.find((1, 2, "c", true, 5, &[6u8][..], 7)).unwrap();
+    assert_eq!(found.value(), Some(70));
+    let twelves = PrimaryKeyIndex::new(&Model::<wide_keys::Twelve>::new().unwrap(), &read).unwrap();
+    assert!(twelves.find((0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)).is_some());
+    assert!(twelves.find((0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12)).is_none());
+    let thirteens = UniqueIndex::primary_key(&Model::<wide_keys::Thirteen>::new().unwrap(), &read).unwrap();
+    let key: [hollow_native::read::KeyValue<'_>; 13] = std::array::from_fn(|i| {
+        hollow_native::read::KeyValue::Int(i as i32)
+    });
+    assert_eq!(thirteens.find(&key[..]).and_then(|t| t.value()), Some(1300));
 }
