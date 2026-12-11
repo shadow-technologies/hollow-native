@@ -61,6 +61,10 @@ pub(super) struct ProducerInner {
     /// and the next cycle then discards what the interrupted one added.
     pub(super) in_cycle: bool,
     pub(super) metrics: Metrics,
+    /// Set while the running cycle's outcome is not in the metrics yet: an
+    /// announcement records it before its listeners hear of it, the end of
+    /// the cycle otherwise.
+    pub(super) metrics_pending: bool,
 }
 
 /// What a producer is configured with, apart from its listeners.
@@ -541,6 +545,7 @@ impl ProducerBuilder {
                 states_until_snapshot: 0,
                 in_cycle: false,
                 metrics: Metrics::default(),
+                metrics_pending: false,
             },
         })
     }
