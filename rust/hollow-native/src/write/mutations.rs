@@ -19,6 +19,17 @@ use crate::read::{Key, KeyValue};
 use crate::schema::Schema;
 use crate::schema::path::PathError;
 
+/// The number of keys a [`Mutations`] changes, by kind of change
+/// ([`Mutations::counts`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct MutationCounts {
+    /// Keys deleted.
+    pub deleted: usize,
+    /// Keys added or modified.
+    pub added_or_modified: usize,
+}
+
 /// The changes an incremental cycle makes to the previous state, keyed by
 /// type and primary key: the event map of Java's
 /// `HollowProducer.Incremental`, applied by
@@ -141,15 +152,18 @@ impl Mutations {
         (changes.list, encoders)
     }
 
-    /// The number of keys deleted, and of keys added or modified.
-    pub fn counts(&self) -> (usize, usize) {
+    /// How many keys the mutations delete, and how many they add or modify.
+    pub fn counts(&self) -> MutationCounts {
         let changes = lock(&self.inner.changes);
         let deleted = changes
             .list
             .iter()
             .filter(|c| c.kind == ChangeKind::Delete)
             .count();
-        (deleted, changes.list.len() - deleted)
+        MutationCounts {
+            deleted,
+            added_or_modified: changes.list.len() - deleted,
+        }
     }
 
     /// The key encoder of `type_name`.

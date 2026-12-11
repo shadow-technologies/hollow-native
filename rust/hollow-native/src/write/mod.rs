@@ -183,7 +183,7 @@ mod types;
 mod writer;
 
 pub use error::Error;
-pub use mutations::Mutations;
+pub use mutations::{MutationCounts, Mutations};
 pub use state::{CompactionConfig, WriteState};
 pub use writer::{ListType, MapType, ObjectRecord, ObjectType, SetType, Writer};
 

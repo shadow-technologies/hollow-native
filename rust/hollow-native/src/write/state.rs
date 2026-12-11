@@ -496,6 +496,11 @@ impl WriteState {
     /// and keep the handle: it is cheap to clone, `Send + Sync`, and valid
     /// for the life of this state.
     ///
+    /// Asking for a type the data model does not register is a mistake when
+    /// writing, hence an error, where the read side's
+    /// [`ReadState::object_type`](crate::read::ReadState::object_type), for
+    /// which absence is ordinary, returns `None`.
+    ///
     /// # Errors
     ///
     /// [`Error::UnknownType`], or [`Error::WrongKind`] for a type of another

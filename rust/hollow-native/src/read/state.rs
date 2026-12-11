@@ -210,7 +210,11 @@ impl ReadState {
 
     /// The state of the object type named `name`, or `None` when the state
     /// holds no such type or it is of another kind: Java's cast of
-    /// `getTypeState(name)` to `HollowObjectTypeReadState`.
+    /// `getTypeState(name)` to `HollowObjectTypeReadState`. Absence is
+    /// ordinary when reading (a filter or an older data model leaves a type
+    /// out), hence an `Option`, where the write side's
+    /// [`WriteState::object_type`](crate::write::WriteState::object_type)
+    /// returns an error.
     pub fn object_type(&self, name: &str) -> Option<&Arc<ObjectState>> {
         self.type_state(name).and_then(TypeState::as_object)
     }

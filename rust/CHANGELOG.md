@@ -209,3 +209,40 @@ The Rust implementation is under construction and has not been released.
   load stays forced. The documentation now says that attachments are built
   in parallel on scoped threads when there are several (not in
   registration order on the refreshing thread).
+
+### Fixed
+
+Defects found by an independent review of the library:
+
+- Key paths (set and map hash keys, primary and unique keys, `Mutations`)
+  are resolved by one iterative, budgeted resolver on the read and write
+  sides: a hash key that expands forever (a type that refers to itself, or
+  two single-field primary keys naming each other) is
+  `write::Error::InvalidHashKey` (it looped allocating without bound, or
+  overflowed the stack), and a snapshot declaring a chain of 100,000
+  single-field primary keys loads (it overflowed the stack).
+- Nothing recurses once per type of a blob's data model: the type filter's
+  recursive rules and the write side's dependency order walk with
+  worklists (a header with a chain of 100,000 types aborted the process).
+- A type's max ordinal is limited, as Java's: above 2^29 - 1 (2^31 - 1 for
+  a blob whose header tag `hollow.partitioned.ordinal.map` is `true`) a
+  snapshot or delta is refused with the new `DecodeError::MaxOrdinalLimit`;
+  `ReadOptions::max_ordinal` lowers or raises the limit for the snapshot
+  and every state derived from it. The documentation of `ReadState`,
+  `read_snapshot` and `apply_delta` says what bounds a state's memory (its
+  max ordinals times its record widths, which a producer chooses). A
+  sparse delta costs what its data holds: a 103-byte delta adding ordinal
+  2^29 - 1 to an empty type took 6.6 s and 1.2 GB, now 0.3 ms and 3 MB.
+  Memory the allocator refuses for the next state's populated ordinals is
+  a `DecodeError` instead of an abort.
+- Decoding errors in a type's data name the type and shard
+  (`DecodeError::InType`; `DecodeError::root` is what was wrong).
+- `Producer`: a listener that panics leaves the producer consistent with
+  what it published and announced. The producer moves to the announced
+  version and closes its cycle before `announcement_completed`, and
+  updates its metrics before `cycle_completed` (it stayed one version
+  behind its consumers and published `delta-1-3` after announcing 2); a
+  panic between the first published blob and the announcement withdraws
+  what the cycle published. `Listener` documents each event's case.
+- `Producer`: records added through `write_state()` outside a cycle are
+  discarded when the next cycle starts; they leaked into the next version.

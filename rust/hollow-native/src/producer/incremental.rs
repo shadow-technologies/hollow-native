@@ -127,14 +127,18 @@ impl IncrementalProducer {
                     prior: args.prior,
                 };
                 let result = populate(&cycle).map_err(|err| Error::Populate(err.into()));
-                let (removed, added_or_modified) = changes.counts();
+                let counts = changes.counts();
                 let status = Status {
                     version,
                     elapsed: start.elapsed(),
                     error: result.as_ref().err(),
                 };
                 args.listeners.each(|l| {
-                    l.incremental_populate_completed(&status, removed, added_or_modified);
+                    l.incremental_populate_completed(
+                        &status,
+                        counts.deleted,
+                        counts.added_or_modified,
+                    );
                 });
                 result?;
                 // Nothing was applied if the closure failed; a failure while
