@@ -606,7 +606,10 @@ impl Consumer {
         let recorded = filtered
             .then(|| current.state().header_tags().get(SCHEMA_HASH).cloned())
             .flatten();
-        let current_hash = recorded.unwrap_or_else(|| schema_hash(current.state()));
+        let current_hash = recorded.unwrap_or_else(|| {
+            crate::schema::schema_hash(current.state().types().iter().map(|t| t.schema()))
+                .to_string()
+        });
         current_hash != *incoming
     }
 
@@ -980,16 +983,6 @@ where
     fn update(&self, previous: &I, _: &ReadState, state: &ReadState) -> Result<I, index::Error> {
         previous.updated(state)
     }
-}
-
-/// Java's `HollowSchemaHash` of a state's schemas: Hollow's string hash of
-/// their text, in name order.
-pub(super) fn schema_hash(state: &ReadState) -> String {
-    let mut types: Vec<_> = state.types().iter().collect();
-    // Java sorts the names in a TreeMap: by UTF-16 code units.
-    types.sort_by(|a, b| a.name().encode_utf16().cmp(b.name().encode_utf16()));
-    let text: String = types.iter().map(|t| t.schema().to_string()).collect();
-    crate::encoding::hash::hash_string(&text).to_string()
 }
 
 /// The refresh lock: one refresh (or registration) at a time, waited for

@@ -276,6 +276,19 @@ impl Schema {
     }
 }
 
+/// Java's `HollowSchemaHash`: Hollow's string hash of the schemas' text
+/// (their `Display`, Java's `toString`), concatenated in name order. The
+/// order is Java's `TreeMap<String, _>`'s, by UTF-16 code units, which
+/// differs from `str`'s for names mixing characters U+E000 to U+FFFF with
+/// characters above U+FFFF. The producer writes it in the header tag
+/// `hollow.schema.hash`; a consumer compares it to detect a schema change.
+pub(crate) fn schema_hash<'s>(schemas: impl IntoIterator<Item = &'s Schema>) -> i32 {
+    let mut sorted: Vec<&Schema> = schemas.into_iter().collect();
+    sorted.sort_by(|a, b| a.name().encode_utf16().cmp(b.name().encode_utf16()));
+    let text: String = sorted.iter().map(|s| s.to_string()).collect();
+    crate::encoding::hash::hash_string(&text)
+}
+
 impl From<ObjectSchema> for Schema {
     fn from(schema: ObjectSchema) -> Schema {
         Schema::Object(schema)

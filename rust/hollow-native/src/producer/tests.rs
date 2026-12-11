@@ -14,7 +14,7 @@ use super::*;
 use crate::blob::{CompressWriter, Compressor, header_tags};
 use crate::consumer::Consumer;
 use crate::read::{KeyValue, ReadState};
-use crate::schema::{self, Schema};
+use crate::schema::{self, Field, FieldType, ObjectSchema, Schema};
 use crate::test_util::Rng;
 use crate::write::{CompactionConfig, ObjectType, Writer};
 
@@ -1026,4 +1026,40 @@ fn records_added_between_cycles_are_discarded() {
         add_movie(&mut w, &movie, &actor, (93, "s"), (93, "s")),
         Err(crate::write::Error::CycleWritten)
     ));
+}
+
+/// The schema hash orders type names as Java's `TreeMap<String, _>` does,
+/// by UTF-16 code units: U+10000 (the surrogates D800 DC00) before
+/// U+E000, where `str`'s order (by UTF-8 bytes, or code points) puts it
+/// after. The producer wrote a hash neither Java nor the consumer
+/// computes for such names.
+#[test]
+fn the_schema_hash_orders_names_as_java() {
+    let low = ObjectSchema::new("T\u{E000}", vec![Field::new("x", FieldType::Int)], &[]).unwrap();
+    let high =
+        ObjectSchema::new("T\u{10000}", vec![Field::new("y", FieldType::Long)], &[]).unwrap();
+    let java_order = format!("{high}{low}");
+    let str_order = format!("{low}{high}");
+    let expected = crate::encoding::hash::hash_string(&java_order);
+    assert_ne!(expected, crate::encoding::hash::hash_string(&str_order));
+
+    let store = InMemoryPublisher::new();
+    let mut p = producer(&store).build().unwrap();
+    p.initialize_data_model(&[low.clone().into(), high.into()])
+        .unwrap();
+    let t = p.write_state().object_type(low.name()).unwrap();
+    p.run_cycle(|c| {
+        c.writer().object(&t).set_int(0, 1).add()?;
+        Ok::<(), crate::write::Error>(())
+    })
+    .unwrap();
+    let state = p.read_state().unwrap();
+    assert_eq!(
+        state.header_tags().get(header_tags::SCHEMA_HASH),
+        Some(&expected.to_string())
+    );
+    assert_eq!(
+        crate::schema::schema_hash(state.types().iter().map(|t| t.schema())),
+        expected
+    );
 }

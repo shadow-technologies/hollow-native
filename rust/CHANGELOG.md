@@ -257,3 +257,7 @@ Defects found by an independent review of the library:
   what the cycle published. `Listener` documents each event's case.
 - `Producer`: records added through `write_state()` outside a cycle are
   discarded when the next cycle starts; they leaked into the next version.
+- `Producer`: the schema hash (header tag `hollow.schema.hash`) orders type
+  names by UTF-16 code units, as Java's `HollowSchemaHash` and the
+  consumer do; for names mixing U+E000 to U+FFFF with characters above
+  U+FFFF the producer wrote a hash neither computes.

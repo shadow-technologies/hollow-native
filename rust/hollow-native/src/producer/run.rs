@@ -18,9 +18,8 @@ use super::{
 use crate::blob::{Blob, Compressor, header_tags};
 use crate::consumer::plan::{Planner, destination};
 use crate::consumer::{self, BlobRetriever, CancelToken};
-use crate::encoding::hash::hash_string;
 use crate::read::{self, ReadState};
-use crate::schema::Schema;
+use crate::schema::{self, Schema};
 use crate::write::{self, WriteState};
 
 /// A registered listener or validator.
@@ -311,7 +310,7 @@ impl ProducerInner {
         let state = &self.state;
         state.set_header_tag(
             header_tags::SCHEMA_HASH,
-            schema_hash(&state.schemas()).to_string(),
+            schema::schema_hash(&state.schemas()).to_string(),
         );
         if schema_changed {
             state.set_header_tag(header_tags::SCHEMA_CHANGE, "true");
@@ -847,15 +846,6 @@ fn run_validator(v: &dyn Validator, produced: &ProducedState<'_>) -> ValidationR
     }
 }
 
-/// Java's `HollowSchemaHash`: Hollow's string hash of the schemas' text, in
-/// name order.
-pub(super) fn schema_hash(schemas: &[Schema]) -> i32 {
-    let mut sorted: Vec<&Schema> = schemas.iter().collect();
-    sorted.sort_by(|a, b| a.name().cmp(b.name()));
-    let text: String = sorted.iter().map(|s| s.to_string()).collect();
-    hash_string(&text)
-}
-
 /// Whether a read state holds exactly `schemas` (Java's
 /// `hasIdenticalSchemas`).
 fn same_schemas(schemas: &[Schema], state: &ReadState) -> bool {
@@ -867,7 +857,7 @@ fn same_schemas(schemas: &[Schema], state: &ReadState) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::encoding::hash::hash_string;
 
     /// `HashCodes.hashCode("Movie")` in Java, which the schema hash is
     /// built on.

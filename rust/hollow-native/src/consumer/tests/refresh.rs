@@ -409,7 +409,8 @@ fn a_schema_change_loads_a_snapshot() {
         if !filtered {
             // The hash of the schemas is Java's HollowSchemaHash.
             assert_eq!(
-                crate::consumer::client::schema_hash(bundle.state()),
+                crate::schema::schema_hash(bundle.state().types().iter().map(|t| t.schema()))
+                    .to_string(),
                 *recorded
             );
         }
