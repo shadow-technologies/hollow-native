@@ -12,6 +12,7 @@ mod bench;
 mod digest;
 mod dump;
 mod filter;
+mod incremental;
 mod ingest;
 mod input;
 mod json;
