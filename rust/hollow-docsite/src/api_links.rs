@@ -63,10 +63,12 @@
 //! - [`hollow_native::producer::Cycle`]
 //! - [`hollow_native::producer::Error`]
 //! - [`hollow_native::producer::Error::Populate`]
+//! - [`hollow_native::producer::Error::Validation`]
 //! - [`hollow_native::producer::IncrementalProducer`]
 //! - [`hollow_native::producer::Listener`]
 //! - [`hollow_native::producer::Metrics`]
 //! - [`hollow_native::producer::MetricsCollector`]
+//! - [`hollow_native::producer::ProducedState`]
 //! - [`hollow_native::producer::Producer`]
 //! - [`hollow_native::producer::Producer::builder`]
 //! - [`hollow_native::producer::Producer::initialize_data_model`]
@@ -77,6 +79,19 @@
 //! - [`hollow_native::producer::Publisher`]
 //! - [`hollow_native::producer::Publisher::withdraw`]
 //! - [`hollow_native::producer::validation`]
+//! - [`hollow_native::producer::validation::DuplicateDataDetectionValidator`]
+//! - [`hollow_native::producer::validation::MinimumRecordCountValidator`]
+//! - [`hollow_native::producer::validation::NullPrimaryKeyFieldValidator`]
+//! - [`hollow_native::producer::validation::ObjectModificationValidator`]
+//! - [`hollow_native::producer::validation::PercentChangeThreshold`]
+//! - [`hollow_native::producer::validation::RecordCountPercentChangeValidator`]
+//! - [`hollow_native::producer::validation::RecordCountVarianceValidator`]
+//! - [`hollow_native::producer::validation::ValidationResult`]
+//! - [`hollow_native::producer::validation::ValidationResult::builder`]
+//! - [`hollow_native::producer::validation::ValidationStatus`]
+//! - [`hollow_native::producer::validation::Validator`]
+//! - [`hollow_native::producer::validation::Validator::listener`]
+//! - [`hollow_native::producer::validation::from_fn`]
 //! - [`hollow_native::read`]
 //! - [`hollow_native::read::Column`]
 //! - [`hollow_native::read::FieldValue`]
@@ -153,10 +168,22 @@ use hollow_native::producer::IncrementalProducer as _;
 use hollow_native::producer::Listener as _;
 use hollow_native::producer::Metrics as _;
 use hollow_native::producer::MetricsCollector as _;
+use hollow_native::producer::ProducedState as _;
 use hollow_native::producer::Producer as _;
 use hollow_native::producer::ProducerBuilder as _;
 use hollow_native::producer::Publisher as _;
 use hollow_native::producer::validation as _;
+use hollow_native::producer::validation::DuplicateDataDetectionValidator as _;
+use hollow_native::producer::validation::MinimumRecordCountValidator as _;
+use hollow_native::producer::validation::NullPrimaryKeyFieldValidator as _;
+use hollow_native::producer::validation::ObjectModificationValidator as _;
+use hollow_native::producer::validation::PercentChangeThreshold as _;
+use hollow_native::producer::validation::RecordCountPercentChangeValidator as _;
+use hollow_native::producer::validation::RecordCountVarianceValidator as _;
+use hollow_native::producer::validation::ValidationResult as _;
+use hollow_native::producer::validation::ValidationStatus as _;
+use hollow_native::producer::validation::Validator as _;
+use hollow_native::producer::validation::from_fn as _;
 use hollow_native::read as _;
 use hollow_native::read::Column as _;
 use hollow_native::read::FieldValue as _;
