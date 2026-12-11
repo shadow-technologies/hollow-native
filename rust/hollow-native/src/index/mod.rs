@@ -4,9 +4,6 @@
 //! `HollowPrimaryKeyIndex` ([`UniqueKeyIndex`]) and `HollowHashIndex`
 //! ([`HashIndex`]).
 //!
-//! **API draft.** The items of this module are declared and documented but
-//! not implemented yet: their bodies panic with `todo!()`.
-//!
 //! # Starting points
 //!
 //! - [`UniqueKeyIndex::primary_key`] indexes an object type by the primary
@@ -44,10 +41,22 @@
 //! however a consumer has moved on since. To follow a consumer, an index is
 //! updated into a new value for the next state with
 //! [`updated`](UniqueKeyIndex::updated), which reuses what it can: the
-//! whole index when the indexed types did not change, the previous table
-//! with the delta's removed and added records applied when a few changed,
-//! and a full rebuild otherwise. A consumer does this for every version it
+//! whole index when the types it reads did not change, and a full rebuild
+//! otherwise. (A unique key index will also update a copy of its table with
+//! a delta's removed and added records, as Java's does, once states record
+//! the changes between them.) A consumer does this for every version it
 //! publishes, before publishing it, for the indexes attached to it.
+//!
+//! # Memory
+//!
+//! A unique key index is one table of ordinals, bit-packed, that takes at
+//! most the memory of Java's `HollowPrimaryKeyIndex` for the same records,
+//! and spends the room Java leaves empty on a few bits of each key's hash,
+//! which let a lookup skip most of the records it probes without reading
+//! them. A hash index is four packed arrays: a table of keys, one record
+//! per key whose fields a lookup compares, and the selected ordinals of
+//! each key. [`approx_heap_size`](UniqueKeyIndex::approx_heap_size) reports
+//! them.
 //!
 //! # Keys, nulls and mismatches
 //!
@@ -58,7 +67,8 @@
 //! checks:
 //!
 //! - A null `int` or `long` field is indexed under the value Hollow reads it
-//!   as, `i32::MIN` or `i64::MIN`; a null `float` or `double` as NaN.
+//!   as, `i32::MIN` or `i64::MIN`; a null reference as -1; a null `float`
+//!   or `double` as NaN.
 //! - A unique key compares `float` and `double` with `==`, so NaN finds
 //!   nothing; a hash index compares their bits, so NaN finds NaN (and null).
 //! - A unique key finds a null `boolean` or `string` field with
@@ -111,20 +121,19 @@
 //! # }
 //! ```
 
-// The bodies of this module are `todo!()` until the indexes are built:
-// parameters and private fields are unused until then. This allowance goes
-// away when the bodies arrive.
-#![allow(unused_variables, dead_code, clippy::needless_pass_by_value)]
-
 mod error;
 mod hash;
+mod table;
 mod unique;
+mod value;
 
 pub use error::Error;
 pub use hash::{HashIndex, MatchIter, Matches};
 pub use unique::{DuplicateKey, UniqueKeyIndex};
 
-use crate::read::ReadState;
+use std::sync::Arc;
+
+use crate::read::{ObjectState, ReadState, TypeState};
 
 /// An index that can be updated from one state to the next: what
 /// [`Consumer::attach_index`](crate::consumer::Consumer::attach_index)
@@ -142,17 +151,19 @@ pub trait Updatable: Sized + Send + Sync + 'static {
     fn updated(&self, next: &ReadState) -> Result<Self, Error>;
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Indexes and lookup results can be shared between threads.
-    #[test]
-    fn types_are_send_and_sync() {
-        fn check<T: Send + Sync>() {}
-        check::<UniqueKeyIndex>();
-        check::<HashIndex>();
-        check::<Matches<'static>>();
-        check::<Error>();
+/// The object state named `type_name` of `state`.
+fn object_type<'s>(state: &'s ReadState, type_name: &str) -> Result<&'s Arc<ObjectState>, Error> {
+    match state.type_state(type_name) {
+        None => Err(Error::NoSuchType {
+            type_name: type_name.to_owned(),
+        }),
+        Some(TypeState::Object(root)) => Ok(root),
+        Some(other) => Err(Error::NotAnObjectType {
+            type_name: type_name.to_owned(),
+            kind: other.kind(),
+        }),
     }
 }
+
+#[cfg(test)]
+mod tests;

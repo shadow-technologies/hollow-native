@@ -15,6 +15,7 @@ use std::fmt;
 use std::iter::FusedIterator;
 use std::sync::Arc;
 
+use super::hash_key::Binding;
 use super::{Key, Ordinal, OrdinalSet};
 use crate::encoding::hash::hash_int;
 use crate::packed::{PackedArray, width_mask};
@@ -69,8 +70,9 @@ impl CollShard {
     }
 }
 
-/// The shards and populated ordinals of a list, set or map type.
-#[derive(Debug)]
+/// The shards and populated ordinals of a list, set or map type. A clone
+/// shares the shards.
+#[derive(Clone, Debug)]
 pub(crate) struct CollState {
     /// A list, set or map schema, as the state's kind says.
     schema: Schema,
@@ -377,13 +379,19 @@ impl FusedIterator for ListIter<'_> {}
 ///
 /// The state is immutable and `Send + Sync`.
 pub struct SetState {
-    coll: CollState,
+    pub(super) coll: CollState,
+    /// The hash key, bound by [`bind_hash_keys`](super::hash_key::bind_hash_keys).
+    pub(super) binding: Binding,
 }
 
 impl SetState {
+    /// A state of `coll`, whose hash key is not bound yet.
     pub(crate) fn new(coll: CollState) -> Self {
         debug_assert!(matches!(coll.schema, Schema::Set(_)));
-        SetState { coll }
+        SetState {
+            coll,
+            binding: Binding::Pending,
+        }
     }
 
     pub(crate) fn coll(&self) -> &CollState {
@@ -422,7 +430,7 @@ impl SetState {
     /// (filtered out, or absent from the data model); Java then has no key
     /// deriver either, and [`SetRecord::find`] finds nothing.
     pub fn hash_key_types(&self) -> Option<&[FieldType]> {
-        todo!("hash-key lookups are not implemented yet")
+        self.binding.key().map(|key| key.types())
     }
 
     /// The set at `ordinal`, or `None` when `ordinal` holds no record.
@@ -513,17 +521,24 @@ impl<'a> SetRecord<'a> {
     /// be bound to the state ([`SetState::hash_key_types`] is `None`) the
     /// set is scanned.
     pub fn contains(&self, element: Ordinal) -> bool {
-        if self.state.schema().hash_key().is_some() {
-            // Hash keys are not bound yet: a scan, as for a key that cannot
-            // be bound. Probing by the element's key comes with them.
-            return self.iter().any(|e| e == element);
-        }
+        let hash = match (self.state.binding.key(), self.state.schema().hash_key()) {
+            (Some(key), _) => key.record_hash(element),
+            (None, None) => hash_int(element as i32),
+            (None, Some(_)) => return self.iter().any(|e| e == element),
+        };
+        self.probe(hash, |e| e == element).is_some()
+    }
+
+    /// Probes the set from the bucket `hash` selects for the first element
+    /// `matches` accepts.
+    #[inline]
+    fn probe(&self, hash: i32, mut matches: impl FnMut(Ordinal) -> bool) -> Option<Ordinal> {
         let empty = width_mask(self.units.unit_bits);
-        probe(&self.units, element, |bucket| {
+        probe(&self.units, hash, |bucket| {
             let v = self.units.get(bucket, self.units.unit_bits);
-            (v != empty).then_some((v as u32 == element).then_some(()))
+            // Elements are at most 32 bits wide (checked at load).
+            (v != empty).then(|| Some(v as u32).filter(|&e| matches(e)))
         })
-        .is_some()
     }
 
     /// The element whose hash key fields equal `key`, in key field order
@@ -541,21 +556,23 @@ impl<'a> SetRecord<'a> {
     ///
     /// O(1) expected; no allocation for any key.
     pub fn find<K: Key>(&self, key: K) -> Option<Ordinal> {
-        let _ = key;
-        todo!("hash-key lookups are not implemented yet")
+        let hash_key = self.state.binding.key()?;
+        let hash = hash_key.key_hash(&key)?;
+        self.probe(hash, |e| hash_key.matches(&key, e))
     }
 }
 
-/// Probes the hash table of `units` for `ordinal`, hashed as Java hashes an
-/// ordinal without a hash key (`HashCodes.hashInt`): from the bucket the
-/// hash selects, `found` is asked about each bucket in turn until it
-/// answers `None` (an empty bucket ends the search) or `Some(Some(_))`, for
-/// at most as many buckets as there are. Java's tables have a power of two
-/// of buckets; with any other count the probe still stays among them.
+/// Probes the hash table of `units` from the bucket `hash` selects (Java's
+/// `hash & (buckets - 1)`): `found` is asked about each bucket in turn until
+/// it answers `None` (an empty bucket ends the search) or `Some(Some(_))`,
+/// for at most as many buckets as there are, so that a table whose buckets
+/// are all full (only in corrupt data) ends the search too. Java's tables
+/// have a power of two of buckets; with any other count the probe still
+/// stays among them.
 #[inline]
 fn probe<T>(
     units: &Units<'_>,
-    ordinal: Ordinal,
+    hash: i32,
     mut found: impl FnMut(u64) -> Option<Option<T>>,
 ) -> Option<T> {
     let n = units.count;
@@ -563,7 +580,7 @@ fn probe<T>(
         return None;
     }
     let mask = n - 1;
-    let mut bucket = u64::from(hash_int(ordinal as i32) as u32) & mask;
+    let mut bucket = u64::from(hash as u32) & mask;
     for _ in 0..n {
         if let Some(t) = found(bucket)? {
             return Some(t);
@@ -647,13 +664,19 @@ impl FusedIterator for SetIter<'_> {}
 ///
 /// The state is immutable and `Send + Sync`.
 pub struct MapState {
-    coll: CollState,
+    pub(super) coll: CollState,
+    /// The hash key, bound by [`bind_hash_keys`](super::hash_key::bind_hash_keys).
+    pub(super) binding: Binding,
 }
 
 impl MapState {
+    /// A state of `coll`, whose hash key is not bound yet.
     pub(crate) fn new(coll: CollState) -> Self {
         debug_assert!(matches!(coll.schema, Schema::Map(_)));
-        MapState { coll }
+        MapState {
+            coll,
+            binding: Binding::Pending,
+        }
     }
 
     pub(crate) fn coll(&self) -> &CollState {
@@ -686,7 +709,7 @@ impl MapState {
     /// The types of the hash key's fields (of the key type), as
     /// [`SetState::hash_key_types`] describes.
     pub fn hash_key_types(&self) -> Option<&[FieldType]> {
-        todo!("hash-key lookups are not implemented yet")
+        self.binding.key().map(|key| key.types())
     }
 
     /// The map at `ordinal`, or `None` when `ordinal` holds no record.
@@ -780,23 +803,36 @@ impl<'a> MapRecord<'a> {
     /// ordinal for a key type without one, and scanned when the declared
     /// key cannot be bound ([`MapState::hash_key_types`] is `None`).
     pub fn get(&self, key: Ordinal) -> Option<Ordinal> {
-        if self.state.schema().hash_key().is_some() {
-            // Hash keys are not bound yet: a scan, as for a key that cannot
-            // be bound. Probing by the key's hash key comes with them.
-            return self.iter().find(|&(k, _)| k == key).map(|(_, v)| v);
-        }
+        let hash = match (self.state.binding.key(), self.state.schema().hash_key()) {
+            (Some(hash_key), _) => hash_key.record_hash(key),
+            (None, None) => hash_int(key as i32),
+            (None, Some(_)) => return self.iter().find(|&(k, _)| k == key).map(|(_, v)| v),
+        };
+        self.probe(hash, |k| k == key).map(|(_, v)| v)
+    }
+
+    /// Probes the map from the bucket `hash` selects for the first entry
+    /// whose key `matches` accepts.
+    #[inline]
+    fn probe(
+        &self,
+        hash: i32,
+        mut matches: impl FnMut(Ordinal) -> bool,
+    ) -> Option<(Ordinal, Ordinal)> {
         let empty = width_mask(self.key_bits);
         let value_bits = self.units.unit_bits - self.key_bits;
-        probe(&self.units, key, |bucket| {
+        probe(&self.units, hash, |bucket| {
             let k = self.units.get(bucket, self.key_bits);
             if k == empty {
                 return None;
             }
-            Some((k as u32 == key).then(|| {
+            // Keys and values are at most 32 bits wide (checked at load).
+            let k = k as u32;
+            Some(matches(k).then(|| {
                 let off = self.units.start
                     + bucket * u64::from(self.units.unit_bits)
                     + u64::from(self.key_bits);
-                self.units.units.get(off, value_bits) as u32
+                (k, self.units.units.get(off, value_bits) as u32)
             }))
         })
     }
@@ -808,8 +844,9 @@ impl<'a> MapRecord<'a> {
     ///
     /// O(1) expected; no allocation for any key.
     pub fn find<K: Key>(&self, key: K) -> Option<(Ordinal, Ordinal)> {
-        let _ = key;
-        todo!("hash-key lookups are not implemented yet")
+        let hash_key = self.state.binding.key()?;
+        let hash = hash_key.key_hash(&key)?;
+        self.probe(hash, |k| hash_key.matches(&key, k))
     }
 }
 

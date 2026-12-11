@@ -4,6 +4,7 @@
 //! indexes of [`crate::index`].
 
 use super::Ordinal;
+use super::object::FieldKind;
 
 /// One value of a key, dynamically typed: what a key field is compared
 /// with.
@@ -26,7 +27,10 @@ use super::Ordinal;
 /// | `boolean` | `Bool` |
 /// | `string` | `String` |
 /// | `bytes` | `Bytes` |
-/// | reference (a path ending in `!`, or a hash index path ending at a reference) | `Ref`; `Int` or `Long` within the range of ordinals |
+/// | reference (a path ending in `!`, or a hash index path ending at a reference) | `Ref`; `Int` or `Long` within `i32`'s range |
+///
+/// A reference compares as Java compares it, as an `int` ordinal: -1 stands
+/// for a null reference, and other negative values match nothing.
 ///
 /// `Null` stands for a null field. Where it matches, and the values Hollow
 /// reads nulls as (a null `int` is indexed as `i32::MIN`), are documented
@@ -193,3 +197,49 @@ tuple_key!(A B C);
 tuple_key!(A B C D);
 tuple_key!(A B C D E);
 tuple_key!(A B C D E F);
+
+/// A key value converted to the type of the field it is compared with, as
+/// the table on [`KeyValue`] converts it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Converted<'a> {
+    Int(i32),
+    Long(i64),
+    Bool(bool),
+    Float(f32),
+    Double(f64),
+    Str(&'a str),
+    Bytes(&'a [u8]),
+    /// A reference: an ordinal, or -1 (Java's null ordinal) and the other
+    /// negative values Java's lookups take.
+    Ref(i32),
+    /// [`KeyValue::Null`], for a field of any type: each lookup says what
+    /// it matches.
+    Null,
+}
+
+impl<'a> KeyValue<'a> {
+    /// The value converted for a field of `kind`, or `None` when it does
+    /// not convert.
+    #[inline]
+    pub(crate) fn convert(self, kind: FieldKind) -> Option<Converted<'a>> {
+        use KeyValue as V;
+        Some(match (kind, self) {
+            (_, V::Null) => Converted::Null,
+            (FieldKind::Int, V::Int(v)) => Converted::Int(v),
+            (FieldKind::Int, V::Long(v)) => Converted::Int(i32::try_from(v).ok()?),
+            (FieldKind::Long, V::Long(v)) => Converted::Long(v),
+            (FieldKind::Long, V::Int(v)) => Converted::Long(i64::from(v)),
+            (FieldKind::Float, V::Float(v)) => Converted::Float(v),
+            (FieldKind::Float, V::Double(v)) => Converted::Float(v as f32),
+            (FieldKind::Double, V::Double(v)) => Converted::Double(v),
+            (FieldKind::Double, V::Float(v)) => Converted::Double(f64::from(v)),
+            (FieldKind::Boolean, V::Bool(v)) => Converted::Bool(v),
+            (FieldKind::String, V::String(s)) => Converted::Str(s),
+            (FieldKind::Bytes, V::Bytes(b)) => Converted::Bytes(b),
+            (FieldKind::Reference, V::Ref(o)) => Converted::Ref(i32::try_from(o).ok()?),
+            (FieldKind::Reference, V::Int(v)) => Converted::Ref(v),
+            (FieldKind::Reference, V::Long(v)) => Converted::Ref(i32::try_from(v).ok()?),
+            _ => return None,
+        })
+    }
+}

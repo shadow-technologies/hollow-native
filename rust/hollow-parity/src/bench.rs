@@ -10,6 +10,7 @@ use std::fs::File;
 use std::path::Path;
 use std::time::Instant;
 
+use hollow_native::index::{HashIndex, UniqueKeyIndex};
 use hollow_native::read::ReadState;
 
 use crate::args::Args;
@@ -116,6 +117,8 @@ pub(crate) fn run(args: &Args) -> Result<(), Box<dyn Error>> {
     match workload {
         "load-snapshot" => load_snapshot(args, iterations, &mut result)?,
         "read-all" => read_all(args, iterations, &mut result)?,
+        "primary-key-index" => primary_key_index(args, iterations, &mut result)?,
+        "hash-index" => hash_index(args, iterations, &mut result)?,
         _ => return Err(format!("workload {workload} is not implemented").into()),
     }
     std::fs::write(out, result.to_json())?;
@@ -174,5 +177,152 @@ fn read_all(args: &Args, iterations: usize, r: &mut BenchResult) -> Result<(), B
     }
     r.heap_bytes = heap_bytes();
     r.phases.push(phase);
+    Ok(())
+}
+
+/// The values of the field `--field` of every record of the object type
+/// `--type`, read with `read`, null as 0 (as the Go driver reads them).
+fn field_values<T>(
+    state: &ReadState,
+    args: &Args,
+    read: impl Fn(&hollow_native::read::ObjectState, u32, usize) -> Option<T>,
+    null: T,
+) -> Result<Vec<T>, Box<dyn Error>>
+where
+    T: Copy,
+{
+    let type_name = args.require("type")?;
+    let field = args.require("field")?;
+    let objects = state
+        .object_type(type_name)
+        .ok_or_else(|| format!("no object type {type_name}"))?;
+    let index = objects
+        .field_index(field)
+        .ok_or_else(|| format!("no field {field} in {type_name}"))?;
+    Ok(objects
+        .populated_ordinals()
+        .iter()
+        .map(|ordinal| read(objects, ordinal, index).unwrap_or(null))
+        .collect())
+}
+
+/// Builds a unique key index on `--type`'s `long` field `--field`, then
+/// looks up every live key and as many misses (`-key - 1`), on a fresh
+/// state per iteration; `indexHeapBytes` is the growth of the live heap
+/// across one more build.
+fn primary_key_index(
+    args: &Args,
+    iterations: usize,
+    r: &mut BenchResult,
+) -> Result<(), Box<dyn Error>> {
+    let type_name = args.require("type")?;
+    let field = args.require("field")?;
+    let mut state = load(args)?;
+    let values = field_values(&state, args, |o, ordinal, f| o.read_long(ordinal, f), 0)?;
+    // Each key, then a miss.
+    let mut keys = Vec::with_capacity(values.len() * 2);
+    for key in values {
+        keys.extend([key, key.wrapping_neg().wrapping_sub(1)]);
+    }
+    let mut build = Phase {
+        name: "build",
+        ops: 1,
+        ns: Vec::with_capacity(iterations),
+    };
+    let mut lookup = Phase {
+        name: "lookup",
+        ops: keys.len() as u64,
+        ns: Vec::with_capacity(iterations),
+    };
+    for i in 0..iterations {
+        if i > 0 {
+            // A fresh state per iteration, so no build reuses earlier work.
+            drop(state);
+            state = load(args)?;
+        }
+        let start = Instant::now();
+        let index = UniqueKeyIndex::new(&state, type_name, [field])?;
+        build.ns.push(start.elapsed().as_nanos());
+        let start = Instant::now();
+        let mut d = 0u64;
+        for &key in std::hint::black_box(&keys) {
+            let ordinal = index.find(key).map_or(-1, i64::from);
+            d = d.wrapping_mul(31).wrapping_add(ordinal as u64);
+        }
+        lookup.ns.push(start.elapsed().as_nanos());
+        r.digest = d;
+    }
+    // Index memory: a fresh state without the index, then with it. The
+    // keys are dead by then, as they are in the Go driver, whose collector
+    // has freed them when it measures.
+    drop(keys);
+    drop(state);
+    let state = load(args)?;
+    let base = heap_bytes();
+    let index = UniqueKeyIndex::new(&state, type_name, [field])?;
+    r.heap_bytes = heap_bytes();
+    r.counters.push(("indexHeapBytes", r.heap_bytes - base));
+    drop(index);
+    r.phases.push(build);
+    r.phases.push(lookup);
+    Ok(())
+}
+
+/// Builds a hash index on `--type`'s `int` field `--field`, then queries it
+/// once per record, with that record's value, on a fresh state per
+/// iteration; `indexHeapBytes` as for the primary key index.
+fn hash_index(args: &Args, iterations: usize, r: &mut BenchResult) -> Result<(), Box<dyn Error>> {
+    let type_name = args.require("type")?;
+    let field = args.require("field")?;
+    let mut state = load(args)?;
+    let keys: Vec<i32> = field_values(&state, args, |o, ordinal, f| o.read_int(ordinal, f), 0)?;
+    let mut build = Phase {
+        name: "build",
+        ops: 1,
+        ns: Vec::with_capacity(iterations),
+    };
+    let mut lookup = Phase {
+        name: "lookup",
+        ops: keys.len() as u64,
+        ns: Vec::with_capacity(iterations),
+    };
+    for i in 0..iterations {
+        if i > 0 {
+            drop(state);
+            state = load(args)?;
+        }
+        let start = Instant::now();
+        let index = HashIndex::new(&state, type_name, "", [field])?;
+        build.ns.push(start.elapsed().as_nanos());
+        let start = Instant::now();
+        let mut d = 0u64;
+        for &key in std::hint::black_box(&keys) {
+            let matches = index.find_matches(key);
+            if matches.is_empty() {
+                d = d.wrapping_mul(31).wrapping_add(7);
+                continue;
+            }
+            let sum = matches
+                .iter()
+                .fold(0u64, |sum, o| sum.wrapping_add(u64::from(o)));
+            d = d
+                .wrapping_mul(31)
+                .wrapping_add(matches.len() as u64)
+                .wrapping_mul(31)
+                .wrapping_add(sum);
+        }
+        lookup.ns.push(start.elapsed().as_nanos());
+        r.digest = d;
+    }
+    drop(keys);
+    drop(state);
+    let state = load(args)?;
+    let base = heap_bytes();
+    let index = HashIndex::new(&state, type_name, "", [field])?;
+    r.heap_bytes = heap_bytes();
+    r.counters.push(("indexHeapBytes", r.heap_bytes - base));
+    drop(index);
+    r.phases.push(build);
+    r.phases.push(lookup);
     Ok(())
 }

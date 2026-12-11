@@ -51,6 +51,12 @@ pub enum Error {
         /// The record's ordinal.
         ordinal: Ordinal,
     },
+    /// A hash index would hold more matches than it can count (2^32 - 1),
+    /// which Java's cannot either.
+    TooManyMatches {
+        /// The indexed type's name.
+        type_name: String,
+    },
     /// A key has the wrong number of values.
     KeyLength {
         /// The number of key fields.
@@ -98,6 +104,9 @@ impl fmt::Display for Error {
                 f,
                 "the key path {path} of {type_name} record {ordinal} crosses a null reference"
             ),
+            Error::TooManyMatches { type_name } => {
+                write!(f, "a hash index on {type_name} would hold too many matches")
+            }
             Error::KeyLength { expected, found } => {
                 write!(f, "key has {found} values, the index has {expected} fields")
             }

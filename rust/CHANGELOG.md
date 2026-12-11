@@ -65,3 +65,30 @@ The Rust implementation is under construction and has not been released.
   `Blob::from_local_name` replace `blob::local_name` and `blob::local_path`.
 - `blob::Compressor` takes and returns boxed streams it owns, `Send`, so
   that compressed streams can cross threads; `CompressWriter` is `Send`.
+  `HollowChecksum`. Still `todo!()`: applying deltas and `changes_since`.
+- `read`: hash-key lookups inside sets and maps work (Java's `findElement`,
+  `findKey`, `findValue`, `findEntry`). `SetRecord::find` and
+  `MapRecord::find` probe from the bucket Java's `SetMapKeyHasher` hash
+  selects (Java's `String.hashCode` over UTF-16 units, surrogate pairs
+  included) and allocate nothing, for non-ASCII string keys too;
+  `SetState::hash_key_types` and `MapState::hash_key_types` report the
+  bound key; `SetRecord::contains` and `MapRecord::get` probe by the
+  element's hash key, and scan when the key cannot be bound (a filter
+  removed a type it reads). A set or map state holds the object states its
+  key reads. Every probe is bounded by the bucket count, so a corrupt table
+  whose buckets are all full ends the search. `KeyValue` documents that an
+  `Int` or `Long` key for a reference converts within `i32`'s range, -1
+  standing for a null reference, as in Java.
+- `index`: `UniqueKeyIndex` (Java's `HollowPrimaryKeyIndex`) and
+  `HashIndex` (Java's `HollowHashIndex`) work. The unique key index is one
+  bit-packed open-addressed table within Java's memory budget, with
+  fingerprints in the room Java leaves empty; the hash index is four packed
+  arrays, and `Matches` reads them in place. Lookups are generic over `Key`
+  and allocate nothing. `updated` shares the tables when every type state
+  the index reads is unchanged and rebuilds otherwise (the incremental
+  update from a delta's changes comes with `changes_since`).
+  `UniqueKeyIndex::contains_duplicates` scans once and remembers the
+  answer, rather than counting during the build. New
+  `index::Error::TooManyMatches`, for a hash index of more than 2^32 - 1
+  matches. Field paths, nulls, NaN and duplicates behave as Java's indexes
+  on Go's Java-verified edge cases.

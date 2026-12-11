@@ -10,12 +10,10 @@
 //! packed layout, without decoding them into Rust values first.
 //!
 //! **Under construction.** Reading snapshots, filtering them, reading
-//! their records and computing their checksum work. Applying deltas
-//! ([`ReadState::apply_delta`], [`ReadState::changes_since`]) and
-//! hash-key lookups ([`SetRecord::find`], [`MapRecord::find`],
-//! [`SetState::hash_key_types`], [`MapState::hash_key_types`]) are
-//! declared and documented but not implemented yet: they panic with
-//! `todo!()`.
+//! their records, looking elements up by hash key and computing their
+//! checksum work. Applying deltas ([`ReadState::apply_delta`],
+//! [`ReadState::changes_since`]) is declared and documented but not
+//! implemented yet: it panics with `todo!()`.
 //!
 //! # Hollow concepts
 //!
@@ -153,22 +151,27 @@ mod checksum;
 mod collection;
 mod error;
 mod filter;
+mod hash_key;
 mod key;
 mod load;
 mod object;
 mod ordinals;
+pub(crate) mod path;
 mod state;
 mod string;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use collection::{
     ListIter, ListRecord, ListState, MapIter, MapRecord, MapState, SetIter, SetRecord, SetState,
 };
 pub use error::Error;
 pub use filter::TypeFilter;
+pub(crate) use hash_key::bind_hash_keys;
+pub(crate) use key::Converted;
 pub use key::{Key, KeyValue};
+pub(crate) use object::FieldKind;
 pub use object::{Column, ColumnType, FieldValue, ObjectRecord, ObjectState};
 pub use ordinals::{OrdinalSet, Ordinals};
 pub use state::{ReadOptions, ReadState, StateChanges, TypeChanges, TypeState};
