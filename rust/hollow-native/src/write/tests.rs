@@ -1066,3 +1066,54 @@ fn concurrent_threads_can_share_the_state() {
     });
     assert_eq!(state.populated_count("T"), Some(5));
 }
+
+/// Nested records take levels of their own, siblings reuse them, and a
+/// record is usable again after the writer was used for others.
+#[test]
+fn nested_records_keep_their_fields() {
+    let mut state = state_with(
+        "Movie { long id; Actor lead; Actor second; } Actor { long id; Name name; } Name { string v; }",
+    );
+    let (movie, actor, name) = (
+        state.object_type("Movie").unwrap(),
+        state.object_type("Actor").unwrap(),
+        state.object_type("Name").unwrap(),
+    );
+    let mut w = state.writer();
+    for round in 0..3 {
+        let mut m = w.object(&movie);
+        m.set_long(0, round);
+        let mut lead = m.writer().object(&actor);
+        lead.set_long(0, 10 + round);
+        let n = lead
+            .writer()
+            .object(&name)
+            .set_str(0, "lead")
+            .add()
+            .unwrap();
+        lead.set_ref(1, n);
+        let lead = lead.add().unwrap();
+        // A record dropped without being added changes nothing.
+        let _ = m.writer().object(&actor).set_long(0, 99);
+        let second = m
+            .writer()
+            .object(&actor)
+            .set_long(0, 20 + round)
+            .add()
+            .unwrap();
+        m.set_ref(1, lead).set_ref(2, second);
+        m.add().unwrap();
+        w.object(&name).set_str(0, "top").add().unwrap();
+    }
+    assert!(w.levels() <= 3, "{} levels", w.levels());
+    drop(w);
+    let read = snapshot(&mut state);
+    assert_eq!(
+        logical(&read)["Movie"],
+        [
+            "(0,(10,(\"lead\")),(20,~))",
+            "(1,(11,(\"lead\")),(21,~))",
+            "(2,(12,(\"lead\")),(22,~))"
+        ]
+    );
+}

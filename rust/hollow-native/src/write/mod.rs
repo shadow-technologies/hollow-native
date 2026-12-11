@@ -12,8 +12,12 @@
 //! are added through, the low-level [`ObjectRecord`] and type handles, and
 //! [`Mutations`].
 //!
-//! **API draft.** The items of this module are declared and documented but
-//! not implemented yet: their bodies panic with `todo!()`.
+//! Three parts are declared and documented here but built by later work,
+//! and panic with `todo!()` until then: the object mapper's
+//! [`Writer::add`] and [`WriteState::register`] (the typed layer of
+//! [`crate::model`]), [`Mutations`] and [`WriteState::apply_mutations`]
+//! (the incremental producer), and compaction
+//! ([`WriteState::needs_compaction`], [`WriteState::compact`]).
 //!
 //! # Hollow concepts
 //!
@@ -53,7 +57,7 @@
 //! while other threads add (the object mapper registers a Rust type's types
 //! on first use).
 //!
-//! ```no_run
+//! ```
 //! use std::thread;
 //!
 //! use hollow_native::write::{Error, WriteState};
@@ -97,6 +101,35 @@
 //! From one thread, ordinals are assigned exactly as they would be without
 //! concurrency; from several, in an order that depends on the interleaving,
 //! which changes ordinals but never the data a state holds.
+//!
+//! # How adds run in parallel
+//!
+//! Each type keeps its records in an ordinal map (Java's
+//! `ByteArrayOrdinalMap`) made of stripes chosen by a record's hash. A
+//! stripe is a `Mutex` around everything it indexes: its hash table, the
+//! arena pages its records are stored in and the ordinal of each, so an add
+//! holds one stripe's lock for the probe and, for a new record, the copy of
+//! its bytes; serialization and hashing happen before, in the writer's own
+//! buffers. A map starts with one stripe, so that a small type or one
+//! populated from a single thread costs what a plain hash table costs, and
+//! splits into 32 the first time two threads meet on it. Ordinals come from
+//! an atomic counter, or from the free ordinals of removed records,
+//! smallest first; an ordinal is taken only under the lock of the stripe
+//! that stores the record, so it is always used and ordinals stay dense
+//! however adds interleave. The ordinals a cycle populates are marked in a
+//! bit set whose words never move, so marking takes no lock.
+//!
+//! Nothing reads a record by its ordinal while records are added. When the
+//! cycle's first blob is written, which takes `&mut WriteState`, each type's
+//! map is frozen into an index of its records by ordinal, which every blob
+//! of the cycle reads; [`prepare_for_next_cycle`](WriteState::prepare_for_next_cycle)
+//! rebuilds the map from the records the next cycle keeps. None of this
+//! needs `unsafe`: the borrow checker separates the phases, and locks and
+//! atomics the threads within one.
+//!
+//! Writing a blob encodes each shard of each type into a buffer of its own,
+//! from several threads (as many as the machine has cores), and writes the
+//! buffers in order: the bytes do not depend on the number of threads.
 //!
 //! # Null sentinels
 //!

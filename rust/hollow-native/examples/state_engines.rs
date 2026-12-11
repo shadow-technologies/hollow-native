@@ -10,6 +10,7 @@
 
 use std::error::Error;
 
+use hollow_native::blob::BlobHeader;
 use hollow_native::read::ReadState;
 use hollow_native::schema;
 use hollow_native::write::{ObjectType, WriteState};
@@ -34,6 +35,11 @@ fn add_movies(
     }
     Ok(())
 }
+
+/// Whether to apply the deltas. Applying deltas lands with the read side's
+/// delta support; until then the example reads the snapshot and checks the
+/// deltas' headers only.
+const APPLY_DELTAS: bool = false;
 
 /// Prints every movie of a state with its ordinal.
 fn print_movies(state: &ReadState) {
@@ -89,12 +95,35 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Each state is a new immutable value; the earlier ones stay readable.
     let first = ReadState::read_snapshot(&snapshot[..])?;
     print_movies(&first);
-    let second = first.apply_delta(&delta[..])?;
+    // The delta starts from the snapshot's state, the reverse delta from
+    // the state the delta leads to.
+    let (forward, backward) = (
+        BlobHeader::read_from(&delta[..])?,
+        BlobHeader::read_from(&reverse_delta[..])?,
+    );
+    assert_eq!(forward.origin_randomized_tag, first.randomized_tag());
+    assert_eq!(
+        backward.origin_randomized_tag,
+        forward.destination_randomized_tag
+    );
+    if APPLY_DELTAS {
+        follow_deltas(&first, &delta, &reverse_delta)?;
+    }
+    Ok(())
+}
+
+/// Applies the delta to the first state and the reverse delta back.
+fn follow_deltas(
+    first: &ReadState,
+    delta: &[u8],
+    reverse_delta: &[u8],
+) -> Result<(), Box<dyn Error>> {
+    let second = first.apply_delta(delta)?;
     print_movies(&second);
     // The delta does not apply to the state it leads to: an error, and
     // nothing changes.
-    assert!(second.apply_delta(&delta[..]).is_err());
-    let back = second.apply_delta(&reverse_delta[..])?;
+    assert!(second.apply_delta(delta).is_err());
+    let back = second.apply_delta(reverse_delta)?;
     print_movies(&back);
     assert_eq!(back.checksum(), first.checksum());
     Ok(())

@@ -58,7 +58,13 @@ struct WriterInner<'a> {
     /// The field values of the open object records, one level per nesting
     /// depth.
     levels: Vec<Level>,
-    /// The depth of the next object record started.
+    /// The level the next object record started takes. Only the records of
+    /// one chain can be open at once (each borrows the writer through the
+    /// one before it), so it is the level below the innermost record that
+    /// handed out the writer: [`ObjectRecord::writer`] sets it to its own
+    /// level plus one, [`ObjectRecord::add`] back to its own level. A
+    /// record dropped without being added leaves it where it was, which
+    /// costs at most a level that is not reused.
     depth: usize,
     /// A serialized record.
     record: Vec<u8>,
@@ -126,6 +132,14 @@ impl<'a> Writer<'a> {
                 entries: Vec::new(),
             },
         }
+    }
+}
+
+impl Writer<'_> {
+    /// The number of levels of record buffers, for tests.
+    #[cfg(test)]
+    pub(super) fn levels(&self) -> usize {
+        self.inner.levels.len()
     }
 }
 
@@ -207,7 +221,6 @@ impl<'a> Writer<'a> {
     /// it refers to, through this writer.
     pub fn object<'w>(&'w mut self, ty: &'w ObjectType) -> ObjectRecord<'w, 'a> {
         let level = self.inner.depth;
-        self.inner.depth += 1;
         if self.inner.levels.len() <= level {
             self.inner.levels.resize_with(level + 1, Level::default);
         }
@@ -292,7 +305,7 @@ impl fmt::Debug for Writer<'_> {
         f.debug_struct("Writer")
             .field("state", &self.inner.state.id)
             .field("accepting", &self.inner.accepting)
-            .field("open_records", &self.inner.depth)
+            .field("depth", &self.inner.depth)
             .finish()
     }
 }
@@ -306,13 +319,19 @@ impl fmt::Debug for Writer<'_> {
 /// field's, records an error that [`add`](ObjectRecord::add) returns (the
 /// setters after it do nothing), so that building a record needs one `?`:
 ///
-/// ```no_run
-/// # use hollow_native::write::{ObjectType, Writer};
-/// # fn f(writer: &mut Writer<'_>, movie: &ObjectType) -> Result<(), hollow_native::write::Error> {
+/// ```
+/// # use hollow_native::{schema, write::WriteState};
+/// # let state = WriteState::new();
+/// # for s in schema::parse_all("Movie { long id; string title; Actor lead; } Actor { long id; string name; }")? { state.add_type(s)?; }
+/// # let (movie, actor) = (state.object_type("Movie")?, state.object_type("Actor")?);
+/// # let (movie, actor) = (&movie, &actor);
+/// # let mut writer = state.writer();
+/// # let writer = &mut writer;
 /// let id = movie.field_index("id").unwrap();
 /// let title = movie.field_index("title").unwrap();
 /// let ordinal = writer.object(movie).set_long(id, 6).set_str(title, "Inception").add()?;
-/// # Ok(()) }
+/// assert_eq!(ordinal, 0);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
 /// # Null sentinels
@@ -466,17 +485,23 @@ impl<'w, 'a> ObjectRecord<'w, 'a> {
     /// records started through it are built in buffers of their own, so the
     /// fields set so far stay.
     ///
-    /// ```no_run
-    /// # use hollow_native::write::{ObjectType, Writer};
-    /// # fn f(writer: &mut Writer<'_>, movie: &ObjectType, actor: &ObjectType) -> Result<(), hollow_native::write::Error> {
+    /// ```
+    /// # use hollow_native::{schema, write::WriteState};
+    /// # let state = WriteState::new();
+    /// # for s in schema::parse_all("Movie { long id; string title; Actor lead; } Actor { long id; string name; }")? { state.add_type(s)?; }
+    /// # let (movie, actor) = (state.object_type("Movie")?, state.object_type("Actor")?);
+    /// # let (movie, actor) = (&movie, &actor);
+    /// # let mut writer = state.writer();
+    /// # let writer = &mut writer;
     /// let mut record = writer.object(movie);
     /// record.set_long(0, 6);
     /// let lead = record.writer().object(actor).set_long(0, 102).add()?;
     /// record.set_ref(2, lead);
     /// record.add()?;
-    /// # Ok(()) }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn writer(&mut self) -> &mut Writer<'a> {
+        self.writer.inner.depth = self.level + 1;
         self.writer
     }
 
@@ -493,14 +518,20 @@ impl<'w, 'a> ObjectRecord<'w, 'a> {
     /// forgotten, whether the add succeeded or not, so that one record
     /// builds many without allocating:
     ///
-    /// ```no_run
-    /// # use hollow_native::write::{ObjectType, Writer};
-    /// # fn f(writer: &mut Writer<'_>, actor: &ObjectType, actors: &[(i64, &str)]) -> Result<(), hollow_native::write::Error> {
+    /// ```
+    /// # use hollow_native::{schema, write::WriteState};
+    /// # let state = WriteState::new();
+    /// # for s in schema::parse_all("Movie { long id; string title; Actor lead; } Actor { long id; string name; }")? { state.add_type(s)?; }
+    /// # let (movie, actor) = (state.object_type("Movie")?, state.object_type("Actor")?);
+    /// # let (movie, actor) = (&movie, &actor);
+    /// # let mut writer = state.writer();
+    /// # let writer = &mut writer;
+    /// # let actors = [(1, "Keanu Reeves"), (2, "Laurence Fishburne")];
     /// let mut record = writer.object(actor);
-    /// for &(id, name) in actors {
+    /// for &(id, name) in &actors {
     ///     record.set_long(0, id).set_str(1, name).add()?;
     /// }
-    /// # Ok(()) }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     ///
     /// # Errors
@@ -512,6 +543,7 @@ impl<'w, 'a> ObjectRecord<'w, 'a> {
     pub fn add(&mut self) -> Result<Ordinal, Error> {
         let info = &self.ty.inner;
         let w = &mut self.writer.inner;
+        w.depth = self.level;
         let check = w.check(info);
         let level = &mut w.levels[self.level];
         let result = match level.error.take() {
@@ -521,12 +553,6 @@ impl<'w, 'a> ObjectRecord<'w, 'a> {
         level.reset(info.kinds.len());
         result?;
         w.add_record(info)
-    }
-}
-
-impl Drop for ObjectRecord<'_, '_> {
-    fn drop(&mut self) {
-        self.writer.inner.depth = self.level;
     }
 }
 

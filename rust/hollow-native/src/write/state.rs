@@ -62,11 +62,12 @@ pub(super) const TAG_TYPE_RESHARDING_INVOKED: &str = "hollow.type.resharding.inv
 ///
 /// # Example
 ///
-/// ```no_run
+/// ```
+/// use hollow_native::read::ReadState;
 /// use hollow_native::schema;
 /// use hollow_native::write::WriteState;
 ///
-/// let state = WriteState::new();
+/// let mut state = WriteState::new();
 /// for s in schema::parse_all("Actor @PrimaryKey(id) { long id; string name; }")? {
 ///     state.add_type(s)?;
 /// }
@@ -76,7 +77,13 @@ pub(super) const TAG_TYPE_RESHARDING_INVOKED: &str = "hollow.type.resharding.inv
 /// let mut record = writer.object(&actor);
 /// record.set_long(id, 1).set_str(name, "Keanu Reeves");
 /// let ordinal = record.add()?;
-/// # let _ = ordinal;
+/// drop(writer);
+///
+/// let mut snapshot = Vec::new();
+/// state.write_snapshot(&mut snapshot)?;
+/// let read = ReadState::read_snapshot(&snapshot[..])?;
+/// let actors = read.object_type("Actor").unwrap();
+/// assert_eq!(actors.read_str(ordinal, name).unwrap().to_string(), "Keanu Reeves");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub struct WriteState {
