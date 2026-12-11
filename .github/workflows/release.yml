@@ -52,7 +52,13 @@ jobs:
       - id: version
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
-        run: echo "version=$(tools/release/check-tag.sh "$TAG")" >> "$GITHUB_OUTPUT"
+        # check-tag.sh takes Rust tags too; release-rust.yml releases those.
+        run: |
+          if [[ "$TAG" != go/v* ]]; then
+            echo "error: $TAG is not a go/vX.Y.Z tag; release-rust.yml releases the Rust crates" >&2
+            exit 1
+          fi
+          echo "version=$(tools/release/check-tag.sh "$TAG")" >> "$GITHUB_OUTPUT"
       - name: The tagged commit is on the default branch
         if: github.event_name == 'push'
         env:
