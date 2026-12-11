@@ -5,10 +5,11 @@
 //! fields' identifiers, and for each referenced type the Rust type and the
 //! options that make the derive map it back to its schema.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::names::{self, Namespace};
 use super::{Config, Error};
+use crate::schema::path::KeyChecker;
 use crate::schema::{FieldType, ObjectSchema, Schema};
 
 /// A type of the data model, as the plan resolves it.
@@ -35,7 +36,7 @@ pub(super) enum Shape<'s> {
 /// The options of a field (or a collection part) that references a type,
 /// as the derive's `#[hollow(...)]` options: only those the default mapping
 /// would not give.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Parts {
     pub(super) type_name: Option<String>,
     pub(super) hash_key: Option<Vec<String>>,
@@ -73,7 +74,6 @@ pub(super) struct Struct<'s> {
     pub(super) handle: Option<String>,
     pub(super) fields: Vec<StructField<'s>>,
     pub(super) key: KeyForm,
-    pub(super) missing: bool,
 }
 
 /// How a struct declares its primary key.
@@ -103,10 +103,31 @@ pub(super) struct Plan<'s> {
     pub(super) types: BTreeMap<&'s str, Type<'s>>,
     /// In type name order.
     pub(super) structs: Vec<Struct<'s>>,
-    /// The struct identifier of each object (and missing) type.
-    idents: BTreeMap<&'s str, String>,
-    crate_path: String,
+    /// The Rust form of each type, computed once, in dependency order.
+    forms: HashMap<&'s str, Form>,
 }
+
+/// What a reference to a type is written as.
+struct Form {
+    /// The Rust type (`Movie`, `Vec<Actor>`, ...).
+    rust_type: String,
+    /// The name the runtime gives that Rust type when no option names it:
+    /// a struct's name, `ListOf<E>`, `SetOf<E>`, `MapOf<K>To<V>` of the
+    /// parts' default names.
+    default_name: String,
+    /// The options a reference needs for the derive to map it back.
+    parts: Parts,
+}
+
+/// The most key fields a struct declares as `key` fields: the arity of the
+/// largest tuple implementing [`Key`](crate::read::Key). A longer key is
+/// declared with `primary_key = ...` on the struct.
+pub(super) const MAX_KEY_FIELDS: usize = 12;
+
+/// The most collection types in the Rust type of one reference (a map of
+/// maps doubles at each level): far above any data model's, far below
+/// what makes the output huge.
+pub(super) const MAX_COLLECTION_TYPES: usize = 256;
 
 impl<'s> Plan<'s> {
     pub(super) fn new(schemas: &'s [Schema], config: &Config) -> Result<Plan<'s>, Error> {
@@ -147,146 +168,203 @@ impl<'s> Plan<'s> {
                 }
             }
         }
-        for name in missing {
+        for &name in &missing {
             types.entry(name).or_insert(Type {
                 name,
                 shape: Shape::Missing,
                 key: Vec::new(),
             });
         }
-        check_cycles(&types)?;
+        let order = dependency_order(&types)?;
+        check_nesting(&types, &order, config.max_depth)?;
         let mut plan = Plan {
             types,
             structs: Vec::new(),
-            idents: BTreeMap::new(),
-            crate_path: config.crate_path.clone(),
+            forms: HashMap::new(),
         };
-        plan.resolve_keys(config.allow_missing_types)?;
-        plan.name_structs();
+        plan.resolve_keys(schemas, &missing, config.allow_missing_types)?;
+        let (idents, scope) = plan.name_types();
+        plan.plan_forms(&order, &idents, &config.crate_path);
+        plan.plan_structs((idents, scope));
         Ok(plan)
     }
 
-    /// Checks every key path; with missing types allowed, leaves out the
-    /// keys that do not resolve (a path through a missing type cannot be
-    /// checked), until every key left resolves.
-    fn resolve_keys(&mut self, lenient: bool) -> Result<(), Error> {
+    /// Checks every key path, by the rules of [`crate::schema::path`] (the
+    /// runtime's, and Java's), over the schemas the generated code
+    /// describes; with missing types allowed, leaves out the keys that do
+    /// not resolve (a path through a missing type cannot be checked),
+    /// until every key left resolves.
+    fn resolve_keys(
+        &mut self,
+        schemas: &'s [Schema],
+        missing: &[&'s str],
+        lenient: bool,
+    ) -> Result<(), Error> {
+        let given: HashMap<&str, &Schema> = schemas.iter().map(|s| (s.name(), s)).collect();
+        // What the generated code describes where it differs from the
+        // schemas given: missing types, and types whose key was left out.
+        let mut generated: HashMap<&'s str, Schema> = missing
+            .iter()
+            .map(|&name| (name, Schema::placeholder(name)))
+            .collect();
         loop {
-            let mut dropped = false;
-            let names: Vec<&'s str> = self.types.keys().copied().collect();
-            for name in names {
-                let t = &self.types[name];
-                let owner = match t.shape {
-                    Shape::Object(_) => name,
-                    Shape::Set(element) => element,
-                    Shape::Map(key, _) => key,
-                    Shape::List(_) | Shape::Missing => continue,
-                };
-                let failure = t
-                    .key
-                    .iter()
-                    .find_map(|path| self.check_path(owner, path).err().map(|r| (path, r)));
-                if let Some((path, reason)) = failure {
-                    if !lenient {
-                        return Err(Error::InvalidKeyPath {
-                            type_name: name.to_owned(),
-                            path: path.clone(),
-                            reason,
-                        });
+            let mut failures = Vec::new();
+            {
+                let lookup =
+                    |name: &str| generated.get(name).or_else(|| given.get(name).copied());
+                let mut checker = KeyChecker::new(lookup);
+                for t in self.types.values() {
+                    let owner = match t.shape {
+                        Shape::Object(_) => t.name,
+                        Shape::Set(element) => element,
+                        Shape::Map(key, _) => key,
+                        Shape::List(_) | Shape::Missing => continue,
+                    };
+                    let failure = t.key.iter().find_map(|path| {
+                        checker.check(owner, path).err().map(|err| (path, err))
+                    });
+                    if let Some((path, err)) = failure {
+                        if !lenient {
+                            return Err(Error::InvalidKeyPath {
+                                type_name: t.name.to_owned(),
+                                path: path.clone(),
+                                reason: err.reason().to_owned(),
+                            });
+                        }
+                        failures.push(t.name);
                     }
-                    if let Some(t) = self.types.get_mut(name) {
-                        t.key.clear();
-                    }
-                    dropped = true;
                 }
             }
-            if !dropped {
+            if failures.is_empty() {
                 return Ok(());
             }
+            for name in failures {
+                if let Some(t) = self.types.get_mut(name) {
+                    t.key.clear();
+                }
+                if let Some(&schema) = given.get(name) {
+                    generated.insert(name, schema.without_key());
+                }
+            }
         }
     }
 
-    /// Whether the key path `path` leads from the type `owner` to a field,
-    /// as the runtime checks it when the model is described (and as Java
-    /// binds key paths): each segment but the last names a reference field,
-    /// and a path ending at a reference is expanded into the referenced
-    /// type's only field or its single-field primary key, unless it ends in
-    /// `!`. Returns why not.
-    fn check_path(&self, owner: &str, path: &str) -> Result<(), String> {
-        let (path, expand) = match path.strip_suffix('!') {
-            Some(path) => (path, false),
-            None => (path, true),
-        };
-        if path.is_empty() {
-            return Err("the path is empty".to_owned());
-        }
-        let object = |name: &str| -> Result<(&[crate::schema::Field], &[String]), String> {
-            match self.types.get(name).map(|t| (&t.shape, &t.key)) {
-                Some((Shape::Object(o), key)) => Ok((o.fields(), key)),
-                Some((Shape::Missing, _)) => Err(format!("{name} is not among the schemas")),
-                Some(_) => Err(format!("{name} is not an object type")),
-                None => Err(format!("{name} is not a type of the model")),
-            }
-        };
-        let mut current = owner.to_owned();
-        let mut last: Option<&FieldType> = None;
-        let segments: Vec<&str> = path.split('.').collect();
-        for (i, segment) in segments.iter().enumerate() {
-            let (fields, _) = object(&current)?;
-            let Some(field) = fields.iter().find(|f| f.name() == *segment) else {
-                return Err(format!("no field {segment} in {current}"));
-            };
-            last = Some(field.field_type());
-            match field.field_type().referenced_type() {
-                Some(target) => current = target.to_owned(),
-                None if i + 1 < segments.len() => {
-                    return Err(format!("field {segment} of {current} is not a reference"));
-                }
-                None => {}
-            }
-        }
-        while expand && matches!(last, Some(FieldType::Reference(_))) {
-            let (fields, key) = object(&current)?;
-            match (fields, key) {
-                ([only], _) => {
-                    last = Some(only.field_type());
-                    if let Some(target) = only.field_type().referenced_type() {
-                        current = target.to_owned();
-                    }
-                }
-                (_, [key]) => return self.check_path(&current, key),
-                _ => {
-                    return Err(format!(
-                        "the path ends at a reference to {current}, which has neither a single field nor a single-field primary key"
-                    ));
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Names the structs and their fields, and decides how each declares
-    /// its key.
-    fn name_structs(&mut self) {
+    /// The struct identifier of each object (and missing) type, claimed in
+    /// type name order, and the scope the handles are then claimed in.
+    fn name_types(&self) -> (HashMap<&'s str, String>, Namespace) {
         let mut scope = Namespace::default();
+        let mut idents = HashMap::new();
         for t in self.types.values() {
             if matches!(t.shape, Shape::Object(_) | Shape::Missing) {
-                let ident = scope.claim_numbered(&names::type_ident(t.name));
-                self.idents.insert(t.name, ident);
+                idents.insert(t.name, scope.claim_numbered(&names::type_ident(t.name)));
             }
         }
+        (idents, scope)
+    }
+
+    /// The Rust form of every type, in dependency order: each from the
+    /// forms of the types it references, computed once (the nesting checks
+    /// bound their size).
+    fn plan_forms(&mut self, order: &[&'s str], idents: &HashMap<&'s str, String>, krate: &str) {
+        let mut forms: HashMap<&'s str, Form> = HashMap::with_capacity(order.len());
+        for &name in order {
+            let t = &self.types[name];
+            let form = match t.shape {
+                Shape::Object(_) | Shape::Missing => Form {
+                    rust_type: idents[name].clone(),
+                    default_name: name.to_owned(),
+                    parts: Parts::default(),
+                },
+                Shape::List(e) => {
+                    let e = &forms[e];
+                    Form {
+                        rust_type: format!("Vec<{}>", e.rust_type),
+                        default_name: format!("ListOf{}", e.default_name),
+                        parts: Parts {
+                            element: nested(e),
+                            ..Parts::default()
+                        },
+                    }
+                }
+                Shape::Set(element) => {
+                    let e = &forms[element];
+                    Form {
+                        rust_type: format!("{krate}::model::SetOf<{}>", e.rust_type),
+                        default_name: format!("SetOf{}", e.default_name),
+                        parts: Parts {
+                            hash_key: self.declared_hash_key(t, element),
+                            element: nested(e),
+                            ..Parts::default()
+                        },
+                    }
+                }
+                Shape::Map(key, value) => {
+                    let (k, v) = (&forms[key], &forms[value]);
+                    Form {
+                        rust_type: format!(
+                            "{krate}::model::MapOf<{}, {}>",
+                            k.rust_type, v.rust_type
+                        ),
+                        default_name: format!("MapOf{}To{}", k.default_name, v.default_name),
+                        parts: Parts {
+                            hash_key: self.declared_hash_key(t, key),
+                            map_key: nested(k),
+                            map_value: nested(v),
+                            ..Parts::default()
+                        },
+                    }
+                }
+            };
+            let form = match t.shape {
+                Shape::Object(_) | Shape::Missing => form,
+                _ if form.default_name == name => form,
+                _ => Form {
+                    parts: Parts {
+                        type_name: Some(name.to_owned()),
+                        ..form.parts
+                    },
+                    ..form
+                },
+            };
+            forms.insert(name, form);
+        }
+        self.forms = forms;
+    }
+
+    /// The hash key a set (map) type `t` whose elements (keys) are `element`
+    /// declares: `None` when it is the runtime's default.
+    fn declared_hash_key(&self, t: &Type<'s>, element: &str) -> Option<Vec<String>> {
+        (t.key != self.default_hash_key(element)).then(|| t.key.clone())
+    }
+
+    /// The runtime's default hash key of a set (map) whose elements (keys)
+    /// are `name`: its primary key, or for an object type with a single
+    /// field that is not a reference, that field.
+    fn default_hash_key(&self, name: &str) -> Vec<String> {
+        let t = &self.types[name];
+        let Shape::Object(o) = t.shape else {
+            return Vec::new();
+        };
+        if !t.key.is_empty() {
+            return t.key.clone();
+        }
+        match o.fields() {
+            [only] if only.field_type().referenced_type().is_none() => vec![only.name().to_owned()],
+            _ => Vec::new(),
+        }
+    }
+
+    /// The structs and their fields, and how each declares its key.
+    fn plan_structs(&mut self, (idents, mut scope): (HashMap<&'s str, String>, Namespace)) {
         let mut structs = Vec::new();
         for t in self.types.values() {
-            let Some(ident) = self.idents.get(t.name) else {
+            let Some(ident) = idents.get(t.name) else {
                 continue;
             };
             let default_handle = format!("{ident}Ref");
             let handle = scope.claim_numbered(&default_handle);
             let (fields, key) = match t.shape {
-                Shape::Object(o) => {
-                    let fields = self.fields(o);
-                    let key = key_form(o, &t.key);
-                    (fields, key)
-                }
+                Shape::Object(o) => (self.fields(o), key_form(o, &t.key)),
                 _ => (Vec::new(), KeyForm::None),
             };
             structs.push(Struct {
@@ -295,7 +373,6 @@ impl<'s> Plan<'s> {
                 handle: (handle != default_handle).then_some(handle),
                 fields,
                 key,
-                missing: matches!(t.shape, Shape::Missing),
             });
         }
         self.structs = structs;
@@ -303,8 +380,9 @@ impl<'s> Plan<'s> {
 
     fn fields(&self, o: &'s ObjectSchema) -> Vec<StructField<'s>> {
         let mut scope = Namespace::default();
-        scope.reserve("ordinal");
-        scope.reserve("read_owned");
+        for reserved in names::HANDLE_METHODS {
+            scope.reserve(reserved);
+        }
         o.fields()
             .iter()
             .map(|f| {
@@ -338,87 +416,21 @@ impl<'s> Plan<'s> {
 
     /// The Rust type a reference to `name` is written as.
     pub(super) fn rust_type(&self, name: &str) -> String {
-        let c = &self.crate_path;
-        match &self.types[name].shape {
-            Shape::Object(_) | Shape::Missing => self.idents[name].clone(),
-            Shape::List(e) => format!("Vec<{}>", self.rust_type(e)),
-            Shape::Set(e) => format!("{c}::model::SetOf<{}>", self.rust_type(e)),
-            Shape::Map(k, v) => format!(
-                "{c}::model::MapOf<{}, {}>",
-                self.rust_type(k),
-                self.rust_type(v)
-            ),
-        }
-    }
-
-    /// The name the runtime gives the Rust type of `name` when no option
-    /// names it: a struct's name (which its `name` option makes the
-    /// schema's), `ListOf<E>`, `SetOf<E>`, `MapOf<K>To<V>` of the parts'
-    /// default names.
-    fn default_name(&self, name: &str) -> String {
-        match &self.types[name].shape {
-            Shape::Object(_) | Shape::Missing => name.to_owned(),
-            Shape::List(e) => format!("ListOf{}", self.default_name(e)),
-            Shape::Set(e) => format!("SetOf{}", self.default_name(e)),
-            Shape::Map(k, v) => format!("MapOf{}To{}", self.default_name(k), self.default_name(v)),
-        }
-    }
-
-    /// The runtime's default hash key of a set (map) whose elements (keys)
-    /// are `name`: its primary key, or for an object type with a single
-    /// field that is not a reference, that field.
-    fn default_hash_key(&self, name: &str) -> Vec<String> {
-        let t = &self.types[name];
-        let Shape::Object(o) = t.shape else {
-            return Vec::new();
-        };
-        if !t.key.is_empty() {
-            return t.key.clone();
-        }
-        match o.fields() {
-            [only] if only.field_type().referenced_type().is_none() => vec![only.name().to_owned()],
-            _ => Vec::new(),
-        }
+        self.forms[name].rust_type.clone()
     }
 
     /// The options a reference to `name` needs for the derive to map it to
     /// its schema: its name when the default is another, its hash key when
     /// the default is another, and its parts' options.
     pub(super) fn parts(&self, name: &str) -> Parts {
-        let t = &self.types[name];
-        let mut parts = Parts::default();
-        let (element, map) = match t.shape {
-            Shape::Object(_) | Shape::Missing => return parts,
-            Shape::List(e) => (Some(e), None),
-            Shape::Set(e) => {
-                if t.key != self.default_hash_key(e) {
-                    parts.hash_key = Some(t.key.clone());
-                }
-                (Some(e), None)
-            }
-            Shape::Map(k, v) => {
-                if t.key != self.default_hash_key(k) {
-                    parts.hash_key = Some(t.key.clone());
-                }
-                (None, Some((k, v)))
-            }
-        };
-        if self.default_name(name) != name {
-            parts.type_name = Some(name.to_owned());
-        }
-        let nested = |part: &str| {
-            let p = self.parts(part);
-            (!p.is_empty()).then(|| Box::new(p))
-        };
-        if let Some(e) = element {
-            parts.element = nested(e);
-        }
-        if let Some((k, v)) = map {
-            parts.map_key = nested(k);
-            parts.map_value = nested(v);
-        }
-        parts
+        self.forms[name].parts.clone()
     }
+}
+
+/// The parts' options of a collection part whose form is `form`, when it
+/// has any.
+fn nested(form: &Form) -> Option<Box<Parts>> {
+    (!form.parts.is_empty()).then(|| Box::new(form.parts.clone()))
 }
 
 /// The types `shape` references, each with the field (or part) that does.
@@ -435,60 +447,122 @@ fn references<'s>(shape: &Shape<'s>) -> Vec<(&'s str, &'s str)> {
     }
 }
 
-/// Refuses a data model whose types reference themselves.
-fn check_cycles(types: &BTreeMap<&str, Type<'_>>) -> Result<(), Error> {
+/// Every type, each after the types it references (a depth-first walk
+/// from each type in name order, iterative: a chain of types is as long as
+/// the schemas make it); refuses a data model whose types reference
+/// themselves, naming the cycle.
+fn dependency_order<'s>(types: &BTreeMap<&'s str, Type<'s>>) -> Result<Vec<&'s str>, Error> {
     #[derive(Clone, Copy, PartialEq)]
     enum Mark {
-        New,
         Active,
         Done,
     }
-    fn visit<'s>(
-        types: &BTreeMap<&str, Type<'s>>,
+    /// A type being walked: its references and the next one to follow.
+    struct Frame<'s> {
         name: &'s str,
-        marks: &mut BTreeMap<&'s str, Mark>,
-        path: &mut Vec<(&'s str, String)>,
-    ) -> Result<(), Error> {
-        match marks.get(name).copied().unwrap_or(Mark::New) {
-            Mark::Done => return Ok(()),
-            Mark::Active => {
-                let start = path.iter().position(|(n, _)| *n == name).unwrap_or(0);
-                let mut cycle = String::new();
-                for (n, via) in &path[start..] {
-                    cycle.push_str(n);
-                    cycle.push('.');
-                    cycle.push_str(via);
-                    cycle.push_str(" -> ");
-                }
-                cycle.push_str(name);
-                return Err(Error::CircularReference { path: cycle });
-            }
-            Mark::New => {}
-        }
-        marks.insert(name, Mark::Active);
-        let t = &types[name];
-        for (via, target) in references(&t.shape) {
-            path.push((name, via.to_owned()));
-            visit(types, target, marks, path)?;
-            path.pop();
-        }
-        marks.insert(name, Mark::Done);
-        Ok(())
+        references: Vec<(&'s str, &'s str)>,
+        next: usize,
     }
-    let mut marks = BTreeMap::new();
-    for &name in types.keys() {
-        visit(types, name, &mut marks, &mut Vec::new())?;
+    let frame = |name: &'s str| Frame {
+        name,
+        references: references(&types[name].shape),
+        next: 0,
+    };
+    let mut marks: HashMap<&'s str, Mark> = HashMap::with_capacity(types.len());
+    let mut order = Vec::with_capacity(types.len());
+    for &root in types.keys() {
+        if marks.contains_key(root) {
+            continue;
+        }
+        marks.insert(root, Mark::Active);
+        let mut stack = vec![frame(root)];
+        while let Some(top) = stack.last_mut() {
+            let Some(&(_, target)) = top.references.get(top.next) else {
+                marks.insert(top.name, Mark::Done);
+                order.push(top.name);
+                stack.pop();
+                continue;
+            };
+            top.next += 1;
+            match marks.get(target) {
+                Some(Mark::Done) => {}
+                Some(Mark::Active) => {
+                    let start = stack.iter().position(|f| f.name == target).unwrap_or(0);
+                    let mut cycle = String::new();
+                    for f in &stack[start..] {
+                        cycle.push_str(f.name);
+                        cycle.push('.');
+                        cycle.push_str(f.references[f.next - 1].0);
+                        cycle.push_str(" -> ");
+                    }
+                    cycle.push_str(target);
+                    return Err(Error::CircularReference { path: cycle });
+                }
+                None => {
+                    marks.insert(target, Mark::Active);
+                    stack.push(frame(target));
+                }
+            }
+        }
+    }
+    Ok(order)
+}
+
+/// Refuses a data model the generated source could not compile, or that
+/// would make it huge: a chain of references deeper than `max_depth`
+/// (see [`Config::max_depth`]), or a reference whose Rust type nests more
+/// than [`MAX_COLLECTION_TYPES`] collections. `order` is the dependency
+/// order, so each type's numbers come from those of the types it
+/// references.
+fn check_nesting<'s>(
+    types: &BTreeMap<&'s str, Type<'s>>,
+    order: &[&'s str],
+    max_depth: usize,
+) -> Result<(), Error> {
+    // For each type: the longest chain of references from it, and the
+    // number of collection types in its Rust type.
+    let mut nesting: HashMap<&'s str, (usize, usize)> = HashMap::with_capacity(order.len());
+    for &name in order {
+        let shape = &types[name].shape;
+        let mut depth = 0;
+        let mut collections = 0usize;
+        for (_, target) in references(shape) {
+            let (d, c) = nesting[target];
+            depth = depth.max(d + 1);
+            collections = collections.saturating_add(c);
+        }
+        if !matches!(shape, Shape::Object(_) | Shape::Missing) {
+            collections = collections.saturating_add(1);
+        } else {
+            collections = 0;
+        }
+        if depth > max_depth {
+            return Err(Error::TooDeep {
+                type_name: name.to_owned(),
+                limit: max_depth,
+            });
+        }
+        if collections > MAX_COLLECTION_TYPES {
+            return Err(Error::TooLarge {
+                type_name: name.to_owned(),
+                limit: MAX_COLLECTION_TYPES,
+            });
+        }
+        nesting.insert(name, (depth, collections));
     }
     Ok(())
 }
 
 /// How an object type with the primary key `key` declares it: `key` on
 /// its fields when every path is one of its own fields stored in the record
-/// (which have a key form), each once, in field order; field paths on the
-/// struct otherwise.
+/// (which have a key form), each once, in field order, and there are at
+/// most [`MAX_KEY_FIELDS`]; field paths on the struct otherwise.
 fn key_form(o: &ObjectSchema, key: &[String]) -> KeyForm {
     if key.is_empty() {
         return KeyForm::None;
+    }
+    if key.len() > MAX_KEY_FIELDS {
+        return KeyForm::Paths(key.to_vec());
     }
     let mut positions = Vec::with_capacity(key.len());
     for path in key {

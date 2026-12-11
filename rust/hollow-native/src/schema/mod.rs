@@ -260,6 +260,37 @@ impl Schema {
         }
     }
 
+    /// The schema without its primary key or hash key: what a generator
+    /// emits for a type whose key it leaves out.
+    pub(crate) fn without_key(&self) -> Schema {
+        match self {
+            Schema::Object(o) => Schema::Object(ObjectSchema {
+                primary_key: Vec::new(),
+                ..o.clone()
+            }),
+            Schema::Set(s) => Schema::Set(SetSchema {
+                hash_key: Vec::new(),
+                ..s.clone()
+            }),
+            Schema::Map(m) => Schema::Map(MapSchema {
+                hash_key: Vec::new(),
+                ..m.clone()
+            }),
+            Schema::List(_) => self.clone(),
+        }
+    }
+
+    /// An object type without fields named `name`, a name another schema
+    /// references (so it is encodable): what a generator emits for a type
+    /// the schemas reference but do not hold.
+    pub(crate) fn placeholder(name: &str) -> Schema {
+        Schema::Object(ObjectSchema {
+            name: name.to_owned(),
+            fields: Vec::new(),
+            primary_key: Vec::new(),
+        })
+    }
+
     /// The names of the types the type refers to, in field order (a map's
     /// key type, then its value type), repeated as often as they appear.
     pub(crate) fn referenced_types(&self) -> impl Iterator<Item = &str> {
