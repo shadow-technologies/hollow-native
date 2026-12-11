@@ -296,7 +296,7 @@ impl Mutations {
     /// time: `build` adds the record and the records it refers to through
     /// the writer it is given (with the type handles of
     /// [`WriteState::object_type`](super::WriteState::object_type) and the
-    /// like) and returns the ordinal [`ObjectRecord::add`](super::ObjectRecord::add)
+    /// like) and returns the ordinal [`RecordBuilder::add`](super::RecordBuilder::add)
     /// gave the record that is changed. The writer encodes into the
     /// mutation, not into the state.
     ///
@@ -589,7 +589,7 @@ fn encode_value(out: &mut Vec<u8>, kind: Kind, value: KeyValue<'_>) -> Result<()
 }
 
 /// An `int` as a record stores it; `i32::MIN` is Hollow's null, as
-/// [`ObjectRecord::set_int`](super::ObjectRecord::set_int) stores it.
+/// [`RecordBuilder::set_int`](super::RecordBuilder::set_int) stores it.
 fn push_int(out: &mut Vec<u8>, v: i32) {
     if v == i32::MIN {
         out.push(NULL);

@@ -10,7 +10,7 @@
 //!   everything, at the cost the two can then be compared on;
 //! - `populate-typed` adds the snapshot's titles, read back as owned values,
 //!   to a fresh write state through the object mapper (`Writer::add`), and
-//!   `populate-by-position` adds the same values through `ObjectRecord`s,
+//!   `populate-by-position` adds the same values through `RecordBuilder`s,
 //!   written by hand as an application without the mapper would.
 
 use std::error::Error;

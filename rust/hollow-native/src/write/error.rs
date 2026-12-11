@@ -38,7 +38,7 @@ pub enum Error {
         position: usize,
     },
     /// A field was set with a value of another type than the field's, such
-    /// as [`ObjectRecord::set_int`](super::ObjectRecord::set_int) on a
+    /// as [`RecordBuilder::set_int`](super::RecordBuilder::set_int) on a
     /// `long` field.
     WrongFieldType {
         /// The type's name.

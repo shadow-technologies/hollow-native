@@ -290,11 +290,11 @@ impl<'a> ObjectWriter<'_, 'a> {
     }
 
     /// Adds the record and returns its ordinal, as
-    /// [`ObjectRecord::add`](crate::write::ObjectRecord::add) does.
+    /// [`RecordBuilder::add`](crate::write::RecordBuilder::add) does.
     ///
     /// # Errors
     ///
-    /// As [`ObjectRecord::add`](crate::write::ObjectRecord::add).
+    /// As [`RecordBuilder::add`](crate::write::RecordBuilder::add).
     pub fn add(self) -> Result<Ordinal, Error> {
         self.writer.mapped_finish(self.ty, self.level)
     }
@@ -316,7 +316,7 @@ impl fmt::Debug for ObjectWriter<'_, '_> {
 ///
 /// The setters store an inline value and refuse what the mapping refuses
 /// (see the [module](super) documentation): unlike
-/// [`ObjectRecord`](crate::write::ObjectRecord)'s, `set_int` refuses
+/// [`RecordBuilder`](crate::write::RecordBuilder)'s, `set_int` refuses
 /// `i32::MIN` and `set_long` `i64::MIN` with [`Error::Value`], naming the
 /// type and field. A field left unset is null. A setter of another type
 /// than the field's (a bug in a hand-written [`Field`](super::Field)

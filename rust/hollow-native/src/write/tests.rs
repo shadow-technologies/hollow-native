@@ -1052,7 +1052,7 @@ fn debug_output_summarises() {
     assert!(text.contains("object T records=2"), "{text}");
     let mut w = state.writer();
     let rec = w.object(&t);
-    assert!(format!("{rec:?}").contains("ObjectRecord"));
+    assert!(format!("{rec:?}").contains("RecordBuilder"));
 }
 
 // ------------------------------------------------------------------------

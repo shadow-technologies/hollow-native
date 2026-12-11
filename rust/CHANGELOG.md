@@ -166,7 +166,7 @@ The Rust implementation is under construction and has not been released.
 - `write`: the write state works (Java's `HollowWriteStateEngine` and
   `HollowBlobWriter`). `WriteState` registers types (`add_type`,
   `add_type_with_shards`), takes records from any number of threads through
-  per-thread `Writer`s (`object` with `ObjectRecord`'s setters, `add_list`,
+  per-thread `Writer`s (`object` with `RecordBuilder`'s setters, `add_list`,
   `add_set`, `add_map`), carries records over (`add_all_objects_from_previous_cycle`,
   `add_ordinal_from_previous_cycle`, `remove_ordinal_from_this_cycle`),
   writes snapshots, deltas, reverse deltas and header blobs that Java reads,
@@ -184,7 +184,7 @@ The Rust implementation is under construction and has not been released.
   `HollowSetWriteRecord` does (the draft said once). New
   `Error::InvalidHashKey`, which a write returns for a set or map whose hash
   key names a field path that does not lead to a value, as Java fails it.
-  `ObjectRecord::set_ref` refuses an ordinal above 2^29 - 1 with
+  `RecordBuilder::set_ref` refuses an ordinal above 2^29 - 1 with
   `Error::OrdinalOutOfRange`.
 - `index`: `UniqueKeyIndex::updated` updates a copy of its table with the
   records removed and added since the index's state
@@ -209,6 +209,13 @@ The Rust implementation is under construction and has not been released.
   load stays forced. The documentation now says that attachments are built
   in parallel on scoped threads when there are several (not in
   registration order on the refreshing thread).
+
+- `write::ObjectRecord`, the builder of an object record, is now
+  `write::RecordBuilder`: `read::ObjectRecord`, a view of a stored record,
+  had the same name with the opposite role.
+- `consumer::Blob` is gone: `blob::Blob` is the one path to the type.
+- `Mutations::counts` returns a `MutationCounts` with named fields
+  (`deleted`, `added_or_modified`) instead of a pair.
 
 ### Fixed
 
