@@ -218,10 +218,12 @@ fn primary_key_index(
     let type_name = args.require("type")?;
     let field = args.require("field")?;
     let mut state = load(args)?;
-    let keys: Vec<i64> = field_values(&state, args, |o, ordinal, f| o.read_long(ordinal, f), 0)?
-        .into_iter()
-        .flat_map(|key| [key, key.wrapping_neg().wrapping_sub(1)])
-        .collect();
+    let values = field_values(&state, args, |o, ordinal, f| o.read_long(ordinal, f), 0)?;
+    // Each key, then a miss.
+    let mut keys = Vec::with_capacity(values.len() * 2);
+    for key in values {
+        keys.extend([key, key.wrapping_neg().wrapping_sub(1)]);
+    }
     let mut build = Phase {
         name: "build",
         ops: 1,
@@ -250,7 +252,10 @@ fn primary_key_index(
         lookup.ns.push(start.elapsed().as_nanos());
         r.digest = d;
     }
-    // Index memory: a fresh state without the index, then with it.
+    // Index memory: a fresh state without the index, then with it. The
+    // keys are dead by then, as they are in the Go driver, whose collector
+    // has freed them when it measures.
+    drop(keys);
     drop(state);
     let state = load(args)?;
     let base = heap_bytes();
@@ -309,6 +314,7 @@ fn hash_index(args: &Args, iterations: usize, r: &mut BenchResult) -> Result<(),
         lookup.ns.push(start.elapsed().as_nanos());
         r.digest = d;
     }
+    drop(keys);
     drop(state);
     let state = load(args)?;
     let base = heap_bytes();
