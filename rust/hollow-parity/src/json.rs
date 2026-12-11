@@ -420,7 +420,8 @@ pub(crate) fn parse_bytes(input: &[u8]) -> Result<Value, JsonError> {
     parse_with(input, Options::default())
 }
 
-/// [`parse_bytes`] with explicit options.
+/// Parses a JSON document held in bytes, which must be UTF-8 inside
+/// strings, with explicit options.
 pub(crate) fn parse_with(input: &[u8], options: Options) -> Result<Value, JsonError> {
     let mut p = Parser {
         input,
