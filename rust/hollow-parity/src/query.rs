@@ -314,4 +314,49 @@ mod tests {
         assert!(with_key(fraction.as_array().unwrap(), &[FieldType::Long], |_| ()).is_err());
         assert!(with_key(key, &types[..1], |_| ()).is_err(), "wrong length");
     }
+
+    /// Lookups allocate nothing: by hash key in sets and maps, and in both
+    /// indexes, for typed and dynamic keys, non-ASCII text included.
+    #[test]
+    fn lookups_allocate_nothing() {
+        use crate::alloc::thread_allocations;
+        use hollow_native::read::Key;
+
+        let shelves = state("collections-snapshot-1.blob");
+        let edge = state("index-edge-snapshot.blob");
+        let sets = shelves.set_type("SetOfTag").unwrap();
+        let maps = shelves.map_type("MapOfTagToBook").unwrap();
+        let by_id = UniqueKeyIndex::new(&edge, "Rec", ["id"]).unwrap();
+        let by_text = UniqueKeyIndex::new(&edge, "Rec", ["i", "s"]).unwrap();
+        let by_tag = HashIndex::new(&edge, "Rec", "", ["tags.element.label.value"]).unwrap();
+        let by_pair = HashIndex::new(&edge, "Rec", "", ["i", "s"]).unwrap();
+        let dynamic = [KeyValue::Int(1), KeyValue::String("h\u{e9}llo")];
+        let mut found = 0u64;
+        let mut count = |hit: bool| found += u64::from(hit);
+        let before = thread_allocations();
+        for _ in 0..10 {
+            for set in sets.records() {
+                count(set.find("ros\u{e9}").is_some());
+                count(set.find("red").is_some());
+                count(set.find(&dynamic[1..]).is_some());
+                count(set.contains(0));
+            }
+            for map in maps.records() {
+                count(map.find("red").is_some());
+                count(map.get(0).is_some());
+            }
+            count(by_id.find(4i64).is_some());
+            count(by_text.find((1, "h\u{e9}llo")).is_some());
+            count(by_text.find(&dynamic[..]).is_some());
+            count(by_tag.find_matches("alice").iter().count() == 2);
+            count(by_tag.find_matches("\u{65e5}\u{672c}").is_empty());
+            count(by_pair.find_matches(&dynamic[..]).len() == 1);
+            count(dynamic[..].field_count() == 2);
+        }
+        assert_eq!(thread_allocations() - before, 0, "lookups allocated");
+        assert!(found > 0);
+        // The counter counts.
+        let boxed = std::hint::black_box(Box::new(found));
+        assert_eq!(thread_allocations() - before, 1, "{boxed}");
+    }
 }

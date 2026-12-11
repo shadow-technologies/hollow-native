@@ -2,17 +2,36 @@
 
 //! A global allocator that counts the bytes it has live, for the `heapBytes`
 //! the bench workloads report: the system allocator, plus one atomic
-//! counter.
+//! counter, and a per-thread count of allocations for tests.
 
 #![allow(unsafe_code)]
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The system allocator, counting live bytes.
 pub(crate) struct Counting;
 
 static LIVE: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    /// The allocations made by this thread, for tests that check that code
+    /// allocates nothing. Const-initialized: reading it never allocates.
+    static THREAD_ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// The number of allocations (and reallocations) this thread has made.
+#[cfg_attr(not(test), allow(dead_code, reason = "used by tests"))]
+pub(crate) fn thread_allocations() -> u64 {
+    THREAD_ALLOCATIONS.with(Cell::get)
+}
+
+/// Counts an allocation of the calling thread; nothing while the thread
+/// is being torn down.
+fn count_allocation() {
+    let _ = THREAD_ALLOCATIONS.try_with(|n| n.set(n.get() + 1));
+}
 
 /// The bytes allocated and not yet freed, as requested by the program (the
 /// allocator's own overhead is not counted).
@@ -29,6 +48,7 @@ unsafe impl GlobalAlloc for Counting {
         let ptr = unsafe { System.alloc(layout) };
         if !ptr.is_null() {
             LIVE.fetch_add(layout.size(), Ordering::Relaxed);
+            count_allocation();
         }
         ptr
     }
@@ -38,6 +58,7 @@ unsafe impl GlobalAlloc for Counting {
         let ptr = unsafe { System.alloc_zeroed(layout) };
         if !ptr.is_null() {
             LIVE.fetch_add(layout.size(), Ordering::Relaxed);
+            count_allocation();
         }
         ptr
     }
@@ -56,6 +77,7 @@ unsafe impl GlobalAlloc for Counting {
         if !new.is_null() {
             LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
             LIVE.fetch_add(new_size, Ordering::Relaxed);
+            count_allocation();
         }
         new
     }
