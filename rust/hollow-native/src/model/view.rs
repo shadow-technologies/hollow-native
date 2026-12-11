@@ -7,6 +7,8 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use super::bind::{BoundViews, bind_root};
+use super::describe::Described;
 use super::{Error, FieldOptions, HollowType};
 use crate::consumer::Attach;
 use crate::read::{Ordinal, ReadState};
@@ -25,24 +27,25 @@ use crate::schema::Schema;
 ///
 /// Cheap to clone (a reference count), immutable, `Send + Sync`.
 ///
-/// ```ignore
-/// let movies = Model::<Movie>::new()?;
-/// for schema in movies.schemas() {
-///     println!("{schema}");
-/// }
-/// let view = movies.bind(&state);
-/// for movie in view.all() {
-///     println!("{:?}", movie.title());
-/// }
+/// ```
+/// use hollow_native::model::Model;
+/// use hollow_native::read::ReadState;
+///
+/// // `Vec<String>` maps to `ListOfString List<String>` and
+/// // `String { string value; }`.
+/// let model = Model::<Vec<String>>::new()?;
+/// let schemas: Vec<String> = model.schemas().iter().map(|s| s.name().to_owned()).collect();
+/// assert_eq!(schemas, ["String", "ListOfString"]);
+///
+/// // A state without the types binds to an empty view.
+/// let view = model.bind(&ReadState::empty());
+/// assert_eq!(view.len(), 0);
+/// # Ok::<(), hollow_native::model::Error>(())
 /// ```
 pub struct Model<T: HollowType> {
-    inner: Arc<ModelInner>,
+    inner: Arc<Described>,
     root: PhantomData<fn() -> T>,
 }
-
-/// The described mapping tree (one node per type and options), the schemas
-/// in dependency order and the shard pins. Designed by the implementation.
-struct ModelInner {}
 
 impl<T: HollowType> Model<T> {
     /// Describes `T` and every type it references, and checks the result:
@@ -66,23 +69,35 @@ impl<T: HollowType> Model<T> {
     ///
     /// As [`new`](Model::new).
     pub fn with_options(options: FieldOptions) -> Result<Model<T>, Error> {
-        todo!()
+        Ok(Model {
+            inner: Arc::new(Described::of::<T>(options)?),
+            root: PhantomData,
+        })
     }
 
     /// The name of the Hollow type `T` maps to.
     pub fn type_name(&self) -> &str {
-        todo!()
+        &self.inner.nodes[self.inner.root].name
     }
 
     /// The schemas of the model: `T`'s type and every type it references,
     /// each once, each after the types it references.
     pub fn schemas(&self) -> &[Schema] {
-        todo!()
+        &self.inner.schemas
     }
 
-    /// The shard counts the model pins (`shards` options), by type name.
+    /// The shard counts the model pins (`shards` options), by type name in
+    /// ascending order.
     pub fn shard_counts(&self) -> impl Iterator<Item = (&str, u32)> + '_ {
-        std::iter::from_fn(|| -> Option<(&str, u32)> { todo!() })
+        self.inner
+            .shards
+            .iter()
+            .map(|(name, shards)| (name.as_str(), *shards))
+    }
+
+    /// The described model, for the write side.
+    pub(crate) fn described(&self) -> &Arc<Described> {
+        &self.inner
     }
 
     /// Binds the model to `state`: finds each type's state and resolves
@@ -90,7 +105,13 @@ impl<T: HollowType> Model<T> {
     /// [module](super) documentation, "Typed reads"). O(types + fields of
     /// the model).
     pub fn bind(&self, state: &ReadState) -> View<T> {
-        todo!()
+        let (root, bound) = bind_root::<T>(&self.inner, state, None);
+        View {
+            state: state.clone(),
+            model: self.clone(),
+            root,
+            bound,
+        }
     }
 }
 
@@ -106,7 +127,11 @@ impl<T: HollowType> Clone for Model<T> {
 impl<T: HollowType> fmt::Debug for Model<T> {
     /// The schemas.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        f.debug_struct("Model")
+            .field("type_name", &self.type_name())
+            .field("schemas", &self.inner.schemas)
+            .field("shard_counts", &self.inner.shards)
+            .finish()
     }
 }
 
@@ -151,6 +176,8 @@ pub struct View<T: HollowType> {
     state: ReadState,
     model: Model<T>,
     root: Arc<T::TypeView>,
+    /// Every type's view, for [`updated`](View::updated) to keep.
+    bound: Arc<BoundViews>,
 }
 
 impl<T: HollowType> View<T> {
@@ -180,10 +207,7 @@ impl<T: HollowType> View<T> {
     /// Every record of `T`, in ascending ordinal order (Java's
     /// `getAllMovie()`). Allocates nothing.
     pub fn all(&self) -> impl Iterator<Item = T::Value<'_>> + '_ {
-        T::populated_ordinals(&self.root)
-            .into_iter()
-            .flat_map(|ordinals| ordinals.iter())
-            .filter_map(|ordinal| T::get(&self.root, ordinal))
+        T::all(&self.root)
     }
 
     /// The number of records of `T` (Java's `getAllMovie().size()`).
@@ -202,7 +226,14 @@ impl<T: HollowType> View<T> {
     /// changed one type rebinds that type and the types that reference it,
     /// not the others. `self` is unchanged.
     pub fn updated(&self, next: &ReadState) -> View<T> {
-        todo!()
+        let (root, bound) =
+            bind_root::<T>(&self.model.inner, next, Some((&self.state, &self.bound)));
+        View {
+            state: next.clone(),
+            model: self.model.clone(),
+            root,
+            bound,
+        }
     }
 }
 
@@ -213,6 +244,7 @@ impl<T: HollowType> Clone for View<T> {
             state: self.state.clone(),
             model: self.model.clone(),
             root: Arc::clone(&self.root),
+            bound: Arc::clone(&self.bound),
         }
     }
 }
@@ -220,6 +252,10 @@ impl<T: HollowType> Clone for View<T> {
 impl<T: HollowType> fmt::Debug for View<T> {
     /// The model's type and the state's summary.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        f.debug_struct("View")
+            .field("type_name", &self.model.type_name())
+            .field("len", &self.len())
+            .field("state", &self.state)
+            .finish()
     }
 }

@@ -12,9 +12,6 @@
 //! are added through, the low-level [`ObjectRecord`] and type handles, and
 //! [`Mutations`].
 //!
-//! The object mapper's [`Writer::add`] and [`WriteState::register`] (the
-//! typed layer of [`crate::model`]) are declared and documented here but
-//! built by later work, and panic with `todo!()` until then.
 //!
 //! # Hollow concepts
 //!
@@ -173,6 +170,7 @@ mod compact;
 mod error;
 mod flat;
 mod hash_key;
+pub(crate) mod mapped;
 mod mutations;
 mod ordinal_map;
 mod plan;

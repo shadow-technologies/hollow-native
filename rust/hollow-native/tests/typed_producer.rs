@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! The producer and the incremental producer with a derived data model: the
+//! object mapper inside cycles and inside incremental changes, read back
+//! through typed handles by a consumer.
+
+use std::collections::{BTreeMap, HashSet};
+
+use hollow_native::consumer::Consumer;
+use hollow_native::model::Model;
+use hollow_native::producer::{InMemoryPublisher, Producer};
+
+#[path = "../examples/models/movie.rs"]
+mod movie;
+
+use movie::{Actor, Movie};
+
+fn movie(id: i64, title: &str, year: i32, cast: &[(i64, &str)]) -> Movie {
+    Movie {
+        id,
+        title: title.into(),
+        release_year: year,
+        actors: cast
+            .iter()
+            .map(|&(actor_id, name)| Actor {
+                actor_id,
+                actor_name: name.into(),
+            })
+            .collect::<HashSet<_>>(),
+    }
+}
+
+/// Every movie of the consumer's current version, by id, with its title,
+/// year and cast size, read through typed handles.
+fn titles(consumer: &Consumer, movies: &Model<Movie>) -> BTreeMap<i64, (String, i32, usize)> {
+    let bundle = consumer.current();
+    let view = movies.bind(bundle.state());
+    view.all()
+        .map(|m| {
+            (
+                m.id().expect("a movie has an id"),
+                (
+                    m.title().map(String::from).unwrap_or_default(),
+                    m.release_year().unwrap_or_default(),
+                    m.actors().map_or(0, |cast| cast.iter().count()),
+                ),
+            )
+        })
+        .collect()
+}
+
+/// A producer whose data model is a derived type adds values through the
+/// object mapper, and a later cycle's delta carries the changes.
+#[test]
+fn a_producer_adds_derived_values() {
+    let store = InMemoryPublisher::new();
+    let mut producer = Producer::builder(store.clone()).build().unwrap();
+    producer.initialize_data_model_for::<Movie>().unwrap();
+    let movies = Model::<Movie>::new().unwrap();
+
+    let first = [
+        movie(1, "The Matrix", 1999, &[(101, "Keanu Reeves")]),
+        movie(2, "Speed", 1994, &[(101, "Keanu Reeves")]),
+    ];
+    let v1 = producer
+        .run_cycle(|cycle| {
+            let mut writer = cycle.writer();
+            first.iter().try_for_each(|m| writer.add(m).map(drop))
+        })
+        .unwrap()
+        .expect("the first cycle publishes a version");
+
+    let consumer = Consumer::builder(store.clone()).build();
+    consumer.refresh_to(v1).unwrap();
+    assert_eq!(
+        titles(&consumer, &movies),
+        BTreeMap::from([
+            (1, ("The Matrix".into(), 1999, 1)),
+            (2, ("Speed".into(), 1994, 1)),
+        ])
+    );
+
+    let second = [
+        movie(
+            1,
+            "The Matrix",
+            1999,
+            &[(101, "Keanu Reeves"), (102, "Carrie-Anne Moss")],
+        ),
+        movie(3, "Point Break", 1991, &[]),
+    ];
+    let v2 = producer
+        .run_cycle(|cycle| {
+            let mut writer = cycle.writer();
+            second.iter().try_for_each(|m| writer.add(m).map(drop))
+        })
+        .unwrap()
+        .expect("a changed cycle publishes a version");
+    consumer.refresh_to(v2).unwrap();
+    assert_eq!(
+        titles(&consumer, &movies),
+        BTreeMap::from([
+            (1, ("The Matrix".into(), 1999, 2)),
+            (3, ("Point Break".into(), 1991, 0)),
+        ])
+    );
+}
+
+/// The incremental producer takes derived values as changes: add or modify,
+/// add if absent, delete by value and by key; what a change does not name
+/// is carried over.
+#[test]
+fn an_incremental_producer_takes_derived_values_as_changes() {
+    let store = InMemoryPublisher::new();
+    let mut producer = Producer::builder(store.clone())
+        .build_incremental()
+        .unwrap();
+    producer.initialize_data_model_for::<Movie>().unwrap();
+    let movies = Model::<Movie>::new().unwrap();
+
+    let v1 = producer
+        .run_cycle(|cycle| {
+            let changes = cycle.changes();
+            changes.add_or_modify(&movie(1, "The Matrix", 1999, &[(101, "Keanu Reeves")]))?;
+            changes.add_or_modify(&movie(2, "Speed", 1994, &[(101, "Keanu Reeves")]))?;
+            changes.add_or_modify(&movie(3, "Point Break", 1991, &[]))?;
+            changes.add_or_modify(&movie(4, "Constantine", 2005, &[]))
+        })
+        .unwrap()
+        .expect("the first cycle publishes a version");
+    let consumer = Consumer::builder(store.clone()).build();
+    consumer.refresh_to(v1).unwrap();
+    assert_eq!(titles(&consumer, &movies).len(), 4);
+
+    let v2 = producer
+        .run_cycle(|cycle| {
+            let changes = cycle.changes();
+            // Modified: the same key, another title and a larger cast.
+            changes.add_or_modify(&movie(
+                1,
+                "The Matrix Reloaded",
+                2003,
+                &[(101, "Keanu Reeves"), (102, "Carrie-Anne Moss")],
+            ))?;
+            // Already there: nothing changes.
+            changes.add_if_absent(&movie(2, "Not Speed", 0, &[]))?;
+            // Absent: added.
+            changes.add_if_absent(&movie(5, "John Wick", 2014, &[]))?;
+            // Deleted by value (only the key counts) and by key.
+            changes.delete(&movie(3, "", 0, &[]))?;
+            changes.delete_key("Movie", 4i64)
+        })
+        .unwrap()
+        .expect("a changed cycle publishes a version");
+    consumer.refresh_to(v2).unwrap();
+    assert_eq!(
+        titles(&consumer, &movies),
+        BTreeMap::from([
+            (1, ("The Matrix Reloaded".into(), 2003, 2)),
+            (2, ("Speed".into(), 1994, 1)),
+            (5, ("John Wick".into(), 2014, 0)),
+        ])
+    );
+}
+
+/// A change of a type the data model does not hold is refused: a mutation
+/// changes the previous state and cannot add a type.
+#[test]
+fn a_change_of_an_unregistered_type_is_refused() {
+    let store = InMemoryPublisher::new();
+    let mut producer = Producer::builder(store).build_incremental().unwrap();
+    // The actors only: `Movie` is not part of the data model.
+    producer.initialize_data_model_for::<Actor>().unwrap();
+    let result = producer.run_cycle(|cycle| {
+        cycle
+            .changes()
+            .add_or_modify(&movie(1, "The Matrix", 1999, &[]))
+    });
+    let error = result.expect_err("Movie is not registered");
+    let text = error.to_string();
+    assert!(text.contains("Movie"), "the error names the type: {text}");
+}

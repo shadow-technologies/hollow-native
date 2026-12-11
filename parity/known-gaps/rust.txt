@@ -19,4 +19,3 @@
 # commands fail cleanly for now.
 
 */consume/generated-api             not implemented yet: generated typed API
-object-mapper/produce/object-mapper not implemented yet: object mapper

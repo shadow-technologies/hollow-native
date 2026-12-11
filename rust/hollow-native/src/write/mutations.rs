@@ -2,12 +2,14 @@
 
 //! The changes of an incremental cycle, keyed by primary key.
 
+use std::any::TypeId;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::flat::FlatRecord;
 use super::hash_key::{self, PathError};
+use super::mapped::WritePlan;
 use super::record::{self, Kind};
 use super::types::TypeInfo;
 use super::{Error, Ordinal, Writer};
@@ -59,6 +61,10 @@ pub struct Mutations {
 struct MutationsInner {
     state_id: u64,
     types: HashMap<String, Arc<TypeInfo>>,
+    /// The object mapper's plans the state had built, by Rust type: what
+    /// the typed adds ([`Mutations::add_or_modify`] and its siblings) map
+    /// values with.
+    plans: Vec<(TypeId, Arc<WritePlan>)>,
     encoders: Mutex<HashMap<String, Arc<KeyEncoder>>>,
     changes: Mutex<Changes>,
 }
@@ -97,11 +103,16 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Mutations {
     /// Empty mutations of the state of id `state_id`, whose types are
     /// `types`.
-    pub(super) fn new(state_id: u64, types: HashMap<String, Arc<TypeInfo>>) -> Mutations {
+    pub(super) fn new(
+        state_id: u64,
+        types: HashMap<String, Arc<TypeInfo>>,
+        plans: Vec<(TypeId, Arc<WritePlan>)>,
+    ) -> Mutations {
         Mutations {
             inner: MutationsInner {
                 state_id,
                 types,
+                plans,
                 encoders: Mutex::default(),
                 changes: Mutex::default(),
             },
@@ -176,9 +187,9 @@ impl Mutations {
     fn put_built(
         &self,
         kind: ChangeKind,
-        build: impl FnOnce(&mut Writer<'static>) -> Result<Ordinal, Error>,
+        build: impl FnOnce(&mut Writer<'_>) -> Result<Ordinal, Error>,
     ) -> Result<(), Error> {
-        let mut writer = Writer::for_mutation(self.inner.state_id);
+        let mut writer = Writer::for_mutation(self.inner.state_id, &self.inner.plans);
         let top = build(&mut writer)?;
         let flat = writer.into_flat(top)?;
         let top_entry = &flat.entries()[flat.top()];
@@ -211,7 +222,11 @@ impl Mutations {
     ///
     /// [`Error::NoPrimaryKey`], the errors of [`Writer::add`] encoding the
     /// value, and [`Error::Value`] for a record whose key field is null
-    /// (it could not be found again).
+    /// (it could not be found again). [`Error::UnknownType`] when `T` was
+    /// not registered with the write state before these mutations were
+    /// created ([`WriteState::register`](super::WriteState::register), or
+    /// the producer's `initialize_data_model_for`): a mutation changes the
+    /// previous state and cannot add a type to the data model.
     pub fn add_or_modify<T: HollowType>(&self, value: &T) -> Result<(), Error> {
         self.put_built(ChangeKind::AddOrModify, |w| w.add(value))
     }

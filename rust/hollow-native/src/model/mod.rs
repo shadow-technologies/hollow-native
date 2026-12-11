@@ -25,11 +25,35 @@
 //! the derive, at build time; the derive is then the only implementation of
 //! the mapping, and the generated structs map back to the same schemas.
 //!
-//! **API draft.** The items of this module are declared and documented but
-//! not implemented yet: their bodies panic with `todo!()`. The derive crate
-//! is specified below and written later; the examples
-//! `derive_movie.rs` and `derive_mapped.rs` show, by hand, exactly what it
-//! expands to.
+//! The derive crate is specified below and comes with the next release;
+//! until then the examples `derive_movie.rs` and `derive_mapped.rs` show,
+//! written out by hand (`examples/models/`), exactly what it expands to, and
+//! work end to end.
+//!
+//! # What an application uses, and what the derive calls
+//!
+//! An application names the traits in `#[derive(Hollow)]` and its bounds,
+//! and uses:
+//!
+//! - [`Model`] (describe once, bind to a state), [`View`] (a model bound to
+//!   one version, a consumer attachment), and the handles the derive
+//!   generates (`MovieRef<'a>`) with [`ListRef`], [`SetRef`], [`MapRef`] and
+//!   [`EnumRef`];
+//! - the typed indexes [`PrimaryKeyIndex`], [`UniqueIndex`], [`HashIndex`];
+//! - [`SetOf`] and [`MapOf`] for collections without a total order, and
+//!   [`Error`];
+//! - [`Writer::add`](crate::write::Writer::add) and
+//!   [`WriteState::register`](crate::write::WriteState::register) on the
+//!   write side.
+//!
+//! The rest is the runtime that generated code calls, documented for the
+//! reader of an expansion: [`Describe`], [`ObjectDescribe`],
+//! [`FieldDescribe`], [`FieldOptions`] and [`ObjectOptions`] (describing);
+//! [`AddContext`], [`ObjectWriter`] and [`FieldWriter`] (adding);
+//! [`BindContext`], [`ObjectBind`], [`FieldBind`] and the bound views
+//! [`ObjectView`], [`InlineView`], [`RefView`], [`BoxedView`],
+//! [`ListView`], [`SetView`], [`MapView`] with [`RecordAt`] (reading); and
+//! the modes [`Standard`] and [`Inline`]. An application need not name them.
 //!
 //! # A first example
 //!
@@ -208,9 +232,13 @@
 //!
 //! ## Circular references
 //!
-//! Hollow has none: a type that references itself, directly or through
-//! others, is an [`Error::CircularReference`] naming the cycle (Rust allows
-//! `struct Node { next: Option<Box<Node>> }`; its mapping does not).
+//! Hollow has none, and a derived type that references itself, directly or
+//! through others (`struct Node { next: Option<Box<Node>> }`), does not
+//! compile: its bound view would contain itself (`error[E0275]: overflow
+//! evaluating the requirement <Node as HollowType>::TypeView == _`). An
+//! implementation of [`HollowType`] that is not derived and references
+//! itself is refused when it is described, with an
+//! [`Error::CircularReference`] naming the cycle.
 //!
 //! # The derive's attributes
 //!
@@ -266,7 +294,36 @@
 //! The trait system refuses, at compile time, a field type that does not
 //! implement [`Field`] in the mode its options select (`inline` on a
 //! `Vec<T>`, an unsupported type), and `key` on a type without a key form
-//! ([`KeyField`]), with a message that names the option.
+//! ([`KeyField`]), with a message that names the option:
+//!
+//! ```compile_fail,E0277
+//! # use hollow_native::model::{Field, Inline, Mode};
+//! # fn describe<F: Field<M>, M: Mode>() {}
+//! // `#[hollow(inline)] scores: Vec<i32>`:
+//! // error[E0277]: `Vec<i32>` cannot be a Hollow field in mode `Inline`
+//! //   = note: `inline` applies to strings and `Option`s of scalars; ...
+//! describe::<Vec<i32>, Inline>();
+//! ```
+//!
+//! ```compile_fail,E0277
+//! # use hollow_native::model::KeyField;
+//! # fn key<K: KeyField>() {}
+//! // `#[hollow(key)] tags: Vec<String>`:
+//! // error[E0277]: `Vec<String>` cannot be a `#[hollow(key)]` field
+//! //   = note: a key through a reference is declared with
+//! //     `#[hollow(primary_key = "field.path")]` on the struct
+//! key::<Vec<String>>();
+//! ```
+//!
+//! ```compile_fail,E0277
+//! # use hollow_native::model::{Field, Standard};
+//! # fn describe<F: Field<Standard>>() {}
+//! // `scores: Vec<Option<i32>>`, a list with null elements:
+//! // error[E0277]: `Option<i32>` does not map to a Hollow type
+//! //   = note: ... elements of lists and sets, and keys and values of
+//! //     maps, cannot be `Option`s or `u8`
+//! describe::<Vec<Option<i32>>>();
+//! ```
 //!
 //! Describing the model ([`Model::new`], the first add of the type)
 //! refuses, with an [`Error`]: `type_name` on an inline field,
@@ -291,26 +348,43 @@
 //! - the key type of a primary key is built from `<F as KeyField>::Key<'k>`
 //!   of the key fields.
 //!
-//! For a struct, the derive generates `impl HollowType`, `impl Field` (a
-//! non-null reference), `impl PrimaryKey` when its key is made of `key`
-//! fields, and the handle struct with one getter per field and
+//! For a struct, the derive generates `impl HollowType` (with
+//! [`all`](HollowType::all), which hands out handles whose records are
+//! located), `impl Field` (a non-null reference), `impl PrimaryKey` when its
+//! key is made of `key` fields, and the handle struct (the bound view and a
+//! [`RecordAt`]) with one `#[inline(always)]` getter per field and
 //! `read_owned`; for an enum, `impl HollowType`, `impl Field`,
 //! `impl HollowEnum` and `impl KeyField`. Generated code calls only the
 //! items of this module; the examples `derive_movie.rs` and
 //! `derive_mapped.rs` are the expansion, written out by hand.
 //!
+//! The expansion is hygienic: inside the `const _: () = { ... };` block
+//! that holds the implementations, it imports nothing but this module as
+//! `__model`, and names `Result`, `Option`, `Cow` and `Default` by their
+//! full paths, so that a model module with its own `Result` alias, or types
+//! named `Inline` or `Ordinal`, compiles. The field types are the user's
+//! tokens, resolved where the struct is.
+//!
 //! # Typed reads
 //!
 //! A [`View`] binds a type, and every type it references, to one
-//! [`ReadState`](crate::read::ReadState) once: it finds each type state and resolves each field's
-//! position and type ([`Column`](crate::read::Column)s). A handle is then an
-//! ordinal and a reference to its type's bound view (two words, `Copy`), a
-//! field read is a column read (no lookup, no allocation, no type check), a
-//! reference field returns the referenced type's handle, and collections
-//! iterate typed values. A type the state does not hold binds to nothing and
-//! reads as having no records; a field it does not hold, or holds with
-//! another type, reads as null: Java's missing-type behaviour. Binding never
-//! fails.
+//! [`ReadState`](crate::read::ReadState) once: it finds each type state and
+//! resolves each field's position and type. A handle is then a reference to
+//! its type's bound view and where its record is ([`RecordAt`], `Copy`,
+//! four words for a struct): the record located by the iteration that
+//! handed it out ([`View::all`]), so that each getter is one by-position
+//! read with no lookup, no allocation and no type check; or, for a handle
+//! a reference field returned, the referenced ordinal, located when a
+//! getter reads it, so that following a reference to read only its ordinal
+//! costs nothing more. Collections iterate typed values. A type the state
+//! does not hold binds to nothing and reads as having no records; a field
+//! it does not hold, or holds with another type, reads as null: Java's
+//! missing-type behaviour. Binding never fails.
+//!
+//! Measured on the parity suite's performance dataset (40,000 records of
+//! its catalog model), reading every field of every record through
+//! handles costs no more than reading them by position (see the driver's
+//! `bench --workload read-all-typed`).
 //!
 //! | Rust field type | Its getter returns |
 //! | --- | --- |
@@ -356,19 +430,9 @@
 //! | `HollowList`, `HollowSet`, `HollowMap` | generated list, set and map types | [`ListRef`], [`SetRef`], [`MapRef`] |
 //! | `MoviePrimaryKeyIndex`, `UniqueKeyIndex`, `HashIndex` | `NewMoviePrimaryKeyIndex`, ... | [`PrimaryKeyIndex`], [`UniqueIndex`], [`HashIndex`] |
 
-// The bodies of this module are `todo!()` until the typed layer is built:
-// parameters and private fields are unused until then. This allowance goes
-// away when the bodies arrive.
-#![allow(
-    unused_variables,
-    dead_code,
-    clippy::needless_pass_by_value,
-    clippy::new_without_default
-)]
-
 use std::borrow::Cow;
 
-use crate::read::{HollowStr, Key, Ordinal, OrdinalSet};
+use crate::read::{HollowStr, Key, ObjectRecord, Ordinal, OrdinalSet};
 use crate::write;
 
 mod add;
@@ -382,9 +446,11 @@ mod view;
 
 pub use add::{AddContext, FieldWriter, ObjectWriter};
 pub use bind::{
-    BindContext, BoxedView, FieldBind, ListView, MapView, ObjectBind, ObjectView, RefView, SetView,
+    BindContext, BoxedView, FieldBind, InlineView, ListView, MapView, ObjectBind, ObjectView,
+    RecordAt, RefView, SetView,
 };
 pub use describe::{Describe, FieldDescribe, FieldOptions, ObjectDescribe, ObjectOptions};
+pub(crate) use describe::{Described, Shape};
 pub use error::Error;
 pub use handles::{EnumRef, ListRef, MapRef, SetRef};
 pub use index::{HashIndex, PrimaryKeyIndex, UniqueIndex};
@@ -457,11 +523,22 @@ pub trait HollowType: Sized + 'static {
     /// the state does not hold the type.
     fn populated_ordinals(view: &Self::TypeView) -> Option<&OrdinalSet>;
 
-    /// Reads the record at `ordinal`. For a struct, the handle (always
-    /// `Some`: its getters read `None` when `ordinal` holds no record); for
-    /// a one-field type such as `String`, the value, `None` when it is null
-    /// or `ordinal` holds no record.
+    /// Reads the record at `ordinal`. For a struct or a collection, the
+    /// handle, which reads nothing yet: always `Some` when the state holds
+    /// the type, and read as absent (getters `None`, collections empty) when
+    /// `ordinal` holds no record. For a one-field type such as `String`, the
+    /// value, `None` when it is null or `ordinal` holds no record.
     fn get(view: &Self::TypeView, ordinal: Ordinal) -> Option<Self::Value<'_>>;
+
+    /// Every record of the type, in ascending ordinal order: what
+    /// [`View::all`] iterates. The default reads each populated ordinal
+    /// with [`get`](HollowType::get); structs and collections override it to
+    /// hand out handles whose records are located as the state's records
+    /// are iterated, so that their reads locate nothing again.
+    fn all(view: &Self::TypeView) -> impl Iterator<Item = Self::Value<'_>> + '_ {
+        bind::maybe(Self::populated_ordinals(view).map(OrdinalSet::iter))
+            .filter_map(move |ordinal| Self::get(view, ordinal))
+    }
 
     /// Deserialises a record into an owned value (Java's
     /// `HollowObjectMapper.readHollowRecord`): allocates what the value
@@ -522,10 +599,11 @@ pub trait Field<M: Mode = Standard>: Sized {
     /// Binds the field to the read state of the object type that holds it.
     fn bind(cx: &mut FieldBind<'_>) -> Self::View;
 
-    /// Reads the field of the record at `ordinal`: `None` when it is null,
-    /// when the record or the field is not in the state, or when the
-    /// referenced record cannot be read.
-    fn get(view: &Self::View, ordinal: Ordinal) -> Option<Self::Value<'_>>;
+    /// Reads the field of `record`, a record of the object type that holds
+    /// it, located once by the handle's getter
+    /// ([`ObjectView::record`]): `None` when the field is null or not in
+    /// the state, or when the referenced record cannot be read.
+    fn get<'a>(view: &'a Self::View, record: ObjectRecord<'a>) -> Option<Self::Value<'a>>;
 
     /// Converts what [`get`](Field::get) read back to the field's Rust type:
     /// `None` is `Ok(None)` for an `Option` and [`Error::Null`] otherwise.

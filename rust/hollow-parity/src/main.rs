@@ -16,6 +16,7 @@ mod incremental;
 mod ingest;
 mod input;
 mod json;
+mod mapped;
 mod produce;
 mod queries;
 mod query;
@@ -43,7 +44,7 @@ fn main() -> ExitCode {
         Some("dump") => dump::run(&args),
         Some("query") => query::run(&args),
         Some("produce") => produce::run(&args),
-        Some("produce-mapped") => Err("produce-mapped is not implemented yet".into()),
+        Some("produce-mapped") => mapped::run(&args),
         _ => {
             eprintln!("usage: hollow-parity <produce|produce-mapped|dump|query|bench> ...");
             return ExitCode::from(2);

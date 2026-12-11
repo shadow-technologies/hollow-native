@@ -3,18 +3,20 @@
 //! The write state: types, records of this cycle and the previous one,
 //! header tags, configuration and the cycle-level operations.
 
+use std::any::TypeId;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::hash::{BuildHasher, Hasher};
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use super::blob::{self, BlobKind, TypeJob};
 use super::compact;
 use super::flat::{self, FlatRecord};
 use super::hash_key::KeyHasher;
+use super::mapped::WritePlan;
 use super::mutations::{Change, ChangeKind, KeyEncoder};
 use super::ordinal_map::Full;
 use super::plan::{Plan, TypeKind, shards_for};
@@ -22,7 +24,7 @@ use super::traverse::{self, Graph, ReadGraph, WriteGraph};
 use super::types::{TypeInfo, TypeState, TypeTable};
 use super::{Error, ListType, MapType, Mutations, ObjectType, Ordinal, SetType, Writer, restore};
 use crate::blob::BlobHeader;
-use crate::model::HollowType;
+use crate::model::{HollowType, Model};
 use crate::packed::bitset::BitSet;
 use crate::read::ReadState;
 use crate::schema::{Schema, SchemaKind};
@@ -118,6 +120,10 @@ pub(super) struct StateInner {
     /// The most threads writing a blob uses; 0 for the available
     /// parallelism.
     threads: usize,
+    /// The object mapper's plans, by Rust type: each built once, under the
+    /// lock, by the first add or registration of its type. Writers keep
+    /// their own copies of the ones they use.
+    plans: Mutex<Vec<(TypeId, Arc<WritePlan>)>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -218,6 +224,27 @@ impl StateInner {
         );
         registry.insert(name, index);
         Ok(())
+    }
+
+    /// The object mapper's plan of `T`: the one built before, or `T`'s
+    /// model described, its types registered with their pinned shard
+    /// counts, and their handles resolved, now. Two threads adding the
+    /// first `T` at once wait on the lock, and the second finds the plan
+    /// the first built.
+    pub(super) fn mapped_plan<T: HollowType>(&self) -> Result<Arc<WritePlan>, Error> {
+        let id = TypeId::of::<T>();
+        let mut plans = lock(&self.plans);
+        if let Some((_, plan)) = plans.iter().find(|(t, _)| *t == id) {
+            return Ok(Arc::clone(plan));
+        }
+        let model = Model::<T>::new()?;
+        let plan = Arc::new(WritePlan::new(
+            model.described(),
+            |schema, shards| self.register(schema, shards),
+            |name, kind| self.handle(name, kind),
+        )?);
+        plans.push((id, Arc::clone(&plan)));
+        Ok(plan)
     }
 
     fn threads(&self) -> usize {
@@ -334,6 +361,7 @@ impl WriteState {
                 resharding: false,
                 closed: false,
                 threads: 0,
+                plans: Mutex::new(Vec::new()),
             },
         }
     }
@@ -444,9 +472,8 @@ impl WriteState {
     /// [`Error::Mapping`] when the type's mapping is not valid, and the
     /// errors of [`add_type_with_shards`](WriteState::add_type_with_shards)
     /// when it conflicts with registered types.
-    #[allow(unused_variables, reason = "implemented with the typed layer")]
     pub fn register<T: HollowType>(&self) -> Result<(), Error> {
-        todo!()
+        self.inner.mapped_plan::<T>().map(drop)
     }
 
     /// The registered schemas, in registration order (Java's
@@ -551,7 +578,7 @@ impl WriteState {
             .iter(inner.len())
             .map(|t| (t.name().to_owned(), t.info.clone()))
             .collect();
-        Mutations::new(inner.id, types)
+        Mutations::new(inner.id, types, lock(&inner.plans).clone())
     }
 
     /// The number of records of `type_name` in this cycle so far, `None`

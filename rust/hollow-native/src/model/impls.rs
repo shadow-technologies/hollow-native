@@ -7,27 +7,35 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasher, Hash};
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use super::{
     AddContext, BindContext, BoxedView, Describe, Error, Field, FieldBind, FieldDescribe,
-    FieldWriter, HollowType, Inline, KeyField, ListRef, ListView, MapOf, MapRef, MapView, Mode,
-    RefView, SetOf, SetRef, SetView, Standard,
+    FieldWriter, HollowType, Inline, InlineView, KeyField, ListRef, ListView, MapOf, MapRef,
+    MapView, Mode, RefView, SetOf, SetRef, SetView, Standard,
 };
-use crate::read::{Column, HollowStr, Ordinal, OrdinalSet};
+use crate::read::{HollowStr, ObjectRecord, Ordinal, OrdinalSet};
 use crate::schema::FieldType;
 use crate::write;
+
+/// The error of a stored value that does not fit the Rust type.
+fn out_of_range(value: impl Into<i64>) -> Error {
+    Error::OutOfRange {
+        value: value.into(),
+    }
+}
 
 // -------------------------------------------------------------------- //
 // Scalars
 
 /// Implements, for each scalar type: `HollowType` (its boxed type, `$boxed
-/// { $field value; }`, read as the column type `$col`), `Field` and
-/// `Field<Inline>` (an inline field), `Field<Inline>` for its `Option` (a
-/// nullable inline field; `Field` for the `Option` is the blanket nullable
-/// reference), and `KeyField`.
+/// { $field value; }`, read as the column type `$col`), `Field<Inline>` for
+/// its `Option` (a nullable inline field; `Field` for the `Option` is the
+/// blanket nullable reference), and, through `inline_scalar!`, `Field` and
+/// `Field<Inline>` (an inline field) and `KeyField`.
 macro_rules! scalars {
-    ($($ty:ty => $boxed:literal, $field:expr, $col:ty;)*) => {$(
+    ($($ty:ty => $boxed:literal, $field:expr, $col:ty, $key:ty,
+        write |$out:ident, $v:ident| $write:expr, read |$r:ident| $read:expr;)*) => {$(
         impl HollowType for $ty {
             type TypeView = BoxedView<$col>;
             type Value<'a> = $col;
@@ -54,8 +62,13 @@ macro_rules! scalars {
                 view.populated_ordinals()
             }
 
+            #[inline]
             fn get(view: &BoxedView<$col>, ordinal: Ordinal) -> Option<$col> {
                 view.get(ordinal)
+            }
+
+            fn all(view: &BoxedView<$col>) -> impl Iterator<Item = $col> + '_ {
+                view.values()
             }
 
             fn read_owned(value: $col) -> Result<$ty, Error> {
@@ -63,10 +76,10 @@ macro_rules! scalars {
             }
         }
 
-        inline_scalar!($ty, $field, $col);
+        inline_scalar!($ty, $field, $col, $key, write |$out, $v| $write, read |$r| $read);
 
         impl Field<Inline> for Option<$ty> {
-            type View = Option<Column<$col>>;
+            type View = InlineView<$col>;
             type Value<'a> = $col;
 
             fn describe(cx: &mut FieldDescribe<'_>) -> Result<(), Error> {
@@ -83,12 +96,13 @@ macro_rules! scalars {
                 }
             }
 
-            fn bind(cx: &mut FieldBind<'_>) -> Option<Column<$col>> {
+            fn bind(cx: &mut FieldBind<'_>) -> InlineView<$col> {
                 cx.inline()
             }
 
-            fn get(view: &Option<Column<$col>>, ordinal: Ordinal) -> Option<$col> {
-                view.as_ref()?.get(ordinal)
+            #[inline]
+            fn get<'a>(view: &'a InlineView<$col>, record: ObjectRecord<'a>) -> Option<$col> {
+                view.get(record)
             }
 
             fn read_owned(value: Option<$col>) -> Result<Option<$ty>, Error> {
@@ -99,54 +113,61 @@ macro_rules! scalars {
 }
 
 /// Implements `Field`, `Field<Inline>` and `KeyField` for a scalar stored
-/// inline, read as the column type `$col`.
+/// inline, read as the column type `$col`: `$write` stores `$v` through
+/// `$out`, `$read` converts the stored `$r` back, with a range check for
+/// the types narrower than their field.
 macro_rules! inline_scalar {
-    ($ty:ty, $field:expr, $col:ty) => {
+    ($ty:ty, $field:expr, $col:ty, $key:ty,
+        write |$out:ident, $v:ident| $write:expr, read |$r:ident| $read:expr) => {
         impl Field for $ty {
-            type View = Option<Column<$col>>;
+            type View = InlineView<$col>;
             type Value<'a> = $col;
 
             fn describe(cx: &mut FieldDescribe<'_>) -> Result<(), Error> {
                 cx.inline($field)
             }
 
+            #[inline]
             fn write(&self, out: &mut FieldWriter<'_, '_>) -> Result<(), write::Error> {
-                todo!()
+                let ($out, $v) = (out, *self);
+                $write
             }
 
-            fn bind(cx: &mut FieldBind<'_>) -> Option<Column<$col>> {
+            fn bind(cx: &mut FieldBind<'_>) -> InlineView<$col> {
                 cx.inline()
             }
 
-            fn get(view: &Option<Column<$col>>, ordinal: Ordinal) -> Option<$col> {
-                view.as_ref()?.get(ordinal)
+            #[inline]
+            fn get<'a>(view: &'a InlineView<$col>, record: ObjectRecord<'a>) -> Option<$col> {
+                view.get(record)
             }
 
-            /// Converts the stored value, with a range check for the types
-            /// narrower than their field.
             fn read_owned(value: Option<$col>) -> Result<$ty, Error> {
-                todo!()
+                let $r = value.ok_or(Error::Null)?;
+                $read
             }
         }
 
         impl Field<Inline> for $ty {
-            type View = Option<Column<$col>>;
+            type View = InlineView<$col>;
             type Value<'a> = $col;
 
             fn describe(cx: &mut FieldDescribe<'_>) -> Result<(), Error> {
                 <$ty as Field>::describe(cx)
             }
 
+            #[inline]
             fn write(&self, out: &mut FieldWriter<'_, '_>) -> Result<(), write::Error> {
                 <$ty as Field>::write(self, out)
             }
 
-            fn bind(cx: &mut FieldBind<'_>) -> Option<Column<$col>> {
+            fn bind(cx: &mut FieldBind<'_>) -> InlineView<$col> {
                 <$ty as Field>::bind(cx)
             }
 
-            fn get(view: &Option<Column<$col>>, ordinal: Ordinal) -> Option<$col> {
-                <$ty as Field>::get(view, ordinal)
+            #[inline]
+            fn get<'a>(view: &'a InlineView<$col>, record: ObjectRecord<'a>) -> Option<$col> {
+                view.get(record)
             }
 
             fn read_owned(value: Option<$col>) -> Result<$ty, Error> {
@@ -155,28 +176,50 @@ macro_rules! inline_scalar {
         }
 
         impl KeyField for $ty {
-            type Key<'k> = $col;
+            type Key<'k> = $key;
         }
     };
 }
 
 scalars! {
-    bool => "Boolean", FieldType::Boolean, bool;
-    i8 => "Byte", FieldType::Int, i32;
-    i16 => "Short", FieldType::Int, i32;
-    i32 => "Integer", FieldType::Int, i32;
-    u16 => "Character", FieldType::Int, i32;
-    i64 => "Long", FieldType::Long, i64;
-    u32 => "Long", FieldType::Long, i64;
-    u64 => "Long", FieldType::Long, i64;
-    f32 => "Float", FieldType::Float, f32;
-    f64 => "Double", FieldType::Double, f64;
+    bool => "Boolean", FieldType::Boolean, bool, bool,
+        write |out, v| { out.set_bool(v); Ok(()) }, read |r| Ok(r);
+    i8 => "Byte", FieldType::Int, i32, i32,
+        write |out, v| out.set_int(i32::from(v)), read |r| i8::try_from(r).map_err(|_| out_of_range(r));
+    i16 => "Short", FieldType::Int, i32, i32,
+        write |out, v| out.set_int(i32::from(v)), read |r| i16::try_from(r).map_err(|_| out_of_range(r));
+    i32 => "Integer", FieldType::Int, i32, i32,
+        write |out, v| out.set_int(v), read |r| Ok(r);
+    u16 => "Character", FieldType::Int, i32, i32,
+        write |out, v| out.set_int(i32::from(v)), read |r| u16::try_from(r).map_err(|_| out_of_range(r));
+    i64 => "Long", FieldType::Long, i64, i64,
+        write |out, v| out.set_long(v), read |r| Ok(r);
+    u32 => "Long", FieldType::Long, i64, i64,
+        write |out, v| out.set_long(i64::from(v)), read |r| u32::try_from(r).map_err(|_| out_of_range(r));
+    u64 => "Long", FieldType::Long, i64, i64,
+        write |out, v| match i64::try_from(v) {
+            Ok(v) => out.set_long(v),
+            Err(_) => Err(out.refuse("a u64 above i64::MAX does not fit a long")),
+        },
+        read |r| u64::try_from(r).map_err(|_| out_of_range(r));
+    f32 => "Float", FieldType::Float, f32, f32,
+        write |out, v| { out.set_float(v); Ok(()) }, read |r| Ok(r);
+    f64 => "Double", FieldType::Double, f64, f64,
+        write |out, v| { out.set_double(v); Ok(()) }, read |r| Ok(r);
 }
 
 // `u8` is an inline `int` field, and its `Option` a reference to `Integer`,
 // as Go maps `uint8`; it is not a `HollowType`, so that `Vec<u8>` is
 // `bytes` and not a list of `Integer`.
-inline_scalar!(u8, FieldType::Int, i32);
+inline_scalar!(
+    u8,
+    FieldType::Int,
+    i32,
+    i32,
+    write | out,
+    v | out.set_int(i32::from(v)),
+    read | r | u8::try_from(r).map_err(|_| out_of_range(r))
+);
 
 impl Field for Option<u8> {
     type View = RefView<BoxedView<i32>>;
@@ -200,9 +243,9 @@ impl Field for Option<u8> {
         cx.reference::<i32>()
     }
 
-    fn get(view: &RefView<BoxedView<i32>>, ordinal: Ordinal) -> Option<i32> {
-        let (target, referenced) = view.follow(ordinal)?;
-        target.get(referenced)
+    #[inline]
+    fn get<'a>(view: &'a RefView<BoxedView<i32>>, record: ObjectRecord<'a>) -> Option<i32> {
+        view.get::<i32>(record)
     }
 
     fn read_owned(value: Option<i32>) -> Result<Option<u8>, Error> {
@@ -213,7 +256,7 @@ impl Field for Option<u8> {
 }
 
 impl Field<Inline> for Option<u8> {
-    type View = Option<Column<i32>>;
+    type View = InlineView<i32>;
     type Value<'a> = i32;
 
     fn describe(cx: &mut FieldDescribe<'_>) -> Result<(), Error> {
@@ -230,12 +273,13 @@ impl Field<Inline> for Option<u8> {
         }
     }
 
-    fn bind(cx: &mut FieldBind<'_>) -> Option<Column<i32>> {
+    fn bind(cx: &mut FieldBind<'_>) -> InlineView<i32> {
         cx.inline()
     }
 
-    fn get(view: &Option<Column<i32>>, ordinal: Ordinal) -> Option<i32> {
-        view.as_ref()?.get(ordinal)
+    #[inline]
+    fn get<'a>(view: &'a InlineView<i32>, record: ObjectRecord<'a>) -> Option<i32> {
+        view.get(record)
     }
 
     fn read_owned(value: Option<i32>) -> Result<Option<u8>, Error> {
@@ -274,8 +318,13 @@ impl HollowType for String {
         view.populated_ordinals()
     }
 
+    #[inline]
     fn get(view: &BoxedView<str>, ordinal: Ordinal) -> Option<HollowStr<'_>> {
         view.get(ordinal)
+    }
+
+    fn all(view: &BoxedView<str>) -> impl Iterator<Item = HollowStr<'_>> + '_ {
+        view.values()
     }
 
     /// Decodes the text; unpaired surrogates become U+FFFD (see
@@ -302,9 +351,12 @@ impl Field for String {
         cx.reference::<String>()
     }
 
-    fn get(view: &RefView<BoxedView<str>>, ordinal: Ordinal) -> Option<HollowStr<'_>> {
-        let (target, referenced) = view.follow(ordinal)?;
-        target.get(referenced)
+    #[inline]
+    fn get<'a>(
+        view: &'a RefView<BoxedView<str>>,
+        record: ObjectRecord<'a>,
+    ) -> Option<HollowStr<'a>> {
+        view.get::<String>(record)
     }
 
     fn read_owned(value: Option<HollowStr<'_>>) -> Result<String, Error> {
@@ -314,7 +366,7 @@ impl Field for String {
 
 /// `#[hollow(inline)]` on a `String`: a `string` field.
 impl Field<Inline> for String {
-    type View = Option<Column<str>>;
+    type View = InlineView<str>;
     type Value<'a> = HollowStr<'a>;
 
     fn describe(cx: &mut FieldDescribe<'_>) -> Result<(), Error> {
@@ -326,12 +378,13 @@ impl Field<Inline> for String {
         Ok(())
     }
 
-    fn bind(cx: &mut FieldBind<'_>) -> Option<Column<str>> {
+    fn bind(cx: &mut FieldBind<'_>) -> InlineView<str> {
         cx.inline()
     }
 
-    fn get(view: &Option<Column<str>>, ordinal: Ordinal) -> Option<HollowStr<'_>> {
-        view.as_ref()?.get(ordinal)
+    #[inline]
+    fn get<'a>(view: &'a InlineView<str>, record: ObjectRecord<'a>) -> Option<HollowStr<'a>> {
+        view.get(record)
     }
 
     fn read_owned(value: Option<HollowStr<'_>>) -> Result<String, Error> {
@@ -341,7 +394,7 @@ impl Field<Inline> for String {
 
 /// `#[hollow(inline)]` on an `Option<String>`: a nullable `string` field.
 impl Field<Inline> for Option<String> {
-    type View = Option<Column<str>>;
+    type View = InlineView<str>;
     type Value<'a> = HollowStr<'a>;
 
     fn describe(cx: &mut FieldDescribe<'_>) -> Result<(), Error> {
@@ -356,12 +409,13 @@ impl Field<Inline> for Option<String> {
         Ok(())
     }
 
-    fn bind(cx: &mut FieldBind<'_>) -> Option<Column<str>> {
+    fn bind(cx: &mut FieldBind<'_>) -> InlineView<str> {
         cx.inline()
     }
 
-    fn get(view: &Option<Column<str>>, ordinal: Ordinal) -> Option<HollowStr<'_>> {
-        view.as_ref()?.get(ordinal)
+    #[inline]
+    fn get<'a>(view: &'a InlineView<str>, record: ObjectRecord<'a>) -> Option<HollowStr<'a>> {
+        view.get(record)
     }
 
     fn read_owned(value: Option<HollowStr<'_>>) -> Result<Option<String>, Error> {
@@ -377,7 +431,7 @@ impl KeyField for String {
 macro_rules! bytes_field {
     ($($mode:ty),*) => {$(
         impl Field<$mode> for Vec<u8> {
-            type View = Option<Column<[u8]>>;
+            type View = InlineView<[u8]>;
             type Value<'a> = &'a [u8];
 
             fn describe(cx: &mut FieldDescribe<'_>) -> Result<(), Error> {
@@ -389,12 +443,13 @@ macro_rules! bytes_field {
                 Ok(())
             }
 
-            fn bind(cx: &mut FieldBind<'_>) -> Option<Column<[u8]>> {
+            fn bind(cx: &mut FieldBind<'_>) -> InlineView<[u8]> {
                 cx.inline()
             }
 
-            fn get(view: &Option<Column<[u8]>>, ordinal: Ordinal) -> Option<&[u8]> {
-                view.as_ref()?.get(ordinal)
+            #[inline]
+            fn get<'a>(view: &'a InlineView<[u8]>, record: ObjectRecord<'a>) -> Option<&'a [u8]> {
+                view.get(record)
             }
 
             fn read_owned(value: Option<&[u8]>) -> Result<Vec<u8>, Error> {
@@ -403,7 +458,7 @@ macro_rules! bytes_field {
         }
 
         impl Field<$mode> for Option<Vec<u8>> {
-            type View = Option<Column<[u8]>>;
+            type View = InlineView<[u8]>;
             type Value<'a> = &'a [u8];
 
             fn describe(cx: &mut FieldDescribe<'_>) -> Result<(), Error> {
@@ -418,12 +473,13 @@ macro_rules! bytes_field {
                 Ok(())
             }
 
-            fn bind(cx: &mut FieldBind<'_>) -> Option<Column<[u8]>> {
+            fn bind(cx: &mut FieldBind<'_>) -> InlineView<[u8]> {
                 cx.inline()
             }
 
-            fn get(view: &Option<Column<[u8]>>, ordinal: Ordinal) -> Option<&[u8]> {
-                view.as_ref()?.get(ordinal)
+            #[inline]
+            fn get<'a>(view: &'a InlineView<[u8]>, record: ObjectRecord<'a>) -> Option<&'a [u8]> {
+                view.get(record)
             }
 
             fn read_owned(value: Option<&[u8]>) -> Result<Option<Vec<u8>>, Error> {
@@ -442,6 +498,33 @@ impl KeyField for Vec<u8> {
 // -------------------------------------------------------------------- //
 // Dates
 
+/// The milliseconds since the epoch of `time`, or why a `Date` cannot hold
+/// it.
+fn millis_of(time: SystemTime) -> Result<i64, &'static str> {
+    const SUB_MILLIS: &str = "a SystemTime with a part below the millisecond does not fit a Date, which holds milliseconds";
+    const RANGE: &str = "a SystemTime beyond i64 milliseconds from the epoch does not fit a Date";
+    let (duration, before) = match time.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(after) => (after, false),
+        Err(before) => (before.duration(), true),
+    };
+    if duration.subsec_nanos() % 1_000_000 != 0 {
+        return Err(SUB_MILLIS);
+    }
+    let millis = i64::try_from(duration.as_millis()).map_err(|_| RANGE)?;
+    Ok(if before { -millis } else { millis })
+}
+
+/// The time `millis` milliseconds from the epoch, `None` beyond
+/// `SystemTime`'s range.
+fn time_of(millis: i64) -> Option<SystemTime> {
+    let duration = Duration::from_millis(millis.unsigned_abs());
+    if millis >= 0 {
+        SystemTime::UNIX_EPOCH.checked_add(duration)
+    } else {
+        SystemTime::UNIX_EPOCH.checked_sub(duration)
+    }
+}
+
 /// Java's `Date`: a reference to `Date { long value; }`, in milliseconds
 /// since the epoch. A time with a part below the millisecond, or beyond
 /// `i64` milliseconds, is refused when added.
@@ -458,7 +541,13 @@ impl HollowType for SystemTime {
     }
 
     fn add(&self, cx: &mut AddContext<'_, '_>) -> Result<Ordinal, write::Error> {
-        todo!()
+        let mut record = cx.object()?;
+        {
+            let mut value = record.field(0);
+            let millis = millis_of(*self).map_err(|reason| value.refuse(reason))?;
+            value.set_long(millis)?;
+        }
+        record.add()
     }
 
     fn bind(cx: &mut BindContext<'_>) -> BoxedView<i64> {
@@ -470,8 +559,9 @@ impl HollowType for SystemTime {
     }
 
     /// The time, `None` when it is null or beyond `SystemTime`'s range.
+    #[inline]
     fn get(view: &BoxedView<i64>, ordinal: Ordinal) -> Option<SystemTime> {
-        todo!()
+        time_of(view.get(ordinal)?)
     }
 
     fn read_owned(value: SystemTime) -> Result<SystemTime, Error> {
@@ -495,9 +585,9 @@ impl Field for SystemTime {
         cx.reference::<SystemTime>()
     }
 
-    fn get(view: &RefView<BoxedView<i64>>, ordinal: Ordinal) -> Option<SystemTime> {
-        let (target, referenced) = view.follow(ordinal)?;
-        <SystemTime as HollowType>::get(target, referenced)
+    #[inline]
+    fn get<'a>(view: &'a RefView<BoxedView<i64>>, record: ObjectRecord<'a>) -> Option<SystemTime> {
+        view.get::<SystemTime>(record)
     }
 
     fn read_owned(value: Option<SystemTime>) -> Result<SystemTime, Error> {
@@ -537,9 +627,9 @@ impl<T: HollowType> Field for Option<T> {
         cx.reference::<T>()
     }
 
-    fn get(view: &RefView<T::TypeView>, ordinal: Ordinal) -> Option<T::Value<'_>> {
-        let (target, referenced) = view.follow(ordinal)?;
-        T::get(target, referenced)
+    #[inline]
+    fn get<'a>(view: &'a RefView<T::TypeView>, record: ObjectRecord<'a>) -> Option<T::Value<'a>> {
+        view.get::<T>(record)
     }
 
     fn read_owned(value: Option<T::Value<'_>>) -> Result<Option<T>, Error> {
@@ -579,8 +669,13 @@ macro_rules! transparent {
                 T::populated_ordinals(view)
             }
 
+            #[inline]
             fn get(view: &T::TypeView, ordinal: Ordinal) -> Option<T::Value<'_>> {
                 T::get(view, ordinal)
+            }
+
+            fn all(view: &T::TypeView) -> impl Iterator<Item = T::Value<'_>> + '_ {
+                T::all(view)
             }
 
             fn read_owned(value: T::Value<'_>) -> Result<$ptr<T>, Error> {
@@ -604,8 +699,9 @@ macro_rules! transparent {
                 T::bind(cx)
             }
 
-            fn get(view: &T::View, ordinal: Ordinal) -> Option<T::Value<'_>> {
-                T::get(view, ordinal)
+            #[inline]
+            fn get<'a>(view: &'a T::View, record: ObjectRecord<'a>) -> Option<T::Value<'a>> {
+                T::get(view, record)
             }
 
             fn read_owned(value: Option<T::Value<'_>>) -> Result<$ptr<T>, Error> {
@@ -644,9 +740,9 @@ macro_rules! referenced_collection {
                 cx.reference::<$ty>()
             }
 
-            fn get(view: &Self::View, ordinal: Ordinal) -> Option<Self::Value<'_>> {
-                let (target, referenced) = view.follow(ordinal)?;
-                <$ty as HollowType>::get(target, referenced)
+            #[inline]
+            fn get<'a>(view: &'a Self::View, record: ObjectRecord<'a>) -> Option<Self::Value<'a>> {
+                view.get::<$ty>(record)
             }
 
             fn read_owned(value: Option<Self::Value<'_>>) -> Result<$ty, Error> {
@@ -681,8 +777,13 @@ impl<T: HollowType> HollowType for Vec<T> {
         view.populated_ordinals()
     }
 
+    #[inline]
     fn get(view: &ListView<T>, ordinal: Ordinal) -> Option<ListRef<'_, T>> {
         view.get(ordinal)
+    }
+
+    fn all(view: &ListView<T>) -> impl Iterator<Item = ListRef<'_, T>> + '_ {
+        view.all()
     }
 
     fn read_owned(value: ListRef<'_, T>) -> Result<Vec<T>, Error> {
@@ -710,11 +811,9 @@ where
         cx.set::<T>()
     }
 
-    /// Sorts the elements, then adds them.
+    /// Sorts the elements (in a buffer the writer keeps), then adds them.
     fn add(&self, cx: &mut AddContext<'_, '_>) -> Result<Ordinal, write::Error> {
-        let mut sorted: Vec<&T> = self.iter().collect();
-        sorted.sort_unstable();
-        cx.set(sorted)
+        cx.set_sorted(self.iter())
     }
 
     fn bind(cx: &mut BindContext<'_>) -> SetView<T> {
@@ -725,8 +824,13 @@ where
         view.populated_ordinals()
     }
 
+    #[inline]
     fn get(view: &SetView<T>, ordinal: Ordinal) -> Option<SetRef<'_, T>> {
         view.get(ordinal)
+    }
+
+    fn all(view: &SetView<T>) -> impl Iterator<Item = SetRef<'_, T>> + '_ {
+        view.all()
     }
 
     fn read_owned(value: SetRef<'_, T>) -> Result<HashSet<T, S>, Error> {
@@ -761,8 +865,13 @@ impl<T: HollowType + Ord> HollowType for BTreeSet<T> {
         view.populated_ordinals()
     }
 
+    #[inline]
     fn get(view: &SetView<T>, ordinal: Ordinal) -> Option<SetRef<'_, T>> {
         view.get(ordinal)
+    }
+
+    fn all(view: &SetView<T>) -> impl Iterator<Item = SetRef<'_, T>> + '_ {
+        view.all()
     }
 
     fn read_owned(value: SetRef<'_, T>) -> Result<BTreeSet<T>, Error> {
@@ -791,11 +900,10 @@ where
         cx.map::<K, V>()
     }
 
-    /// Sorts the entries by key, then adds them.
+    /// Sorts the entries by key (in a buffer the writer keeps), then adds
+    /// them.
     fn add(&self, cx: &mut AddContext<'_, '_>) -> Result<Ordinal, write::Error> {
-        let mut sorted: Vec<(&K, &V)> = self.iter().collect();
-        sorted.sort_unstable_by(|a, b| a.0.cmp(b.0));
-        cx.map(sorted)
+        cx.map_sorted(self.iter())
     }
 
     fn bind(cx: &mut BindContext<'_>) -> MapView<K, V> {
@@ -806,8 +914,13 @@ where
         view.populated_ordinals()
     }
 
+    #[inline]
     fn get(view: &MapView<K, V>, ordinal: Ordinal) -> Option<MapRef<'_, K, V>> {
         view.get(ordinal)
+    }
+
+    fn all(view: &MapView<K, V>) -> impl Iterator<Item = MapRef<'_, K, V>> + '_ {
+        view.all()
     }
 
     fn read_owned(value: MapRef<'_, K, V>) -> Result<HashMap<K, V, S>, Error> {
@@ -842,8 +955,13 @@ impl<K: HollowType + Ord, V: HollowType> HollowType for BTreeMap<K, V> {
         view.populated_ordinals()
     }
 
+    #[inline]
     fn get(view: &MapView<K, V>, ordinal: Ordinal) -> Option<MapRef<'_, K, V>> {
         view.get(ordinal)
+    }
+
+    fn all(view: &MapView<K, V>) -> impl Iterator<Item = MapRef<'_, K, V>> + '_ {
+        view.all()
     }
 
     fn read_owned(value: MapRef<'_, K, V>) -> Result<BTreeMap<K, V>, Error> {
@@ -879,8 +997,13 @@ impl<T: HollowType> HollowType for SetOf<T> {
         view.populated_ordinals()
     }
 
+    #[inline]
     fn get(view: &SetView<T>, ordinal: Ordinal) -> Option<SetRef<'_, T>> {
         view.get(ordinal)
+    }
+
+    fn all(view: &SetView<T>) -> impl Iterator<Item = SetRef<'_, T>> + '_ {
+        view.all()
     }
 
     /// The elements in the set's bucket order.
@@ -917,8 +1040,13 @@ impl<K: HollowType, V: HollowType> HollowType for MapOf<K, V> {
         view.populated_ordinals()
     }
 
+    #[inline]
     fn get(view: &MapView<K, V>, ordinal: Ordinal) -> Option<MapRef<'_, K, V>> {
         view.get(ordinal)
+    }
+
+    fn all(view: &MapView<K, V>) -> impl Iterator<Item = MapRef<'_, K, V>> + '_ {
+        view.all()
     }
 
     /// The entries in the map's bucket order.

@@ -1,15 +1,204 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Binding a model to a read state: the bound views handles read through.
+//!
+//! Binding walks the described model from the root, calling each type's
+//! [`HollowType::bind`] once per node: it finds the type's state in the read
+//! state by name, and each field's position in that state's schema, once.
+//! Every bound view is kept, type-erased, in one slot per node, so that a
+//! type referenced from many places is bound once and shared, and so that
+//! the next version's binding can take over the views of the types that did
+//! not change.
 
+use std::any::Any;
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use super::describe::{Described, Shape};
 use super::{Field, HollowType, ListRef, MapRef, Mode, SetRef};
 use crate::read::{
-    Column, ColumnType, ListState, MapState, ObjectState, Ordinal, OrdinalSet, SetState,
+    ColumnType, ListRecord, ListState, MapRecord, MapState, ObjectRecord, ObjectState, Ordinal,
+    OrdinalSet, ReadState, SetRecord, SetState, reads_as,
 };
+use crate::schema::FieldType;
+
+/// A bound view, type-erased.
+type AnyView = Arc<dyn Any + Send + Sync>;
+
+/// The views of one binding, one slot per node of the model; a node not
+/// reached from the root has none.
+pub(crate) struct BoundViews {
+    slots: Box<[Option<AnyView>]>,
+}
+
+/// Whether a node's previous view can be kept for the next state.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reuse {
+    Unknown,
+    Yes,
+    No,
+}
+
+/// The read state, the described model, the views bound so far by node,
+/// and the previous version's state and views when updating.
+pub(crate) struct BindInner {
+    state: ReadState,
+    model: Arc<Described>,
+    slots: Vec<Option<AnyView>>,
+    previous: Option<(ReadState, Arc<BoundViews>)>,
+    reuse: Vec<Reuse>,
+}
+
+/// Binds the model to `state`, reusing what `previous` (an earlier state and
+/// its views) bound for every type whose state, and whose referenced types'
+/// states, are the same in `state`. Returns the root's view and all views.
+pub(crate) fn bind_root<T: HollowType>(
+    model: &Arc<Described>,
+    state: &ReadState,
+    previous: Option<(&ReadState, &Arc<BoundViews>)>,
+) -> (Arc<T::TypeView>, Arc<BoundViews>) {
+    let nodes = model.nodes.len();
+    let mut inner = BindInner {
+        state: state.clone(),
+        model: Arc::clone(model),
+        slots: vec![None; nodes],
+        previous: previous.map(|(s, v)| (s.clone(), Arc::clone(v))),
+        reuse: vec![Reuse::Unknown; nodes],
+    };
+    let root = inner.bind_node::<T>(model.root);
+    let views = BoundViews {
+        slots: inner.slots.into_boxed_slice(),
+    };
+    (root, Arc::new(views))
+}
+
+impl BindInner {
+    /// The view of `node`, as `T` binds it: bound already, kept from the
+    /// previous version, or bound now.
+    fn bind_node<T: HollowType>(&mut self, node: usize) -> Arc<T::TypeView> {
+        if self.slots[node].is_none() {
+            if self.reusable(node) {
+                self.take_over(node);
+            } else {
+                let view = T::bind(&mut BindContext { inner: self, node });
+                self.slots[node] = Some(Arc::new(view));
+            }
+        }
+        let view = Arc::clone(self.slots[node].as_ref().expect("bound above"));
+        view.downcast::<T::TypeView>().unwrap_or_else(|_| {
+            panic!(
+                "type {} is bound as {}, which does not follow its description",
+                self.model.nodes[node].name,
+                std::any::type_name::<T>()
+            )
+        })
+    }
+
+    /// Whether the previous version's view of `node` reads the same data in
+    /// this state: its type state is the same (or absent from both), and so
+    /// are those of every type it references.
+    fn reusable(&mut self, node: usize) -> bool {
+        match self.reuse[node] {
+            Reuse::Yes => return true,
+            Reuse::No => return false,
+            Reuse::Unknown => {}
+        }
+        let same = match &self.previous {
+            Some((previous, views)) if views.slots[node].is_some() => {
+                let name = &self.model.nodes[node].name;
+                match (previous.type_state(name), self.state.type_state(name)) {
+                    (Some(a), Some(b)) => a.ptr_eq(b),
+                    (None, None) => true,
+                    _ => false,
+                }
+            }
+            _ => false,
+        };
+        let model = Arc::clone(&self.model);
+        let reusable = same
+            && model.nodes[node]
+                .shape
+                .children()
+                .collect::<Vec<_>>()
+                .into_iter()
+                .all(|child| self.reusable(child));
+        self.reuse[node] = if reusable { Reuse::Yes } else { Reuse::No };
+        reusable
+    }
+
+    /// Keeps the previous view of `node`, a reusable node, and of every node
+    /// it reaches, so that the next update can keep them too.
+    fn take_over(&mut self, node: usize) {
+        if self.slots[node].is_some() {
+            return;
+        }
+        let previous = &self.previous.as_ref().expect("reusable nodes have one").1;
+        self.slots[node] = previous.slots[node].clone();
+        let model = Arc::clone(&self.model);
+        for child in model.nodes[node].shape.children() {
+            self.take_over(child);
+        }
+    }
+
+    /// The name of `node`'s type.
+    fn name(&self, node: usize) -> &str {
+        &self.model.nodes[node].name
+    }
+
+    /// The fields of the object node `node`.
+    fn fields(&self, node: usize) -> &[super::describe::NodeField] {
+        match &self.model.nodes[node].shape {
+            Shape::Object { fields, .. } => fields,
+            _ => panic!(
+                "type {} is bound as an object type, which does not follow its description",
+                self.name(node)
+            ),
+        }
+    }
+
+    /// The parts (element, or key and value) of the collection node `node`.
+    fn parts(&self, node: usize) -> (usize, usize) {
+        match self.model.nodes[node].shape {
+            Shape::List { element } | Shape::Set { element } => (element, element),
+            Shape::Map { key, value } => (key, value),
+            _ => panic!(
+                "type {} is bound as a collection, which does not follow its description",
+                self.name(node)
+            ),
+        }
+    }
+}
+
+/// The position of the field named `name` in `state`'s schema, if it is
+/// there with the type `matches` accepts; [`ABSENT`] otherwise.
+fn position(
+    state: Option<&Arc<ObjectState>>,
+    name: &str,
+    matches: impl FnOnce(&FieldType) -> bool,
+) -> usize {
+    let Some(state) = state else {
+        return ABSENT;
+    };
+    let fields = state.schema().fields();
+    match fields.iter().position(|f| f.name() == name) {
+        Some(i) if matches(fields[i].field_type()) => i,
+        _ => ABSENT,
+    }
+}
+
+/// The items of `inner`, if there is one: `Option::into_iter().flatten()`
+/// without the state `Flatten` keeps to iterate from both ends, which the
+/// typed scan measurably paid for in every iteration of every type and
+/// collection (`bench --workload read-all-typed`).
+#[inline]
+pub(crate) fn maybe<I: Iterator>(mut inner: Option<I>) -> impl Iterator<Item = I::Item> {
+    std::iter::from_fn(move || inner.as_mut()?.next())
+}
+
+/// The position of a field the state does not hold: no schema has that
+/// many fields, so a read at it finds no field and returns `None`.
+const ABSENT: usize = usize::MAX;
 
 /// Binding one type of a model to a read state: what [`HollowType::bind`]
 /// is given.
@@ -23,47 +212,101 @@ use crate::read::{
 /// called for it. Exactly one of [`object`](BindContext::object),
 /// [`one_field`](BindContext::one_field), [`list`](BindContext::list),
 /// [`set`](BindContext::set) and [`map`](BindContext::map) is called.
+///
+/// # Panics
+///
+/// Its methods panic when they do not follow the type's description (a
+/// type described as a list bound as an object): a bug in a hand-written
+/// implementation, never in derived code.
 pub struct BindContext<'b> {
     inner: &'b mut BindInner,
+    node: usize,
 }
-
-/// The read state, the described model, the views bound so far by node
-/// (type-erased `Arc`s), the previous version's views, and the current
-/// node. Designed by the implementation.
-pub(crate) struct BindInner {}
 
 impl BindContext<'_> {
     /// Starts binding an object type: its fields follow, by position.
     pub fn object(&mut self) -> ObjectBind<'_> {
-        todo!()
+        self.inner.fields(self.node);
+        let state = self
+            .inner
+            .state
+            .object_type(self.inner.name(self.node))
+            .cloned();
+        ObjectBind {
+            inner: self.inner,
+            node: self.node,
+            state,
+        }
     }
 
     /// Binds a one-field type (the boxed scalars, `String`, `Date`, enums)
     /// to the column of its single field, read as `C`.
     pub fn one_field<C: ColumnType + ?Sized>(&mut self) -> BoxedView<C> {
-        todo!()
+        let field = &self.inner.fields(self.node)[0].name;
+        let state = self
+            .inner
+            .state
+            .object_type(self.inner.name(self.node))
+            .cloned();
+        let value = position(state.as_ref(), field, reads_as::<C>);
+        BoxedView {
+            state,
+            value,
+            value_type: PhantomData,
+        }
     }
 
     /// Binds a list type of `T`, and `T`.
     pub fn list<T: HollowType>(&mut self) -> ListView<T> {
-        todo!()
+        let (element, _) = self.inner.parts(self.node);
+        let state = self
+            .inner
+            .state
+            .list_type(self.inner.name(self.node))
+            .cloned();
+        ListView {
+            state,
+            element: self.inner.bind_node::<T>(element),
+        }
     }
 
     /// Binds a set type of `T`, and `T`.
     pub fn set<T: HollowType>(&mut self) -> SetView<T> {
-        todo!()
+        let (element, _) = self.inner.parts(self.node);
+        let state = self
+            .inner
+            .state
+            .set_type(self.inner.name(self.node))
+            .cloned();
+        SetView {
+            state,
+            element: self.inner.bind_node::<T>(element),
+        }
     }
 
     /// Binds a map type from `K` to `V`, and `K` and `V`.
     pub fn map<K: HollowType, V: HollowType>(&mut self) -> MapView<K, V> {
-        todo!()
+        let (key, value) = self.inner.parts(self.node);
+        let state = self
+            .inner
+            .state
+            .map_type(self.inner.name(self.node))
+            .cloned();
+        MapView {
+            state,
+            key: self.inner.bind_node::<K>(key),
+            value: self.inner.bind_node::<V>(value),
+            types: PhantomData,
+        }
     }
 }
 
 impl fmt::Debug for BindContext<'_> {
     /// The type being bound.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        f.debug_struct("BindContext")
+            .field("type_name", &self.inner.name(self.node))
+            .finish()
     }
 }
 
@@ -71,6 +314,8 @@ impl fmt::Debug for BindContext<'_> {
 /// position.
 pub struct ObjectBind<'b> {
     inner: &'b mut BindInner,
+    node: usize,
+    state: Option<Arc<ObjectState>>,
 }
 
 impl ObjectBind<'_> {
@@ -82,54 +327,108 @@ impl ObjectBind<'_> {
     ///
     /// When `position` is not a position of the type: a derive bug.
     pub fn field<F: Field<M>, M: Mode>(&mut self, position: usize) -> F::View {
-        todo!()
+        assert!(
+            position < self.inner.fields(self.node).len(),
+            "type {} has no field at position {position}",
+            self.inner.name(self.node)
+        );
+        F::bind(&mut FieldBind {
+            inner: self.inner,
+            node: self.node,
+            position,
+            state: self.state.as_ref(),
+        })
     }
 
     /// Ends the object type: its view, holding the type state and the
     /// fields' views (a tuple, in a derived type).
     pub fn finish<Fs: Send + Sync + 'static>(self, fields: Fs) -> ObjectView<Fs> {
-        todo!()
+        ObjectView {
+            state: self.state,
+            fields,
+        }
     }
 }
 
 impl fmt::Debug for ObjectBind<'_> {
     /// The type being bound.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        f.debug_struct("ObjectBind")
+            .field("type_name", &self.inner.name(self.node))
+            .field("in_state", &self.state.is_some())
+            .finish()
     }
 }
 
 /// Binding one field of an object type: what [`Field::bind`] is given.
 pub struct FieldBind<'b> {
     inner: &'b mut BindInner,
+    node: usize,
+    position: usize,
+    state: Option<&'b Arc<ObjectState>>,
 }
 
 impl FieldBind<'_> {
-    /// The column of an inline field, read as `C`: `None` when the state's
-    /// type has no field of that name, or holds it with another type, so
-    /// that the field reads as null (Java's missing-field behaviour).
-    pub fn inline<C: ColumnType + ?Sized>(&mut self) -> Option<Column<C>> {
-        todo!()
+    /// The field's Hollow name.
+    fn name(&self) -> &str {
+        &self.inner.fields(self.node)[self.position].name
     }
 
-    /// The column of a reference field and the bound view of the type it
-    /// references (`T`, under the name the model gave it).
+    /// An inline field, read as `C`: absent (always null) when the state's
+    /// type has no field of that name, or holds it with another type
+    /// (Java's missing-field behaviour).
+    pub fn inline<C: ColumnType + ?Sized>(&mut self) -> InlineView<C> {
+        InlineView {
+            field: position(self.state, self.name(), reads_as::<C>),
+            value_type: PhantomData,
+        }
+    }
+
+    /// A reference field and the bound view of the type it references
+    /// (`T`, under the name the model gave it). The field is absent when
+    /// the state's type has no field of that name, or has one that is not
+    /// a reference to that type.
+    ///
+    /// # Panics
+    ///
+    /// When the field was described as inline: a bug in a hand-written
+    /// [`Field`] implementation.
     pub fn reference<T: HollowType>(&mut self) -> RefView<T::TypeView> {
-        todo!()
+        let target = self.inner.fields(self.node)[self.position]
+            .target
+            .unwrap_or_else(|| {
+                panic!(
+                    "field {}.{} is bound as a reference but was described as inline",
+                    self.inner.name(self.node),
+                    self.name()
+                )
+            });
+        let target_name = self.inner.name(target);
+        let field = position(self.state, self.name(), |t| {
+            t.referenced_type() == Some(target_name)
+        });
+        RefView {
+            field,
+            target: self.inner.bind_node::<T>(target),
+        }
     }
 }
 
 impl fmt::Debug for FieldBind<'_> {
     /// The type and the field being bound.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        f.debug_struct("FieldBind")
+            .field("type_name", &self.inner.name(self.node))
+            .field("field", &self.name())
+            .finish()
     }
 }
 
 /// An object type bound to a read state: the type state (`None` when the
 /// state does not hold it) and the bound views of its fields. The
 /// [`TypeView`](HollowType::TypeView) of a derived struct, whose handle
-/// reads field `i` through `fields().i`.
+/// reads field `i` through `fields().i`, from the record
+/// [`record`](ObjectView::record) locates.
 pub struct ObjectView<F> {
     state: Option<Arc<ObjectState>>,
     fields: F,
@@ -142,8 +441,36 @@ impl<F> ObjectView<F> {
     }
 
     /// The fields' views, by position.
+    #[inline]
     pub fn fields(&self) -> &F {
         &self.fields
+    }
+
+    /// The record at `ordinal`, not located yet: what a handle built from
+    /// a reference holds ([`HollowType::get`]); `None` when the state does
+    /// not hold the type.
+    #[inline]
+    pub fn at(&self, ordinal: Ordinal) -> Option<RecordAt<'_>> {
+        self.state.as_ref()?;
+        Some(RecordAt::Ordinal(ordinal))
+    }
+
+    /// Every record of the type, located, in ascending ordinal order: what
+    /// a derived struct's [`HollowType::all`] hands out handles of.
+    #[inline]
+    pub fn all(&self) -> impl Iterator<Item = RecordAt<'_>> + '_ {
+        maybe(self.state.as_deref().map(ObjectState::records)).map(RecordAt::Located)
+    }
+
+    /// The record `at` refers to, for its fields to be read ([`Field::get`]):
+    /// as located, or located now; `None` when the state holds no record
+    /// there, or does not hold the type.
+    #[inline]
+    pub fn record<'a>(&'a self, at: RecordAt<'a>) -> Option<ObjectRecord<'a>> {
+        match at {
+            RecordAt::Located(record) => Some(record),
+            RecordAt::Ordinal(ordinal) => self.state.as_deref()?.record(ordinal),
+        }
     }
 
     /// The ordinals of the type's records, `None` when the state does not
@@ -156,7 +483,66 @@ impl<F> ObjectView<F> {
 impl<F> fmt::Debug for ObjectView<F> {
     /// The type state's summary.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        f.debug_struct("ObjectView")
+            .field("state", &self.state)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Where a struct handle's record is: located once, by the iteration that
+/// handed the handle out ([`ObjectView::all`]), so that every getter reads
+/// its field with no other work; or an ordinal, from a reference, located
+/// by each getter, so that following a reference reads nothing until a
+/// field is read. `Copy`, three words.
+#[derive(Clone, Copy, Debug)]
+pub enum RecordAt<'a> {
+    /// The located record.
+    Located(ObjectRecord<'a>),
+    /// The ordinal of a record not located yet.
+    Ordinal(Ordinal),
+}
+
+impl RecordAt<'_> {
+    /// The record's ordinal.
+    #[inline]
+    pub fn ordinal(self) -> Ordinal {
+        match self {
+            RecordAt::Located(record) => record.ordinal(),
+            RecordAt::Ordinal(ordinal) => ordinal,
+        }
+    }
+}
+
+/// An inline field bound to a read state ([`FieldBind::inline`]): its
+/// position in the state's schema, checked once to hold a field read as
+/// `C`. The [`View`](Field::View) of a field stored in the record.
+pub struct InlineView<C: ColumnType + ?Sized> {
+    /// [`ABSENT`] when the state does not hold the field.
+    field: usize,
+    value_type: PhantomData<fn() -> *const C>,
+}
+
+impl<C: ColumnType + ?Sized> InlineView<C> {
+    /// The field of `record`: `None` when it is null or the state does not
+    /// hold the field.
+    #[inline]
+    pub fn get<'a>(&self, record: ObjectRecord<'a>) -> Option<C::Value<'a>> {
+        record.read_as::<C>(self.field)
+    }
+
+    /// The field's position in the state's schema, `None` when the state
+    /// does not hold it (or holds it with another type).
+    pub fn position(&self) -> Option<usize> {
+        (self.field != ABSENT).then_some(self.field)
+    }
+}
+
+impl<C: ColumnType + ?Sized> fmt::Debug for InlineView<C> {
+    /// The position.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InlineView")
+            .field("position", &self.position())
+            .finish()
     }
 }
 
@@ -165,14 +551,29 @@ impl<F> fmt::Debug for ObjectView<F> {
 /// `Date` and enums.
 pub struct BoxedView<C: ColumnType + ?Sized> {
     state: Option<Arc<ObjectState>>,
-    value: Option<Column<C>>,
+    /// [`ABSENT`] when the state does not hold the field.
+    value: usize,
+    value_type: PhantomData<fn() -> *const C>,
 }
 
 impl<C: ColumnType + ?Sized> BoxedView<C> {
     /// The single field of the record at `ordinal`: `None` when it is null,
     /// or the record or the field is not in the state.
+    #[inline]
     pub fn get(&self, ordinal: Ordinal) -> Option<C::Value<'_>> {
-        todo!()
+        self.state
+            .as_deref()?
+            .record(ordinal)?
+            .read_as::<C>(self.value)
+    }
+
+    /// The non-null values of every record, in ascending ordinal order:
+    /// what the one-field types' [`HollowType::all`] iterates.
+    #[inline]
+    pub fn values(&self) -> impl Iterator<Item = C::Value<'_>> + '_ {
+        let value = self.value;
+        maybe(self.state.as_deref().map(ObjectState::records))
+            .filter_map(move |record| record.read_as::<C>(value))
     }
 
     /// The ordinals of the type's records, `None` when the state does not
@@ -185,23 +586,40 @@ impl<C: ColumnType + ?Sized> BoxedView<C> {
 impl<C: ColumnType + ?Sized> fmt::Debug for BoxedView<C> {
     /// The type state's summary.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        f.debug_struct("BoxedView")
+            .field("state", &self.state)
+            .field("in_state", &(self.value != ABSENT))
+            .finish()
     }
 }
 
 /// A reference field bound to a read state ([`FieldBind::reference`]): its
-/// column, and the bound view of the referenced type, shared.
+/// position, and the bound view of the referenced type, shared.
 pub struct RefView<V> {
-    column: Option<Column<Ordinal>>,
+    /// [`ABSENT`] when the state does not hold the field.
+    field: usize,
     target: Arc<V>,
 }
 
 impl<V> RefView<V> {
-    /// The ordinal the field of the record at `ordinal` refers to, with the
-    /// referenced type's view to read it in; `None` when the field is null
-    /// or not in the state.
-    pub fn follow(&self, ordinal: Ordinal) -> Option<(&V, Ordinal)> {
-        todo!()
+    /// The ordinal the field of `record` refers to, with the referenced
+    /// type's view to read it in; `None` when the field is null or not in
+    /// the state.
+    #[inline]
+    pub fn follow(&self, record: ObjectRecord<'_>) -> Option<(&V, Ordinal)> {
+        let ordinal = record.read_as::<Ordinal>(self.field)?;
+        Some((&self.target, ordinal))
+    }
+
+    /// The record the field of `record` refers to, read as `T` (whose bound
+    /// view this is): what a reference field's [`Field::get`] returns.
+    #[inline]
+    pub fn get<'a, T>(&'a self, record: ObjectRecord<'a>) -> Option<T::Value<'a>>
+    where
+        T: HollowType<TypeView = V>,
+    {
+        let (target, ordinal) = self.follow(record)?;
+        T::get(target, ordinal)
     }
 
     /// The referenced type's view.
@@ -211,9 +629,11 @@ impl<V> RefView<V> {
 }
 
 impl<V> fmt::Debug for RefView<V> {
-    /// The column.
+    /// The position.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        f.debug_struct("RefView")
+            .field("position", &((self.field != ABSENT).then_some(self.field)))
+            .finish_non_exhaustive()
     }
 }
 
@@ -225,9 +645,32 @@ pub struct ListView<T: HollowType> {
 }
 
 impl<T: HollowType> ListView<T> {
-    /// The list at `ordinal`, `None` when it holds no record.
+    /// The list at `ordinal`: a handle that locates the record when it is
+    /// read, and reads as empty when `ordinal` holds none; `None` when the
+    /// state does not hold the type.
+    #[inline]
     pub fn get(&self, ordinal: Ordinal) -> Option<ListRef<'_, T>> {
-        todo!()
+        self.state.as_ref()?;
+        Some(ListRef::new(self, ordinal))
+    }
+
+    /// Every list of the type, located, in ascending ordinal order.
+    #[inline]
+    pub(crate) fn all(&self) -> impl Iterator<Item = ListRef<'_, T>> + '_ {
+        maybe(self.state.as_deref().map(ListState::records))
+            .map(move |record| ListRef::located(self, record))
+    }
+
+    /// The record at `ordinal`, `None` when it holds none.
+    #[inline]
+    pub(crate) fn record(&self, ordinal: Ordinal) -> Option<ListRecord<'_>> {
+        self.state.as_deref()?.record(ordinal)
+    }
+
+    /// The element type's view.
+    #[inline]
+    pub(crate) fn element(&self) -> &T::TypeView {
+        &self.element
     }
 
     /// The ordinals of the type's records, `None` when the state does not
@@ -240,7 +683,9 @@ impl<T: HollowType> ListView<T> {
 impl<T: HollowType> fmt::Debug for ListView<T> {
     /// The type state's summary.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        f.debug_struct("ListView")
+            .field("state", &self.state)
+            .finish_non_exhaustive()
     }
 }
 
@@ -253,9 +698,32 @@ pub struct SetView<T: HollowType> {
 }
 
 impl<T: HollowType> SetView<T> {
-    /// The set at `ordinal`, `None` when it holds no record.
+    /// The set at `ordinal`: a handle that locates the record when it is
+    /// read, and reads as empty when `ordinal` holds none; `None` when the
+    /// state does not hold the type.
+    #[inline]
     pub fn get(&self, ordinal: Ordinal) -> Option<SetRef<'_, T>> {
-        todo!()
+        self.state.as_ref()?;
+        Some(SetRef::new(self, ordinal))
+    }
+
+    /// Every set of the type, located, in ascending ordinal order.
+    #[inline]
+    pub(crate) fn all(&self) -> impl Iterator<Item = SetRef<'_, T>> + '_ {
+        maybe(self.state.as_deref().map(SetState::records))
+            .map(move |record| SetRef::located(self, record))
+    }
+
+    /// The record at `ordinal`, `None` when it holds none.
+    #[inline]
+    pub(crate) fn record(&self, ordinal: Ordinal) -> Option<SetRecord<'_>> {
+        self.state.as_deref()?.record(ordinal)
+    }
+
+    /// The element type's view.
+    #[inline]
+    pub(crate) fn element(&self) -> &T::TypeView {
+        &self.element
     }
 
     /// The ordinals of the type's records, `None` when the state does not
@@ -268,7 +736,9 @@ impl<T: HollowType> SetView<T> {
 impl<T: HollowType> fmt::Debug for SetView<T> {
     /// The type state's summary.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        f.debug_struct("SetView")
+            .field("state", &self.state)
+            .finish_non_exhaustive()
     }
 }
 
@@ -283,9 +753,38 @@ pub struct MapView<K: HollowType, V: HollowType> {
 }
 
 impl<K: HollowType, V: HollowType> MapView<K, V> {
-    /// The map at `ordinal`, `None` when it holds no record.
+    /// The map at `ordinal`: a handle that locates the record when it is
+    /// read, and reads as empty when `ordinal` holds none; `None` when the
+    /// state does not hold the type.
+    #[inline]
     pub fn get(&self, ordinal: Ordinal) -> Option<MapRef<'_, K, V>> {
-        todo!()
+        self.state.as_ref()?;
+        Some(MapRef::new(self, ordinal))
+    }
+
+    /// Every map of the type, located, in ascending ordinal order.
+    #[inline]
+    pub(crate) fn all(&self) -> impl Iterator<Item = MapRef<'_, K, V>> + '_ {
+        maybe(self.state.as_deref().map(MapState::records))
+            .map(move |record| MapRef::located(self, record))
+    }
+
+    /// The record at `ordinal`, `None` when it holds none.
+    #[inline]
+    pub(crate) fn record(&self, ordinal: Ordinal) -> Option<MapRecord<'_>> {
+        self.state.as_deref()?.record(ordinal)
+    }
+
+    /// The key type's view.
+    #[inline]
+    pub(crate) fn key(&self) -> &K::TypeView {
+        &self.key
+    }
+
+    /// The value type's view.
+    #[inline]
+    pub(crate) fn value(&self) -> &V::TypeView {
+        &self.value
     }
 
     /// The ordinals of the type's records, `None` when the state does not
@@ -298,6 +797,8 @@ impl<K: HollowType, V: HollowType> MapView<K, V> {
 impl<K: HollowType, V: HollowType> fmt::Debug for MapView<K, V> {
     /// The type state's summary.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        f.debug_struct("MapView")
+            .field("state", &self.state)
+            .finish_non_exhaustive()
     }
 }

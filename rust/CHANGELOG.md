@@ -74,9 +74,47 @@ The Rust implementation is under construction and has not been released.
   changed), compaction (`needs_compaction`, `compact`, `CompactionConfig`
   with a byte budget), `Mutations::counts`, and the error
   `Error::MutationReference`.
+- `model`: the typed layer works, on hand-written expansions of
+  `#[derive(Hollow)]` (`examples/models/`; the derive comes next).
+  `Model::new` describes a Rust type and every type it references with
+  Java's `HollowObjectMapper` rules (names, boxed types, inline fields,
+  collection names from the default element names, default and declared
+  hash keys, key paths checked, shard pins, name and shard conflicts,
+  invalid options naming the field); the object-mapper model of the parity
+  suite gives Java's schemas. `write::Writer::add` adds a value and what it
+  references, depth first, deterministically (`HashSet` and `HashMap` in
+  `Ord` order), refusing `i32::MIN`, `i64::MIN`, a `u64` above `i64::MAX`
+  and sub-millisecond times with `write::Error::Value` naming the field;
+  the first add of a type through a state registers it
+  (`WriteState::register` does it ahead), and each writer keeps the plan
+  it resolved, so that adds look nothing up by name and, once the
+  writer's buffers have grown, allocate nothing but what the stored
+  records need. `Model::bind` and `View` read a state through `Copy`
+  handles, with no per-read lookup or allocation, `View::updated` (and
+  `Attach for Model`) keeping the bound views of the types a delta did not
+  change; `PrimaryKeyIndex`, `UniqueIndex` and `HashIndex` return
+  handles and follow consumers; `read_owned` reads values back.
 
 ### Changed
 
+- `model` (the typed layer's draft, as measured on the performance
+  dataset, where a typed read now costs no more than a by-position one):
+  `Field::get` takes the `read::ObjectRecord` the handle's getter
+  located, instead of an ordinal; an inline field binds to an
+  `InlineView` (its position) instead of an `Option<Column>` holding its
+  own `Arc`; a struct handle holds its bound view and a `RecordAt` (the
+  record located by `View::all`, or the ordinal a reference holds,
+  located when read), four words instead of two, built with
+  `ObjectView::at` and `ObjectView::all` and read with
+  `ObjectView::record`; collection handles hold their record located or
+  their ordinal, so `ListRef::record`, `SetRef::record` and
+  `MapRef::record` return an `Option`; `HollowType::all` (with a default)
+  lets structs and collections iterate located records; `RefView::get`
+  reads a reference as its type's value; `HollowType::get` of a struct
+  is `None` when the state does not hold the type. `FieldOptions`
+  implements `Hash`. A derived type that references itself does not
+  compile; `Error::CircularReference` reports cycles of hand-written
+  implementations.
 - `blob::Blob` (moved from `consumer`, which re-exports it) identifies a
   blob for producers and consumers alike, header blobs included; its
   `Display` is the filesystem name, and `Blob::local_path` and

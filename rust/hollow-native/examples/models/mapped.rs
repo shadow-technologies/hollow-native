@@ -232,26 +232,24 @@ pub(crate) struct Movie {
 
 const _: () = {
     use ::hollow_native::model as __model;
-    use ::hollow_native::read::{HollowStr, Ordinal, OrdinalSet};
-    use ::hollow_native::schema::FieldType;
-    use ::std::borrow::Cow;
 
     impl __model::HollowType for Genre {
         type TypeView = __model::BoxedView<str>;
         type Value<'a> = __model::EnumRef<'a, Genre>;
 
-        fn type_name() -> Cow<'static, str> {
-            Cow::Borrowed("Genre")
+        fn type_name() -> ::std::borrow::Cow<'static, str> {
+            ::std::borrow::Cow::Borrowed("Genre")
         }
 
-        fn describe(cx: &mut __model::Describe<'_>) -> Result<(), __model::Error> {
-            cx.one_field("_name", FieldType::String)
+        fn describe(cx: &mut __model::Describe<'_>) -> ::core::result::Result<(), __model::Error> {
+            cx.one_field("_name", ::hollow_native::schema::FieldType::String)
         }
 
         fn add(
             &self,
             cx: &mut __model::AddContext<'_, '_>,
-        ) -> Result<Ordinal, ::hollow_native::write::Error> {
+        ) -> ::core::result::Result<::hollow_native::read::Ordinal, ::hollow_native::write::Error>
+        {
             let mut record = cx.object()?;
             record
                 .field(0)
@@ -263,18 +261,22 @@ const _: () = {
             cx.one_field()
         }
 
-        fn populated_ordinals(view: &__model::BoxedView<str>) -> Option<&OrdinalSet> {
+        fn populated_ordinals(
+            view: &__model::BoxedView<str>,
+        ) -> ::core::option::Option<&::hollow_native::read::OrdinalSet> {
             view.populated_ordinals()
         }
 
         fn get(
             view: &__model::BoxedView<str>,
-            ordinal: Ordinal,
-        ) -> Option<__model::EnumRef<'_, Genre>> {
-            Some(__model::EnumRef::new(view, ordinal))
+            ordinal: ::hollow_native::read::Ordinal,
+        ) -> ::core::option::Option<__model::EnumRef<'_, Genre>> {
+            ::core::option::Option::Some(__model::EnumRef::new(view, ordinal))
         }
 
-        fn read_owned(value: __model::EnumRef<'_, Genre>) -> Result<Genre, __model::Error> {
+        fn read_owned(
+            value: __model::EnumRef<'_, Genre>,
+        ) -> ::core::result::Result<Genre, __model::Error> {
             value.read_owned()
         }
     }
@@ -289,17 +291,17 @@ const _: () = {
             }
         }
 
-        fn from_name(name: HollowStr<'_>) -> Option<Genre> {
+        fn from_name(name: ::hollow_native::read::HollowStr<'_>) -> ::core::option::Option<Genre> {
             if name == "DRAMA" {
-                Some(Genre::Drama)
+                ::core::option::Option::Some(Genre::Drama)
             } else if name == "COMEDY" {
-                Some(Genre::Comedy)
+                ::core::option::Option::Some(Genre::Comedy)
             } else if name == "ACTION" {
-                Some(Genre::Action)
+                ::core::option::Option::Some(Genre::Action)
             } else if name == "DOCUMENTARY" {
-                Some(Genre::Documentary)
+                ::core::option::Option::Some(Genre::Documentary)
             } else {
-                None
+                ::core::option::Option::None
             }
         }
     }
@@ -309,14 +311,16 @@ const _: () = {
         type View = __model::RefView<__model::BoxedView<str>>;
         type Value<'a> = __model::EnumRef<'a, Genre>;
 
-        fn describe(cx: &mut __model::FieldDescribe<'_>) -> Result<(), __model::Error> {
+        fn describe(
+            cx: &mut __model::FieldDescribe<'_>,
+        ) -> ::core::result::Result<(), __model::Error> {
             cx.reference::<Genre>()
         }
 
         fn write(
             &self,
             out: &mut __model::FieldWriter<'_, '_>,
-        ) -> Result<(), ::hollow_native::write::Error> {
+        ) -> ::core::result::Result<(), ::hollow_native::write::Error> {
             out.set_reference(|cx| __model::HollowType::add(self, cx))
         }
 
@@ -324,13 +328,17 @@ const _: () = {
             cx.reference::<Genre>()
         }
 
-        fn get(view: &Self::View, ordinal: Ordinal) -> Option<__model::EnumRef<'_, Genre>> {
-            let (target, referenced) = view.follow(ordinal)?;
-            <Genre as __model::HollowType>::get(target, referenced)
+        fn get<'a>(
+            view: &'a Self::View,
+            record: ::hollow_native::read::ObjectRecord<'a>,
+        ) -> ::core::option::Option<__model::EnumRef<'a, Genre>> {
+            view.get::<Genre>(record)
         }
 
-        fn read_owned(value: Option<__model::EnumRef<'_, Genre>>) -> Result<Genre, __model::Error> {
-            <Genre as __model::HollowType>::read_owned(value.ok_or(__model::Error::Null)?)
+        fn read_owned(
+            value: ::core::option::Option<__model::EnumRef<'_, Genre>>,
+        ) -> ::core::result::Result<Genre, __model::Error> {
+            __model::HollowType::read_owned(value.ok_or(__model::Error::Null)?)
         }
     }
 
@@ -341,151 +349,12 @@ const _: () = {
 };
 
 // ------------------------------------------------------------------------
-// The derive's output for a struct, as a declarative macro so that the five
-// small structs below read as what is specific to each. `#[derive(Hollow)]`
-// emits exactly the expansion this macro produces, item for item (see
-// `models/movie.rs` for one written out without it); `Movie` is written out
-// in full further down.
+// The derive's output for the four small structs, through the declarative
+// macro `derived_struct!` (`models/derived_struct.rs`), which emits exactly
+// what `#[derive(Hollow)]` emits, item for item; `Movie` is written out in
+// full further down.
 
-/// Expands a struct's derive: `$name` names its handle, `$hollow` its type,
-/// `$options` its `ObjectOptions`; each field is
-/// `$position, $field: $ty as $mode, "$hollow_field", $field_options`.
-macro_rules! derived_struct {
-    (
-        $ty:ident, handle $handle:ident, type $hollow:literal, $options:expr,
-        primary key $($key:ty)?,
-        fields { $($pos:tt => $field:ident: $fty:ty as $mode:ident, $fname:literal, $fopts:expr;)* }
-    ) => {
-        /// A record read in place: generated by `#[derive(Hollow)]`.
-        #[derive(Clone, Copy)]
-        pub(crate) struct $handle<'a> {
-            view: &'a <$ty as ::hollow_native::model::HollowType>::TypeView,
-            ordinal: ::hollow_native::read::Ordinal,
-        }
-
-        const _: () = {
-            use ::hollow_native::model as __model;
-            use ::hollow_native::read::{Ordinal, OrdinalSet};
-            use ::std::borrow::Cow;
-
-            impl __model::HollowType for $ty {
-                type TypeView = __model::ObjectView<(
-                    $(<$fty as __model::Field<__model::$mode>>::View,)*
-                )>;
-                type Value<'a> = $handle<'a>;
-
-                fn type_name() -> Cow<'static, str> {
-                    Cow::Borrowed($hollow)
-                }
-
-                fn describe(cx: &mut __model::Describe<'_>) -> Result<(), __model::Error> {
-                    const OPTIONS: __model::ObjectOptions = $options;
-                    let mut object = cx.object(&OPTIONS);
-                    $(object.field::<$fty, __model::$mode>($fname, &$fopts)?;)*
-                    object.finish()
-                }
-
-                fn add(
-                    &self,
-                    cx: &mut __model::AddContext<'_, '_>,
-                ) -> Result<Ordinal, ::hollow_native::write::Error> {
-                    let mut record = cx.object()?;
-                    $(
-                        <$fty as __model::Field<__model::$mode>>::write(
-                            &self.$field,
-                            &mut record.field($pos),
-                        )?;
-                    )*
-                    record.add()
-                }
-
-                fn bind(cx: &mut __model::BindContext<'_>) -> Self::TypeView {
-                    let mut object = cx.object();
-                    let fields = ($(object.field::<$fty, __model::$mode>($pos),)*);
-                    object.finish(fields)
-                }
-
-                fn populated_ordinals(view: &Self::TypeView) -> Option<&OrdinalSet> {
-                    view.populated_ordinals()
-                }
-
-                fn get(view: &Self::TypeView, ordinal: Ordinal) -> Option<$handle<'_>> {
-                    Some($handle { view, ordinal })
-                }
-
-                fn read_owned(value: $handle<'_>) -> Result<$ty, __model::Error> {
-                    Ok($ty {
-                        $($field: <$fty as __model::Field<__model::$mode>>::read_owned(
-                            value.$field(),
-                        )
-                        .map_err(|e| e.in_field($hollow, $fname))?,)*
-                    })
-                }
-            }
-
-            /// A field of this type is a non-null reference to it.
-            impl __model::Field for $ty {
-                type View = __model::RefView<<$ty as __model::HollowType>::TypeView>;
-                type Value<'a> = $handle<'a>;
-
-                fn describe(cx: &mut __model::FieldDescribe<'_>) -> Result<(), __model::Error> {
-                    cx.reference::<$ty>()
-                }
-
-                fn write(
-                    &self,
-                    out: &mut __model::FieldWriter<'_, '_>,
-                ) -> Result<(), ::hollow_native::write::Error> {
-                    out.set_reference(|cx| __model::HollowType::add(self, cx))
-                }
-
-                fn bind(cx: &mut __model::FieldBind<'_>) -> Self::View {
-                    cx.reference::<$ty>()
-                }
-
-                fn get(view: &Self::View, ordinal: Ordinal) -> Option<$handle<'_>> {
-                    let (target, referenced) = view.follow(ordinal)?;
-                    <$ty as __model::HollowType>::get(target, referenced)
-                }
-
-                fn read_owned(value: Option<$handle<'_>>) -> Result<$ty, __model::Error> {
-                    <$ty as __model::HollowType>::read_owned(value.ok_or(__model::Error::Null)?)
-                }
-            }
-
-            $(
-                /// The key of the struct's `key` fields.
-                impl __model::PrimaryKey for $ty {
-                    type Key<'k> = $key;
-                }
-            )?
-
-            impl<'a> $handle<'a> {
-                /// The record's ordinal.
-                pub(crate) fn ordinal(self) -> Ordinal {
-                    self.ordinal
-                }
-
-                $(
-                    #[doc = concat!("The `", $fname, "` field.")]
-                    pub(crate) fn $field(
-                        self,
-                    ) -> Option<<$fty as __model::Field<__model::$mode>>::Value<'a>> {
-                        <$fty as __model::Field<__model::$mode>>::get(
-                            &self.view.fields().$pos,
-                            self.ordinal,
-                        )
-                    }
-                )*
-
-                /// Reads the record into an owned value.
-                pub(crate) fn read_owned(self) -> Result<$ty, __model::Error> {
-                    <$ty as __model::HollowType>::read_owned(self)
-                }
-            }
-        };
-    };
-}
+include!("derived_struct.rs");
 
 derived_struct! {
     Person, handle PersonRef, type "Person",
@@ -537,110 +406,108 @@ derived_struct! {
 #[derive(Clone, Copy)]
 pub(crate) struct MovieRef<'a> {
     view: &'a <Movie as ::hollow_native::model::HollowType>::TypeView,
-    ordinal: ::hollow_native::read::Ordinal,
+    at: ::hollow_native::model::RecordAt<'a>,
 }
 
 const _: () = {
     use ::hollow_native::model as __model;
-    use ::hollow_native::model::{FieldOptions, Inline, Standard};
-    use ::hollow_native::read::{Ordinal, OrdinalSet};
-    use ::std::borrow::Cow;
-    use ::std::collections::{HashMap, HashSet};
-    use ::std::sync::Arc;
-    use ::std::time::SystemTime;
 
-    // The field options, one constant per field that has any.
-    const ORIGINAL_TITLE: FieldOptions = FieldOptions::new().with_type_name("MovieTitle");
-    const CREW_BY_NAME: FieldOptions = FieldOptions::new()
+    // The field options, one constant per field that has any; the names are
+    // the macro's own (`__` and the field's name in upper case, in the
+    // derive), out of the way of the model's.
+    const ORIGINAL_TITLE: __model::FieldOptions =
+        __model::FieldOptions::new().with_type_name("MovieTitle");
+    const CREW_BY_NAME: __model::FieldOptions = __model::FieldOptions::new()
         .with_type_name("CrewByName")
         .with_hash_key(&["name"]);
-    const AWARDS: FieldOptions = FieldOptions::new()
+    const AWARDS: __model::FieldOptions = __model::FieldOptions::new()
         .with_type_name("Awards")
         .with_key_type_name("AwardName")
         .with_value_type_name("AwardYear");
-    const KEYWORDS: FieldOptions = FieldOptions::new().with_element_type_name("Keyword");
-    const RELEASES: FieldOptions = FieldOptions::new().with_shards(2);
-    const NONE: FieldOptions = FieldOptions::new();
+    const KEYWORDS: __model::FieldOptions =
+        __model::FieldOptions::new().with_element_type_name("Keyword");
+    const RELEASES: __model::FieldOptions = __model::FieldOptions::new().with_shards(2);
+    const NONE: __model::FieldOptions = __model::FieldOptions::new();
 
     impl __model::HollowType for Movie {
         type TypeView = __model::ObjectView<(
-            <i64 as __model::Field<Standard>>::View,
-            <i32 as __model::Field<Standard>>::View,
-            <i16 as __model::Field<Standard>>::View,
-            <i8 as __model::Field<Standard>>::View,
-            <u16 as __model::Field<Standard>>::View,
-            <bool as __model::Field<Standard>>::View,
-            <f32 as __model::Field<Standard>>::View,
-            <f64 as __model::Field<Standard>>::View,
-            <String as __model::Field<Standard>>::View,
-            <String as __model::Field<Inline>>::View,
-            <String as __model::Field<Standard>>::View,
-            <Option<String> as __model::Field<Standard>>::View,
-            <Option<i32> as __model::Field<Standard>>::View,
-            <Option<i64> as __model::Field<Inline>>::View,
-            <Option<i16> as __model::Field<Standard>>::View,
-            <Option<i8> as __model::Field<Standard>>::View,
-            <Option<u16> as __model::Field<Standard>>::View,
-            <Option<bool> as __model::Field<Standard>>::View,
-            <Option<f32> as __model::Field<Standard>>::View,
-            <Option<f64> as __model::Field<Standard>>::View,
-            <Option<i64> as __model::Field<Standard>>::View,
-            <Option<Vec<u8>> as __model::Field<Standard>>::View,
-            <Genre as __model::Field<Standard>>::View,
-            <Option<SystemTime> as __model::Field<Standard>>::View,
-            <Option<Arc<Studio>> as __model::Field<Standard>>::View,
-            <Option<Vec<Person>> as __model::Field<Standard>>::View,
-            <HashSet<String> as __model::Field<Standard>>::View,
-            <HashSet<Person> as __model::Field<Standard>>::View,
-            <HashSet<Person> as __model::Field<Standard>>::View,
-            <HashMap<String, i32> as __model::Field<Standard>>::View,
-            <HashMap<String, i32> as __model::Field<Standard>>::View,
-            <Vec<String> as __model::Field<Standard>>::View,
-            <HashSet<ReleaseInfo> as __model::Field<Standard>>::View,
+            <i64 as __model::Field<__model::Standard>>::View,
+            <i32 as __model::Field<__model::Standard>>::View,
+            <i16 as __model::Field<__model::Standard>>::View,
+            <i8 as __model::Field<__model::Standard>>::View,
+            <u16 as __model::Field<__model::Standard>>::View,
+            <bool as __model::Field<__model::Standard>>::View,
+            <f32 as __model::Field<__model::Standard>>::View,
+            <f64 as __model::Field<__model::Standard>>::View,
+            <String as __model::Field<__model::Standard>>::View,
+            <String as __model::Field<__model::Inline>>::View,
+            <String as __model::Field<__model::Standard>>::View,
+            <Option<String> as __model::Field<__model::Standard>>::View,
+            <Option<i32> as __model::Field<__model::Standard>>::View,
+            <Option<i64> as __model::Field<__model::Inline>>::View,
+            <Option<i16> as __model::Field<__model::Standard>>::View,
+            <Option<i8> as __model::Field<__model::Standard>>::View,
+            <Option<u16> as __model::Field<__model::Standard>>::View,
+            <Option<bool> as __model::Field<__model::Standard>>::View,
+            <Option<f32> as __model::Field<__model::Standard>>::View,
+            <Option<f64> as __model::Field<__model::Standard>>::View,
+            <Option<i64> as __model::Field<__model::Standard>>::View,
+            <Option<Vec<u8>> as __model::Field<__model::Standard>>::View,
+            <Genre as __model::Field<__model::Standard>>::View,
+            <Option<SystemTime> as __model::Field<__model::Standard>>::View,
+            <Option<Arc<Studio>> as __model::Field<__model::Standard>>::View,
+            <Option<Vec<Person>> as __model::Field<__model::Standard>>::View,
+            <HashSet<String> as __model::Field<__model::Standard>>::View,
+            <HashSet<Person> as __model::Field<__model::Standard>>::View,
+            <HashSet<Person> as __model::Field<__model::Standard>>::View,
+            <HashMap<String, i32> as __model::Field<__model::Standard>>::View,
+            <HashMap<String, i32> as __model::Field<__model::Standard>>::View,
+            <Vec<String> as __model::Field<__model::Standard>>::View,
+            <HashSet<ReleaseInfo> as __model::Field<__model::Standard>>::View,
         )>;
         type Value<'a> = MovieRef<'a>;
 
-        fn type_name() -> Cow<'static, str> {
-            Cow::Borrowed("Movie")
+        fn type_name() -> ::std::borrow::Cow<'static, str> {
+            ::std::borrow::Cow::Borrowed("Movie")
         }
 
-        fn describe(cx: &mut __model::Describe<'_>) -> Result<(), __model::Error> {
+        fn describe(cx: &mut __model::Describe<'_>) -> ::core::result::Result<(), __model::Error> {
             const OPTIONS: __model::ObjectOptions =
                 __model::ObjectOptions::new().with_primary_key(&["id"]);
             let mut o = cx.object(&OPTIONS);
-            o.field::<i64, Standard>("id", &NONE)?;
-            o.field::<i32, Standard>("year", &NONE)?;
-            o.field::<i16, Standard>("runtime", &NONE)?;
-            o.field::<i8, Standard>("ageRating", &NONE)?;
-            o.field::<u16, Standard>("grade", &NONE)?;
-            o.field::<bool, Standard>("released", &NONE)?;
-            o.field::<f32, Standard>("rating", &NONE)?;
-            o.field::<f64, Standard>("score", &NONE)?;
-            o.field::<String, Standard>("title", &NONE)?;
-            o.field::<String, Inline>("code", &NONE)?;
-            o.field::<String, Standard>("originalTitle", &ORIGINAL_TITLE)?;
-            o.field::<Option<String>, Standard>("tagline", &NONE)?;
-            o.field::<Option<i32>, Standard>("budget", &NONE)?;
-            o.field::<Option<i64>, Inline>("boxOffice", &NONE)?;
-            o.field::<Option<i16>, Standard>("sequelNumber", &NONE)?;
-            o.field::<Option<i8>, Standard>("region", &NONE)?;
-            o.field::<Option<u16>, Standard>("initial", &NONE)?;
-            o.field::<Option<bool>, Standard>("color", &NONE)?;
-            o.field::<Option<f32>, Standard>("aspect", &NONE)?;
-            o.field::<Option<f64>, Standard>("gross", &NONE)?;
-            o.field::<Option<i64>, Standard>("views", &NONE)?;
-            o.field::<Option<Vec<u8>>, Standard>("poster", &NONE)?;
-            o.field::<Genre, Standard>("genre", &NONE)?;
-            o.field::<Option<SystemTime>, Standard>("premiere", &NONE)?;
-            o.field::<Option<Arc<Studio>>, Standard>("studio", &NONE)?;
-            o.field::<Option<Vec<Person>>, Standard>("cast", &NONE)?;
-            o.field::<HashSet<String>, Standard>("tags", &NONE)?;
-            o.field::<HashSet<Person>, Standard>("crew", &NONE)?;
-            o.field::<HashSet<Person>, Standard>("crewByName", &CREW_BY_NAME)?;
-            o.field::<HashMap<String, i32>, Standard>("ratings", &NONE)?;
-            o.field::<HashMap<String, i32>, Standard>("awards", &AWARDS)?;
-            o.field::<Vec<String>, Standard>("keywords", &KEYWORDS)?;
-            o.field::<HashSet<ReleaseInfo>, Standard>("releases", &RELEASES)?;
+            o.field::<i64, __model::Standard>("id", &NONE)?;
+            o.field::<i32, __model::Standard>("year", &NONE)?;
+            o.field::<i16, __model::Standard>("runtime", &NONE)?;
+            o.field::<i8, __model::Standard>("ageRating", &NONE)?;
+            o.field::<u16, __model::Standard>("grade", &NONE)?;
+            o.field::<bool, __model::Standard>("released", &NONE)?;
+            o.field::<f32, __model::Standard>("rating", &NONE)?;
+            o.field::<f64, __model::Standard>("score", &NONE)?;
+            o.field::<String, __model::Standard>("title", &NONE)?;
+            o.field::<String, __model::Inline>("code", &NONE)?;
+            o.field::<String, __model::Standard>("originalTitle", &ORIGINAL_TITLE)?;
+            o.field::<Option<String>, __model::Standard>("tagline", &NONE)?;
+            o.field::<Option<i32>, __model::Standard>("budget", &NONE)?;
+            o.field::<Option<i64>, __model::Inline>("boxOffice", &NONE)?;
+            o.field::<Option<i16>, __model::Standard>("sequelNumber", &NONE)?;
+            o.field::<Option<i8>, __model::Standard>("region", &NONE)?;
+            o.field::<Option<u16>, __model::Standard>("initial", &NONE)?;
+            o.field::<Option<bool>, __model::Standard>("color", &NONE)?;
+            o.field::<Option<f32>, __model::Standard>("aspect", &NONE)?;
+            o.field::<Option<f64>, __model::Standard>("gross", &NONE)?;
+            o.field::<Option<i64>, __model::Standard>("views", &NONE)?;
+            o.field::<Option<Vec<u8>>, __model::Standard>("poster", &NONE)?;
+            o.field::<Genre, __model::Standard>("genre", &NONE)?;
+            o.field::<Option<SystemTime>, __model::Standard>("premiere", &NONE)?;
+            o.field::<Option<Arc<Studio>>, __model::Standard>("studio", &NONE)?;
+            o.field::<Option<Vec<Person>>, __model::Standard>("cast", &NONE)?;
+            o.field::<HashSet<String>, __model::Standard>("tags", &NONE)?;
+            o.field::<HashSet<Person>, __model::Standard>("crew", &NONE)?;
+            o.field::<HashSet<Person>, __model::Standard>("crewByName", &CREW_BY_NAME)?;
+            o.field::<HashMap<String, i32>, __model::Standard>("ratings", &NONE)?;
+            o.field::<HashMap<String, i32>, __model::Standard>("awards", &AWARDS)?;
+            o.field::<Vec<String>, __model::Standard>("keywords", &KEYWORDS)?;
+            o.field::<HashSet<ReleaseInfo>, __model::Standard>("releases", &RELEASES)?;
             // `cache` and `note` are `skip`: not mapped.
             o.finish()
         }
@@ -648,156 +515,272 @@ const _: () = {
         fn add(
             &self,
             cx: &mut __model::AddContext<'_, '_>,
-        ) -> Result<Ordinal, ::hollow_native::write::Error> {
-            use __model::Field as F;
+        ) -> ::core::result::Result<::hollow_native::read::Ordinal, ::hollow_native::write::Error>
+        {
             let mut r = cx.object()?;
-            <i64 as F<Standard>>::write(&self.id, &mut r.field(0))?;
-            <i32 as F<Standard>>::write(&self.year, &mut r.field(1))?;
-            <i16 as F<Standard>>::write(&self.runtime, &mut r.field(2))?;
-            <i8 as F<Standard>>::write(&self.age_rating, &mut r.field(3))?;
-            <u16 as F<Standard>>::write(&self.grade, &mut r.field(4))?;
-            <bool as F<Standard>>::write(&self.released, &mut r.field(5))?;
-            <f32 as F<Standard>>::write(&self.rating, &mut r.field(6))?;
-            <f64 as F<Standard>>::write(&self.score, &mut r.field(7))?;
-            <String as F<Standard>>::write(&self.title, &mut r.field(8))?;
-            <String as F<Inline>>::write(&self.code, &mut r.field(9))?;
-            <String as F<Standard>>::write(&self.original_title, &mut r.field(10))?;
-            <Option<String> as F<Standard>>::write(&self.tagline, &mut r.field(11))?;
-            <Option<i32> as F<Standard>>::write(&self.budget, &mut r.field(12))?;
-            <Option<i64> as F<Inline>>::write(&self.box_office, &mut r.field(13))?;
-            <Option<i16> as F<Standard>>::write(&self.sequel_number, &mut r.field(14))?;
-            <Option<i8> as F<Standard>>::write(&self.region, &mut r.field(15))?;
-            <Option<u16> as F<Standard>>::write(&self.initial, &mut r.field(16))?;
-            <Option<bool> as F<Standard>>::write(&self.color, &mut r.field(17))?;
-            <Option<f32> as F<Standard>>::write(&self.aspect, &mut r.field(18))?;
-            <Option<f64> as F<Standard>>::write(&self.gross, &mut r.field(19))?;
-            <Option<i64> as F<Standard>>::write(&self.views, &mut r.field(20))?;
-            <Option<Vec<u8>> as F<Standard>>::write(&self.poster, &mut r.field(21))?;
-            <Genre as F<Standard>>::write(&self.genre, &mut r.field(22))?;
-            <Option<SystemTime> as F<Standard>>::write(&self.premiere, &mut r.field(23))?;
-            <Option<Arc<Studio>> as F<Standard>>::write(&self.studio, &mut r.field(24))?;
-            <Option<Vec<Person>> as F<Standard>>::write(&self.cast, &mut r.field(25))?;
-            <HashSet<String> as F<Standard>>::write(&self.tags, &mut r.field(26))?;
-            <HashSet<Person> as F<Standard>>::write(&self.crew, &mut r.field(27))?;
-            <HashSet<Person> as F<Standard>>::write(&self.crew_by_name, &mut r.field(28))?;
-            <HashMap<String, i32> as F<Standard>>::write(&self.ratings, &mut r.field(29))?;
-            <HashMap<String, i32> as F<Standard>>::write(&self.awards, &mut r.field(30))?;
-            <Vec<String> as F<Standard>>::write(&self.keywords, &mut r.field(31))?;
-            <HashSet<ReleaseInfo> as F<Standard>>::write(&self.releases, &mut r.field(32))?;
+            <i64 as __model::Field<__model::Standard>>::write(&self.id, &mut r.field(0))?;
+            <i32 as __model::Field<__model::Standard>>::write(&self.year, &mut r.field(1))?;
+            <i16 as __model::Field<__model::Standard>>::write(&self.runtime, &mut r.field(2))?;
+            <i8 as __model::Field<__model::Standard>>::write(&self.age_rating, &mut r.field(3))?;
+            <u16 as __model::Field<__model::Standard>>::write(&self.grade, &mut r.field(4))?;
+            <bool as __model::Field<__model::Standard>>::write(&self.released, &mut r.field(5))?;
+            <f32 as __model::Field<__model::Standard>>::write(&self.rating, &mut r.field(6))?;
+            <f64 as __model::Field<__model::Standard>>::write(&self.score, &mut r.field(7))?;
+            <String as __model::Field<__model::Standard>>::write(&self.title, &mut r.field(8))?;
+            <String as __model::Field<__model::Inline>>::write(&self.code, &mut r.field(9))?;
+            <String as __model::Field<__model::Standard>>::write(
+                &self.original_title,
+                &mut r.field(10),
+            )?;
+            <Option<String> as __model::Field<__model::Standard>>::write(
+                &self.tagline,
+                &mut r.field(11),
+            )?;
+            <Option<i32> as __model::Field<__model::Standard>>::write(
+                &self.budget,
+                &mut r.field(12),
+            )?;
+            <Option<i64> as __model::Field<__model::Inline>>::write(
+                &self.box_office,
+                &mut r.field(13),
+            )?;
+            <Option<i16> as __model::Field<__model::Standard>>::write(
+                &self.sequel_number,
+                &mut r.field(14),
+            )?;
+            <Option<i8> as __model::Field<__model::Standard>>::write(
+                &self.region,
+                &mut r.field(15),
+            )?;
+            <Option<u16> as __model::Field<__model::Standard>>::write(
+                &self.initial,
+                &mut r.field(16),
+            )?;
+            <Option<bool> as __model::Field<__model::Standard>>::write(
+                &self.color,
+                &mut r.field(17),
+            )?;
+            <Option<f32> as __model::Field<__model::Standard>>::write(
+                &self.aspect,
+                &mut r.field(18),
+            )?;
+            <Option<f64> as __model::Field<__model::Standard>>::write(
+                &self.gross,
+                &mut r.field(19),
+            )?;
+            <Option<i64> as __model::Field<__model::Standard>>::write(
+                &self.views,
+                &mut r.field(20),
+            )?;
+            <Option<Vec<u8>> as __model::Field<__model::Standard>>::write(
+                &self.poster,
+                &mut r.field(21),
+            )?;
+            <Genre as __model::Field<__model::Standard>>::write(&self.genre, &mut r.field(22))?;
+            <Option<SystemTime> as __model::Field<__model::Standard>>::write(
+                &self.premiere,
+                &mut r.field(23),
+            )?;
+            <Option<Arc<Studio>> as __model::Field<__model::Standard>>::write(
+                &self.studio,
+                &mut r.field(24),
+            )?;
+            <Option<Vec<Person>> as __model::Field<__model::Standard>>::write(
+                &self.cast,
+                &mut r.field(25),
+            )?;
+            <HashSet<String> as __model::Field<__model::Standard>>::write(
+                &self.tags,
+                &mut r.field(26),
+            )?;
+            <HashSet<Person> as __model::Field<__model::Standard>>::write(
+                &self.crew,
+                &mut r.field(27),
+            )?;
+            <HashSet<Person> as __model::Field<__model::Standard>>::write(
+                &self.crew_by_name,
+                &mut r.field(28),
+            )?;
+            <HashMap<String, i32> as __model::Field<__model::Standard>>::write(
+                &self.ratings,
+                &mut r.field(29),
+            )?;
+            <HashMap<String, i32> as __model::Field<__model::Standard>>::write(
+                &self.awards,
+                &mut r.field(30),
+            )?;
+            <Vec<String> as __model::Field<__model::Standard>>::write(
+                &self.keywords,
+                &mut r.field(31),
+            )?;
+            <HashSet<ReleaseInfo> as __model::Field<__model::Standard>>::write(
+                &self.releases,
+                &mut r.field(32),
+            )?;
             r.add()
         }
 
         fn bind(cx: &mut __model::BindContext<'_>) -> Self::TypeView {
             let mut o = cx.object();
             let fields = (
-                o.field::<i64, Standard>(0),
-                o.field::<i32, Standard>(1),
-                o.field::<i16, Standard>(2),
-                o.field::<i8, Standard>(3),
-                o.field::<u16, Standard>(4),
-                o.field::<bool, Standard>(5),
-                o.field::<f32, Standard>(6),
-                o.field::<f64, Standard>(7),
-                o.field::<String, Standard>(8),
-                o.field::<String, Inline>(9),
-                o.field::<String, Standard>(10),
-                o.field::<Option<String>, Standard>(11),
-                o.field::<Option<i32>, Standard>(12),
-                o.field::<Option<i64>, Inline>(13),
-                o.field::<Option<i16>, Standard>(14),
-                o.field::<Option<i8>, Standard>(15),
-                o.field::<Option<u16>, Standard>(16),
-                o.field::<Option<bool>, Standard>(17),
-                o.field::<Option<f32>, Standard>(18),
-                o.field::<Option<f64>, Standard>(19),
-                o.field::<Option<i64>, Standard>(20),
-                o.field::<Option<Vec<u8>>, Standard>(21),
-                o.field::<Genre, Standard>(22),
-                o.field::<Option<SystemTime>, Standard>(23),
-                o.field::<Option<Arc<Studio>>, Standard>(24),
-                o.field::<Option<Vec<Person>>, Standard>(25),
-                o.field::<HashSet<String>, Standard>(26),
-                o.field::<HashSet<Person>, Standard>(27),
-                o.field::<HashSet<Person>, Standard>(28),
-                o.field::<HashMap<String, i32>, Standard>(29),
-                o.field::<HashMap<String, i32>, Standard>(30),
-                o.field::<Vec<String>, Standard>(31),
-                o.field::<HashSet<ReleaseInfo>, Standard>(32),
+                o.field::<i64, __model::Standard>(0),
+                o.field::<i32, __model::Standard>(1),
+                o.field::<i16, __model::Standard>(2),
+                o.field::<i8, __model::Standard>(3),
+                o.field::<u16, __model::Standard>(4),
+                o.field::<bool, __model::Standard>(5),
+                o.field::<f32, __model::Standard>(6),
+                o.field::<f64, __model::Standard>(7),
+                o.field::<String, __model::Standard>(8),
+                o.field::<String, __model::Inline>(9),
+                o.field::<String, __model::Standard>(10),
+                o.field::<Option<String>, __model::Standard>(11),
+                o.field::<Option<i32>, __model::Standard>(12),
+                o.field::<Option<i64>, __model::Inline>(13),
+                o.field::<Option<i16>, __model::Standard>(14),
+                o.field::<Option<i8>, __model::Standard>(15),
+                o.field::<Option<u16>, __model::Standard>(16),
+                o.field::<Option<bool>, __model::Standard>(17),
+                o.field::<Option<f32>, __model::Standard>(18),
+                o.field::<Option<f64>, __model::Standard>(19),
+                o.field::<Option<i64>, __model::Standard>(20),
+                o.field::<Option<Vec<u8>>, __model::Standard>(21),
+                o.field::<Genre, __model::Standard>(22),
+                o.field::<Option<SystemTime>, __model::Standard>(23),
+                o.field::<Option<Arc<Studio>>, __model::Standard>(24),
+                o.field::<Option<Vec<Person>>, __model::Standard>(25),
+                o.field::<HashSet<String>, __model::Standard>(26),
+                o.field::<HashSet<Person>, __model::Standard>(27),
+                o.field::<HashSet<Person>, __model::Standard>(28),
+                o.field::<HashMap<String, i32>, __model::Standard>(29),
+                o.field::<HashMap<String, i32>, __model::Standard>(30),
+                o.field::<Vec<String>, __model::Standard>(31),
+                o.field::<HashSet<ReleaseInfo>, __model::Standard>(32),
             );
             o.finish(fields)
         }
 
-        fn populated_ordinals(view: &Self::TypeView) -> Option<&OrdinalSet> {
+        fn populated_ordinals(
+            view: &Self::TypeView,
+        ) -> ::core::option::Option<&::hollow_native::read::OrdinalSet> {
             view.populated_ordinals()
         }
 
-        fn get(view: &Self::TypeView, ordinal: Ordinal) -> Option<MovieRef<'_>> {
-            Some(MovieRef { view, ordinal })
+        fn get(
+            view: &Self::TypeView,
+            ordinal: ::hollow_native::read::Ordinal,
+        ) -> ::core::option::Option<MovieRef<'_>> {
+            view.at(ordinal).map(|at| MovieRef { view, at })
         }
 
-        fn read_owned(m: MovieRef<'_>) -> Result<Movie, __model::Error> {
-            use __model::Field as F;
+        fn all(view: &Self::TypeView) -> impl ::core::iter::Iterator<Item = MovieRef<'_>> + '_ {
+            view.all().map(move |at| MovieRef { view, at })
+        }
+
+        fn read_owned(m: MovieRef<'_>) -> ::core::result::Result<Movie, __model::Error> {
             /// Adds the field to a read error, as every generated
             /// `read_owned` does.
             fn at(field: &'static str) -> impl Fn(__model::Error) -> __model::Error {
                 move |e| e.in_field("Movie", field)
             }
-            Ok(Movie {
-                id: <i64 as F<Standard>>::read_owned(m.id()).map_err(at("id"))?,
-                year: <i32 as F<Standard>>::read_owned(m.year()).map_err(at("year"))?,
-                runtime: <i16 as F<Standard>>::read_owned(m.runtime()).map_err(at("runtime"))?,
-                age_rating: <i8 as F<Standard>>::read_owned(m.age_rating())
+            ::core::result::Result::Ok(Movie {
+                id: <i64 as __model::Field<__model::Standard>>::read_owned(m.id())
+                    .map_err(at("id"))?,
+                year: <i32 as __model::Field<__model::Standard>>::read_owned(m.year())
+                    .map_err(at("year"))?,
+                runtime: <i16 as __model::Field<__model::Standard>>::read_owned(m.runtime())
+                    .map_err(at("runtime"))?,
+                age_rating: <i8 as __model::Field<__model::Standard>>::read_owned(m.age_rating())
                     .map_err(at("ageRating"))?,
-                grade: <u16 as F<Standard>>::read_owned(m.grade()).map_err(at("grade"))?,
-                released: <bool as F<Standard>>::read_owned(m.released())
+                grade: <u16 as __model::Field<__model::Standard>>::read_owned(m.grade())
+                    .map_err(at("grade"))?,
+                released: <bool as __model::Field<__model::Standard>>::read_owned(m.released())
                     .map_err(at("released"))?,
-                rating: <f32 as F<Standard>>::read_owned(m.rating()).map_err(at("rating"))?,
-                score: <f64 as F<Standard>>::read_owned(m.score()).map_err(at("score"))?,
-                title: <String as F<Standard>>::read_owned(m.title()).map_err(at("title"))?,
-                code: <String as F<Inline>>::read_owned(m.code()).map_err(at("code"))?,
-                original_title: <String as F<Standard>>::read_owned(m.original_title())
-                    .map_err(at("originalTitle"))?,
-                tagline: <Option<String> as F<Standard>>::read_owned(m.tagline())
-                    .map_err(at("tagline"))?,
-                budget: <Option<i32> as F<Standard>>::read_owned(m.budget())
+                rating: <f32 as __model::Field<__model::Standard>>::read_owned(m.rating())
+                    .map_err(at("rating"))?,
+                score: <f64 as __model::Field<__model::Standard>>::read_owned(m.score())
+                    .map_err(at("score"))?,
+                title: <String as __model::Field<__model::Standard>>::read_owned(m.title())
+                    .map_err(at("title"))?,
+                code: <String as __model::Field<__model::Inline>>::read_owned(m.code())
+                    .map_err(at("code"))?,
+                original_title: <String as __model::Field<__model::Standard>>::read_owned(
+                    m.original_title(),
+                )
+                .map_err(at("originalTitle"))?,
+                tagline: <Option<String> as __model::Field<__model::Standard>>::read_owned(
+                    m.tagline(),
+                )
+                .map_err(at("tagline"))?,
+                budget: <Option<i32> as __model::Field<__model::Standard>>::read_owned(m.budget())
                     .map_err(at("budget"))?,
-                box_office: <Option<i64> as F<Inline>>::read_owned(m.box_office())
-                    .map_err(at("boxOffice"))?,
-                sequel_number: <Option<i16> as F<Standard>>::read_owned(m.sequel_number())
-                    .map_err(at("sequelNumber"))?,
-                region: <Option<i8> as F<Standard>>::read_owned(m.region())
+                box_office: <Option<i64> as __model::Field<__model::Inline>>::read_owned(
+                    m.box_office(),
+                )
+                .map_err(at("boxOffice"))?,
+                sequel_number: <Option<i16> as __model::Field<__model::Standard>>::read_owned(
+                    m.sequel_number(),
+                )
+                .map_err(at("sequelNumber"))?,
+                region: <Option<i8> as __model::Field<__model::Standard>>::read_owned(m.region())
                     .map_err(at("region"))?,
-                initial: <Option<u16> as F<Standard>>::read_owned(m.initial())
-                    .map_err(at("initial"))?,
-                color: <Option<bool> as F<Standard>>::read_owned(m.color()).map_err(at("color"))?,
-                aspect: <Option<f32> as F<Standard>>::read_owned(m.aspect())
+                initial: <Option<u16> as __model::Field<__model::Standard>>::read_owned(
+                    m.initial(),
+                )
+                .map_err(at("initial"))?,
+                color: <Option<bool> as __model::Field<__model::Standard>>::read_owned(m.color())
+                    .map_err(at("color"))?,
+                aspect: <Option<f32> as __model::Field<__model::Standard>>::read_owned(m.aspect())
                     .map_err(at("aspect"))?,
-                gross: <Option<f64> as F<Standard>>::read_owned(m.gross()).map_err(at("gross"))?,
-                views: <Option<i64> as F<Standard>>::read_owned(m.views()).map_err(at("views"))?,
-                poster: <Option<Vec<u8>> as F<Standard>>::read_owned(m.poster())
-                    .map_err(at("poster"))?,
-                genre: <Genre as F<Standard>>::read_owned(m.genre()).map_err(at("genre"))?,
-                premiere: <Option<SystemTime> as F<Standard>>::read_owned(m.premiere())
-                    .map_err(at("premiere"))?,
-                studio: <Option<Arc<Studio>> as F<Standard>>::read_owned(m.studio())
-                    .map_err(at("studio"))?,
-                cast: <Option<Vec<Person>> as F<Standard>>::read_owned(m.cast())
-                    .map_err(at("cast"))?,
-                tags: <HashSet<String> as F<Standard>>::read_owned(m.tags()).map_err(at("tags"))?,
-                crew: <HashSet<Person> as F<Standard>>::read_owned(m.crew()).map_err(at("crew"))?,
-                crew_by_name: <HashSet<Person> as F<Standard>>::read_owned(m.crew_by_name())
-                    .map_err(at("crewByName"))?,
-                ratings: <HashMap<String, i32> as F<Standard>>::read_owned(m.ratings())
-                    .map_err(at("ratings"))?,
-                awards: <HashMap<String, i32> as F<Standard>>::read_owned(m.awards())
-                    .map_err(at("awards"))?,
-                keywords: <Vec<String> as F<Standard>>::read_owned(m.keywords())
-                    .map_err(at("keywords"))?,
-                releases: <HashSet<ReleaseInfo> as F<Standard>>::read_owned(m.releases())
-                    .map_err(at("releases"))?,
+                gross: <Option<f64> as __model::Field<__model::Standard>>::read_owned(m.gross())
+                    .map_err(at("gross"))?,
+                views: <Option<i64> as __model::Field<__model::Standard>>::read_owned(m.views())
+                    .map_err(at("views"))?,
+                poster: <Option<Vec<u8>> as __model::Field<__model::Standard>>::read_owned(
+                    m.poster(),
+                )
+                .map_err(at("poster"))?,
+                genre: <Genre as __model::Field<__model::Standard>>::read_owned(m.genre())
+                    .map_err(at("genre"))?,
+                premiere: <Option<SystemTime> as __model::Field<__model::Standard>>::read_owned(
+                    m.premiere(),
+                )
+                .map_err(at("premiere"))?,
+                studio: <Option<Arc<Studio>> as __model::Field<__model::Standard>>::read_owned(
+                    m.studio(),
+                )
+                .map_err(at("studio"))?,
+                cast: <Option<Vec<Person>> as __model::Field<__model::Standard>>::read_owned(
+                    m.cast(),
+                )
+                .map_err(at("cast"))?,
+                tags: <HashSet<String> as __model::Field<__model::Standard>>::read_owned(m.tags())
+                    .map_err(at("tags"))?,
+                crew: <HashSet<Person> as __model::Field<__model::Standard>>::read_owned(m.crew())
+                    .map_err(at("crew"))?,
+                crew_by_name: <HashSet<Person> as __model::Field<__model::Standard>>::read_owned(
+                    m.crew_by_name(),
+                )
+                .map_err(at("crewByName"))?,
+                ratings: <HashMap<String, i32> as __model::Field<__model::Standard>>::read_owned(
+                    m.ratings(),
+                )
+                .map_err(at("ratings"))?,
+                awards: <HashMap<String, i32> as __model::Field<__model::Standard>>::read_owned(
+                    m.awards(),
+                )
+                .map_err(at("awards"))?,
+                keywords: <Vec<String> as __model::Field<__model::Standard>>::read_owned(
+                    m.keywords(),
+                )
+                .map_err(at("keywords"))?,
+                releases: <HashSet<ReleaseInfo> as __model::Field<__model::Standard>>::read_owned(
+                    m.releases(),
+                )
+                .map_err(at("releases"))?,
                 // `skip` fields.
-                cache: Default::default(),
-                note: Default::default(),
+                cache: ::core::default::Default::default(),
+                note: ::core::default::Default::default(),
             })
         }
     }
@@ -807,14 +790,16 @@ const _: () = {
         type View = __model::RefView<<Movie as __model::HollowType>::TypeView>;
         type Value<'a> = MovieRef<'a>;
 
-        fn describe(cx: &mut __model::FieldDescribe<'_>) -> Result<(), __model::Error> {
+        fn describe(
+            cx: &mut __model::FieldDescribe<'_>,
+        ) -> ::core::result::Result<(), __model::Error> {
             cx.reference::<Movie>()
         }
 
         fn write(
             &self,
             out: &mut __model::FieldWriter<'_, '_>,
-        ) -> Result<(), ::hollow_native::write::Error> {
+        ) -> ::core::result::Result<(), ::hollow_native::write::Error> {
             out.set_reference(|cx| __model::HollowType::add(self, cx))
         }
 
@@ -822,13 +807,17 @@ const _: () = {
             cx.reference::<Movie>()
         }
 
-        fn get(view: &Self::View, ordinal: Ordinal) -> Option<MovieRef<'_>> {
-            let (target, referenced) = view.follow(ordinal)?;
-            <Movie as __model::HollowType>::get(target, referenced)
+        fn get<'a>(
+            view: &'a Self::View,
+            record: ::hollow_native::read::ObjectRecord<'a>,
+        ) -> ::core::option::Option<MovieRef<'a>> {
+            view.get::<Movie>(record)
         }
 
-        fn read_owned(value: Option<MovieRef<'_>>) -> Result<Movie, __model::Error> {
-            <Movie as __model::HollowType>::read_owned(value.ok_or(__model::Error::Null)?)
+        fn read_owned(
+            value: ::core::option::Option<MovieRef<'_>>,
+        ) -> ::core::result::Result<Movie, __model::Error> {
+            __model::HollowType::read_owned(value.ok_or(__model::Error::Null)?)
         }
     }
 
@@ -837,16 +826,20 @@ const _: () = {
         type Key<'k> = <i64 as __model::KeyField>::Key<'k>;
     }
 
-    /// One getter per field: `$getter, $position, $type as $mode`.
+    /// One getter per field: `$getter, $position, $type, $mode, $doc`.
     macro_rules! getters {
         ($($getter:ident, $pos:tt, $ty:ty, $mode:ident, $doc:literal;)*) => {
             impl<'a> MovieRef<'a> {
                 $(
                     #[doc = $doc]
+                    #[inline(always)]
                     pub(crate) fn $getter(
                         self,
-                    ) -> Option<<$ty as __model::Field<$mode>>::Value<'a>> {
-                        <$ty as __model::Field<$mode>>::get(&self.view.fields().$pos, self.ordinal)
+                    ) -> ::core::option::Option<<$ty as __model::Field<__model::$mode>>::Value<'a>> {
+                        <$ty as __model::Field<__model::$mode>>::get(
+                            &self.view.fields().$pos,
+                            self.view.record(self.at)?,
+                        )
                     }
                 )*
             }
@@ -854,50 +847,51 @@ const _: () = {
     }
 
     getters! {
-        id, 0, i64, Standard, "The `id` field (`long`).";
-        year, 1, i32, Standard, "The `year` field (`int`).";
-        runtime, 2, i16, Standard, "The `runtime` field (`int`).";
-        age_rating, 3, i8, Standard, "The `ageRating` field (`int`).";
-        grade, 4, u16, Standard, "The `grade` field (`int`).";
-        released, 5, bool, Standard, "The `released` field (`boolean`).";
-        rating, 6, f32, Standard, "The `rating` field (`float`).";
-        score, 7, f64, Standard, "The `score` field (`double`).";
-        title, 8, String, Standard, "The `title` field, read through its `String` record.";
-        code, 9, String, Inline, "The `code` field (`string`).";
-        original_title, 10, String, Standard, "The `originalTitle` field, through its `MovieTitle` record.";
-        tagline, 11, Option<String>, Standard, "The `tagline` field, through its `String` record.";
-        budget, 12, Option<i32>, Standard, "The `budget` field, through its `Integer` record.";
-        box_office, 13, Option<i64>, Inline, "The `boxOffice` field (`long`).";
-        sequel_number, 14, Option<i16>, Standard, "The `sequelNumber` field, through its `Short` record.";
-        region, 15, Option<i8>, Standard, "The `region` field, through its `Byte` record.";
-        initial, 16, Option<u16>, Standard, "The `initial` field, through its `Character` record.";
-        color, 17, Option<bool>, Standard, "The `color` field, through its `Boolean` record.";
-        aspect, 18, Option<f32>, Standard, "The `aspect` field, through its `Float` record.";
-        gross, 19, Option<f64>, Standard, "The `gross` field, through its `Double` record.";
-        views, 20, Option<i64>, Standard, "The `views` field, through its `Long` record.";
-        poster, 21, Option<Vec<u8>>, Standard, "The `poster` field (`bytes`).";
-        genre, 22, Genre, Standard, "The `genre` field: the `Genre` record.";
-        premiere, 23, Option<SystemTime>, Standard, "The `premiere` field, through its `Date` record.";
-        studio, 24, Option<Arc<Studio>>, Standard, "The `studio` field: the `Studio` record's handle.";
-        cast, 25, Option<Vec<Person>>, Standard, "The `cast` field: the `ListOfPerson` record.";
-        tags, 26, HashSet<String>, Standard, "The `tags` field: the `SetOfString` record.";
-        crew, 27, HashSet<Person>, Standard, "The `crew` field: the `SetOfPerson` record.";
-        crew_by_name, 28, HashSet<Person>, Standard, "The `crewByName` field: the `CrewByName` record.";
-        ratings, 29, HashMap<String, i32>, Standard, "The `ratings` field: the `MapOfStringToInteger` record.";
-        awards, 30, HashMap<String, i32>, Standard, "The `awards` field: the `Awards` record.";
-        keywords, 31, Vec<String>, Standard, "The `keywords` field: the `ListOfString` record of `Keyword`s.";
-        releases, 32, HashSet<ReleaseInfo>, Standard, "The `releases` field: the `SetOfRelease` record.";
+        id, 0, i64, Standard, "The `id` field (long).";
+        year, 1, i32, Standard, "The `year` field (int).";
+        runtime, 2, i16, Standard, "The `runtime` field (int).";
+        age_rating, 3, i8, Standard, "The `ageRating` field (int).";
+        grade, 4, u16, Standard, "The `grade` field (int).";
+        released, 5, bool, Standard, "The `released` field (boolean).";
+        rating, 6, f32, Standard, "The `rating` field (float).";
+        score, 7, f64, Standard, "The `score` field (double).";
+        title, 8, String, Standard, "The `title` field (a reference to `String`).";
+        code, 9, String, Inline, "The `code` field (string).";
+        original_title, 10, String, Standard, "The `originalTitle` field (a reference to `MovieTitle`).";
+        tagline, 11, Option<String>, Standard, "The `tagline` field (a reference to `String`).";
+        budget, 12, Option<i32>, Standard, "The `budget` field (a reference to `Integer`).";
+        box_office, 13, Option<i64>, Inline, "The `boxOffice` field (long).";
+        sequel_number, 14, Option<i16>, Standard, "The `sequelNumber` field (a reference to `Short`).";
+        region, 15, Option<i8>, Standard, "The `region` field (a reference to `Byte`).";
+        initial, 16, Option<u16>, Standard, "The `initial` field (a reference to `Character`).";
+        color, 17, Option<bool>, Standard, "The `color` field (a reference to `Boolean`).";
+        aspect, 18, Option<f32>, Standard, "The `aspect` field (a reference to `Float`).";
+        gross, 19, Option<f64>, Standard, "The `gross` field (a reference to `Double`).";
+        views, 20, Option<i64>, Standard, "The `views` field (a reference to `Long`).";
+        poster, 21, Option<Vec<u8>>, Standard, "The `poster` field (bytes).";
+        genre, 22, Genre, Standard, "The `genre` field (a reference to `Genre`).";
+        premiere, 23, Option<SystemTime>, Standard, "The `premiere` field (a reference to `Date`).";
+        studio, 24, Option<Arc<Studio>>, Standard, "The `studio` field (a reference to `Studio`).";
+        cast, 25, Option<Vec<Person>>, Standard, "The `cast` field (a reference to `ListOfPerson`).";
+        tags, 26, HashSet<String>, Standard, "The `tags` field (a reference to `SetOfString`).";
+        crew, 27, HashSet<Person>, Standard, "The `crew` field (a reference to `SetOfPerson`).";
+        crew_by_name, 28, HashSet<Person>, Standard, "The `crewByName` field (a reference to `CrewByName`).";
+        ratings, 29, HashMap<String, i32>, Standard, "The `ratings` field (a reference to `MapOfStringToInteger`).";
+        awards, 30, HashMap<String, i32>, Standard, "The `awards` field (a reference to `Awards`).";
+        keywords, 31, Vec<String>, Standard, "The `keywords` field (a reference to `ListOfString`).";
+        releases, 32, HashSet<ReleaseInfo>, Standard, "The `releases` field (a reference to `SetOfRelease`).";
     }
 
     impl MovieRef<'_> {
         /// The record's ordinal.
-        pub(crate) fn ordinal(self) -> Ordinal {
-            self.ordinal
+        #[inline]
+        pub(crate) fn ordinal(self) -> ::hollow_native::read::Ordinal {
+            self.at.ordinal()
         }
 
         /// Reads the record, and everything it references, into an owned
         /// `Movie`; `cache` and `note` are left empty.
-        pub(crate) fn read_owned(self) -> Result<Movie, __model::Error> {
+        pub(crate) fn read_owned(self) -> ::core::result::Result<Movie, __model::Error> {
             <Movie as __model::HollowType>::read_owned(self)
         }
     }

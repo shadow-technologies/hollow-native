@@ -107,7 +107,7 @@ fn produce(
 
 /// A directory to stage blobs in, next to `out` so that publishing links
 /// them rather than copying them.
-fn staging_dir(out: &Path) -> PathBuf {
+pub(crate) fn staging_dir(out: &Path) -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let name = out
         .file_name()
