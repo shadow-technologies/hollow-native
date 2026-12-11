@@ -12,8 +12,10 @@ mod bench;
 mod digest;
 mod dump;
 mod filter;
+mod ingest;
 mod input;
 mod json;
+mod produce;
 mod queries;
 mod query;
 mod scenario;
@@ -39,9 +41,8 @@ fn main() -> ExitCode {
         Some("bench") => bench::run(&args),
         Some("dump") => dump::run(&args),
         Some("query") => query::run(&args),
-        Some(command @ ("produce" | "produce-mapped")) => {
-            Err(format!("{command} is not implemented yet").into())
-        }
+        Some("produce") => produce::run(&args),
+        Some("produce-mapped") => Err("produce-mapped is not implemented yet".into()),
         _ => {
             eprintln!("usage: hollow-parity <produce|produce-mapped|dump|query|bench> ...");
             return ExitCode::from(2);
