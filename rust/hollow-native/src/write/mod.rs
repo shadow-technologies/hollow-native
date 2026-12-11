@@ -150,6 +150,8 @@
 
 mod error;
 mod mutations;
+mod ordinal_map;
+mod populated;
 mod state;
 mod writer;
 
