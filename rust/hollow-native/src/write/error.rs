@@ -107,6 +107,18 @@ pub enum Error {
     /// [`Writer::add`](super::Writer::add) of the type, or
     /// [`WriteState::register`](super::WriteState::register), describes it.
     Mapping(model::Error),
+    /// The hash key of a set or map type names a field path that does not
+    /// lead to a value of the element (key) type: a field it lacks, a field
+    /// that is not a reference followed by more of the path, or a reference
+    /// that cannot be expanded. Java fails the write the same way; a path
+    /// through a type that is not registered falls back to hashing ordinals
+    /// instead, as in Java. Reported by the writes of blobs.
+    InvalidHashKey {
+        /// The set or map type.
+        type_name: String,
+        /// What is wrong with the path.
+        reason: String,
+    },
     /// A key-based mutation names a type that declares no primary key.
     NoPrimaryKey {
         /// The type's name.
@@ -196,6 +208,9 @@ impl fmt::Display for Error {
                 reason,
             } => write!(f, "{type_name}.{field}: {reason}"),
             Error::Mapping(err) => fmt::Display::fmt(err, f),
+            Error::InvalidHashKey { type_name, reason } => {
+                write!(f, "hash key of {type_name}: {reason}")
+            }
             Error::NoPrimaryKey { type_name } => {
                 write!(f, "type {type_name} declares no primary key")
             }

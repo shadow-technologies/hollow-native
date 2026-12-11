@@ -2,6 +2,13 @@
 
 //! The changes of an incremental cycle, keyed by primary key.
 
+// Not built yet: the incremental producer phase implements it.
+#![allow(
+    unused_variables,
+    dead_code,
+    reason = "implemented with the incremental producer"
+)]
+
 use std::fmt;
 
 use super::{Error, Ordinal, Writer};
