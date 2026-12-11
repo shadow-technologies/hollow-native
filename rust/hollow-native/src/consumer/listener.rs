@@ -58,6 +58,10 @@ use crate::read::ReadState;
 ///     }
 /// }
 /// ```
+#[allow(
+    unused_variables,
+    reason = "the default methods name their parameters for the documentation"
+)]
 pub trait RefreshListener: Send + Sync {
     /// The version a refresh was asked for, with its announcement's
     /// metadata, before it starts (Java's `versionDetected`).

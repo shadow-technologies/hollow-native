@@ -18,7 +18,9 @@ use std::io::{self, BufReader, BufWriter, Write};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 
+use hollow_native::consumer::{Consumer, FilesystemRetriever, RefreshListener};
 use hollow_native::read::{
     FieldValue, HollowStr, ObjectState, Ordinal, ReadOptions, ReadState, TypeFilter, TypeState,
 };
@@ -56,11 +58,7 @@ pub(crate) fn run(args: &Args) -> Result<(), Box<dyn Error>> {
         Some(path) => ReadOptions::new().filter(load_filter(Path::new(path))?),
     };
     fs::create_dir_all(out)?;
-    let mut session = Session {
-        blobs,
-        options,
-        state: None,
-    };
+    let mut session = Session::new(blobs, options);
     for (i, step) in args.positional().iter().enumerate() {
         let result = if generated {
             Err("the generated API (--api generated) is not implemented yet".to_owned())
@@ -75,8 +73,9 @@ pub(crate) fn run(args: &Args) -> Result<(), Box<dyn Error>> {
             }
         };
         if mode.ordinal {
+            let consumer = session.consumer_lines();
             write_file(&out.join(format!("step-{i}.ordinal.dump")), |w| {
-                write_ordinal(w, &state)
+                write_ordinal(w, &state, consumer.as_ref())
             })?;
             write_file(&out.join(format!("step-{i}.checksum.dump")), |w| {
                 writeln!(w, "#hollow-parity-dump v1 checksum")?;
@@ -100,15 +99,76 @@ struct Mode {
 }
 
 /// A consumer-side session over a blob directory, driven by the protocol's
-/// steps: the state the last step reached.
+/// steps, as the Java (`Session.java`) and Go (`godriver/session.go`)
+/// drivers run them: `snapshot:` and the delta steps after it use the
+/// blob reader API on one state; `refresh:` steps move a consumer (created
+/// by the first of them, reading the directory through a
+/// `FilesystemRetriever`, with the session's filter) with its own update
+/// planning. The two are separate: a refresh starts from the consumer's
+/// version, whatever reader steps came between, and a delta step applies
+/// to the state of the last `snapshot:` step.
 pub(crate) struct Session<'a> {
-    pub(crate) blobs: &'a Path,
-    pub(crate) options: ReadOptions,
+    blobs: &'a Path,
+    options: ReadOptions,
     /// The state of the last `snapshot:` step and the deltas after it.
-    pub(crate) state: Option<ReadState>,
+    state: Option<ReadState>,
+    /// The consumer of `refresh:` steps, once one ran.
+    consumer: Option<Consumer>,
+    /// Records the transitions of the refresh in progress.
+    recorder: Arc<Transitions>,
+    /// The transitions of the latest refresh step, as the dump writes them
+    /// (`snapshot:1`, `delta:2`).
+    transitions: Vec<String>,
 }
 
-impl Session<'_> {
+/// Records the blobs a refresh applies.
+#[derive(Default)]
+struct Transitions(Mutex<Vec<String>>);
+
+impl Transitions {
+    fn record(&self, transition: String) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(transition);
+    }
+
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+impl RefreshListener for Transitions {
+    fn snapshot_applied(&self, version: i64, _: &ReadState) {
+        self.record(format!("snapshot:{version}"));
+    }
+
+    fn delta_applied(&self, _: i64, to: i64, _: &ReadState) {
+        self.record(format!("delta:{to}"));
+    }
+}
+
+/// What the ordinal dump says of the consumer: its version and the
+/// transitions of the latest refresh step.
+pub(crate) struct ConsumerLines {
+    pub(crate) version: i64,
+    pub(crate) transitions: Vec<String>,
+}
+
+impl<'a> Session<'a> {
+    /// A session over the blobs in `blobs`, reading with `options` (the
+    /// filter of every state, read or refreshed).
+    pub(crate) fn new(blobs: &'a Path, options: ReadOptions) -> Session<'a> {
+        Session {
+            blobs,
+            options,
+            state: None,
+            consumer: None,
+            recorder: Arc::default(),
+            transitions: Vec::new(),
+        }
+    }
+
     /// Applies one step and returns the state it leads to, or why it
     /// failed. A panic of the library is the step's failure too. A failed
     /// step leaves the session's state as it was.
@@ -123,7 +183,7 @@ impl Session<'_> {
                     .map_err(|e| format!("read snapshot-{arg}: {e}"))?
             }
             "delta" | "reversedelta" => {
-                // As the Java and Go drivers: deltas apply to the state of a
+                // As the Java driver: deltas apply to the state of a
                 // snapshot step.
                 let state = self
                     .state
@@ -134,14 +194,42 @@ impl Session<'_> {
                     .map_err(|e| format!("apply {kind}-{arg}: {e}"))?
             }
             "refresh" => {
-                return Err(format!(
-                    "step {step}: refresh steps are not implemented yet by the Rust driver"
-                ));
+                let version: i64 = arg
+                    .parse()
+                    .map_err(|e| format!("refresh step {step:?}: {e}"))?;
+                return self.refresh(version);
             }
             _ => return Err(format!("unknown step {step:?}")),
         };
         self.state = Some(next.clone());
         Ok(next)
+    }
+
+    /// Moves the consumer to `version`, creating it first if no refresh
+    /// step ran yet, and returns the state it publishes.
+    fn refresh(&mut self, version: i64) -> Result<ReadState, String> {
+        let (blobs, options, recorder) = (self.blobs, &self.options, &self.recorder);
+        let consumer = self.consumer.get_or_insert_with(|| {
+            Consumer::builder(FilesystemRetriever::new(blobs))
+                .read_options(options.clone())
+                .listener(Arc::clone(recorder))
+                .build()
+        });
+        let result = catch_panic(|| consumer.refresh_to(version));
+        self.transitions = self.recorder.take();
+        let bundle = result?.map_err(|e| format!("refresh to version {version}: {e}"))?;
+        Ok(bundle.state().clone())
+    }
+
+    /// The consumer's version and the transitions of the latest refresh
+    /// step, once a refresh step has run (and left the consumer at a
+    /// version): what the ordinal dumps of every later step start with, as
+    /// in the Java and Go drivers.
+    pub(crate) fn consumer_lines(&self) -> Option<ConsumerLines> {
+        Some(ConsumerLines {
+            version: self.consumer.as_ref()?.current().version()?,
+            transitions: self.transitions.clone(),
+        })
     }
 
     /// Opens blob `name` of the blob directory, buffered.
@@ -178,8 +266,16 @@ fn write_file(
 
 /// The ordinal dump: header tags, then every type, sorted by name, with its
 /// schema and its records in ascending ordinal order.
-fn write_ordinal(w: &mut impl Write, state: &ReadState) -> io::Result<()> {
+fn write_ordinal(
+    w: &mut impl Write,
+    state: &ReadState,
+    consumer: Option<&ConsumerLines>,
+) -> io::Result<()> {
     writeln!(w, "#hollow-parity-dump v1 ordinal")?;
+    if let Some(consumer) = consumer {
+        writeln!(w, "version {}", consumer.version)?;
+        writeln!(w, "transitions {}", consumer.transitions.join(","))?;
+    }
     let mut line = String::new();
     // Java sorts the tags in a TreeMap: by UTF-16 code units.
     let mut tags: Vec<(&String, &String)> = state.header_tags().iter().collect();
@@ -629,9 +725,59 @@ mod tests {
         fs::remove_dir_all(out.parent().unwrap()).unwrap();
     }
 
+    /// Refresh steps move one consumer, which plans its own transitions:
+    /// the ordinal dumps of every step from the first refresh on carry the
+    /// consumer's version and the latest refresh's transitions, as the Java
+    /// and Go drivers write them, and a refresh reaches the state the
+    /// reader steps reach.
+    #[test]
+    fn refresh_steps_report_the_consumers_version_and_transitions() {
+        let out = dump_edge_dedup(
+            "refresh-steps",
+            &[
+                "snapshot:1",
+                "refresh:2",
+                "refresh:1",
+                "delta:1-2",
+                "refresh:7",
+            ],
+        );
+        let ordinal = |i| fs::read_to_string(step_file(&out, i, "ordinal.dump")).unwrap();
+        let checksum = |i| fs::read_to_string(step_file(&out, i, "checksum.dump")).unwrap();
+        let first_lines = |i| ordinal(i).lines().take(3).collect::<Vec<_>>().join("\n");
+        assert!(
+            !ordinal(0).contains("\nversion "),
+            "a reader step before any refresh"
+        );
+        assert_eq!(
+            first_lines(1),
+            "#hollow-parity-dump v1 ordinal\nversion 2\ntransitions snapshot:1,delta:2"
+        );
+        assert_eq!(
+            first_lines(2),
+            "#hollow-parity-dump v1 ordinal\nversion 1\ntransitions delta:1"
+        );
+        // A reader step after a refresh: the consumer's lines stay.
+        assert_eq!(
+            first_lines(3),
+            "#hollow-parity-dump v1 ordinal\nversion 1\ntransitions delta:1"
+        );
+        assert_eq!(checksum(3), checksum(1), "refresh:2 and delta:1-2 agree");
+        assert_eq!(
+            ordinal(1).lines().skip(3).collect::<Vec<_>>(),
+            ordinal(3).lines().skip(3).collect::<Vec<_>>()
+        );
+        // Beyond the last version: the refresh stops at the nearest below.
+        assert_eq!(
+            first_lines(4),
+            "#hollow-parity-dump v1 ordinal\nversion 2\ntransitions delta:2"
+        );
+        fs::remove_dir_all(out.parent().unwrap()).unwrap();
+    }
+
     /// A delta needs a state loaded by a snapshot step, as in the Java and
-    /// Go drivers; a delta that does not start from the state is refused;
-    /// refresh steps are not implemented yet.
+    /// Go drivers; a delta that does not start from the state is refused; a
+    /// refresh to a version below every snapshot fails.
     #[test]
     fn refused_steps_write_an_error_file() {
         let out = dump_edge_dedup("refused", &["delta:1-2"]);
@@ -644,9 +790,9 @@ mod tests {
         assert!(error.contains("does not originate"), "{error}");
         fs::remove_dir_all(out.parent().unwrap()).unwrap();
 
-        let out = dump_edge_dedup("refresh", &["refresh:1"]);
+        let out = dump_edge_dedup("refresh", &["refresh:0"]);
         let error = fs::read_to_string(step_file(&out, 0, "error")).unwrap();
-        assert!(error.contains("not implemented yet"), "{error}");
+        assert!(error.contains("no update plan"), "{error}");
         fs::remove_dir_all(out.parent().unwrap()).unwrap();
     }
 }

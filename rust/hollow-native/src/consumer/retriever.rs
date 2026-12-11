@@ -4,11 +4,14 @@
 //! store.
 
 use std::fmt;
-use std::io::{self, Read};
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime};
 
-use crate::blob::Blob;
+use crate::blob::{Blob, BlobKind};
 
 /// Finds and opens the blobs of a Hollow blob store: Java's
 /// `HollowConsumer.BlobRetriever`.
@@ -75,6 +78,31 @@ pub trait BlobRetriever: Send + Sync {
     fn open(&self, blob: &Blob) -> io::Result<Box<dyn Read + Send>>;
 }
 
+/// A shared retriever is a retriever, so that the code that gives one to a
+/// consumer can keep using it (another consumer, a producer that restores
+/// from the same store).
+impl<R: BlobRetriever + ?Sized> BlobRetriever for Arc<R> {
+    fn snapshot(&self, desired_version: i64) -> io::Result<Option<Blob>> {
+        (**self).snapshot(desired_version)
+    }
+
+    fn delta(&self, current_version: i64, desired_version: i64) -> io::Result<Option<Blob>> {
+        (**self).delta(current_version, desired_version)
+    }
+
+    fn reverse_delta(
+        &self,
+        current_version: i64,
+        desired_version: i64,
+    ) -> io::Result<Option<Blob>> {
+        (**self).reverse_delta(current_version, desired_version)
+    }
+
+    fn open(&self, blob: &Blob) -> io::Result<Box<dyn Read + Send>> {
+        (**self).open(blob)
+    }
+}
+
 /// Picks, among deltas (or reverse deltas) that apply to the same version,
 /// the one a refresh toward `desired_version` should take; `None` when
 /// there is none:
@@ -94,7 +122,36 @@ pub trait BlobRetriever: Send + Sync {
 /// directory lists first; see the parity documentation's deliberate
 /// differences.)
 pub fn choose_delta(candidates: &[Blob], desired_version: i64) -> Option<Blob> {
-    todo!()
+    let mut best: Option<Blob> = None;
+    for &candidate in candidates {
+        if best.is_none_or(|b| better_delta(candidate, b, desired_version)) {
+            best = Some(candidate);
+        }
+    }
+    best
+}
+
+/// Whether `c` is a better choice than `b` for a refresh toward `desired`;
+/// both are deltas, or both reverse deltas, from the same version.
+fn better_delta(c: Blob, b: Blob, desired: i64) -> bool {
+    let (c_to, b_to) = (c.to_version(), b.to_version());
+    if matches!(c, Blob::ReverseDelta { .. }) {
+        let (c_ok, b_ok) = (c_to >= desired, b_to >= desired);
+        match (c_ok, b_ok) {
+            (true, false) => true,
+            (false, true) => false,
+            (true, true) => c_to < b_to,
+            (false, false) => c_to > b_to,
+        }
+    } else {
+        let (c_ok, b_ok) = (c_to <= desired, b_to <= desired);
+        match (c_ok, b_ok) {
+            (true, false) => true,
+            (false, true) => false,
+            (true, true) => c_to > b_to,
+            (false, false) => c_to < b_to,
+        }
+    }
 }
 
 /// Reads a blob store laid out on a filesystem as Java's
@@ -164,19 +221,108 @@ impl FilesystemRetriever {
     }
 }
 
+impl FilesystemRetriever {
+    /// The blobs of `kind` in the directory, as their names say; a missing
+    /// directory holds none. Only regular files count, and only names that
+    /// are exactly a blob's ([`Blob::from_local_name`]).
+    fn local(&self, kind: BlobKind) -> io::Result<Vec<Blob>> {
+        let entries = match fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(err),
+        };
+        let mut blobs = Vec::new();
+        for entry in entries {
+            let entry = entry?;
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            let blob = entry.file_name().to_str().and_then(Blob::from_local_name);
+            if let Some(blob) = blob.filter(|b| b.kind() == kind) {
+                blobs.push(blob);
+            }
+        }
+        Ok(blobs)
+    }
+
+    /// Deletes the local blobs of `kind` older than
+    /// [`max_blob_age`](FilesystemRetriever::max_blob_age), if it is set.
+    fn expire(&self, kind: BlobKind) -> io::Result<()> {
+        let Some(age) = self.max_blob_age else {
+            return Ok(());
+        };
+        let Some(cutoff) = SystemTime::now().checked_sub(age) else {
+            return Ok(());
+        };
+        for blob in self.local(kind)? {
+            let path = blob.local_path(&self.root);
+            let expired = fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .is_ok_and(|modified| modified < cutoff);
+            if expired {
+                match fs::remove_file(&path) {
+                    Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The delta or reverse delta (`kind`) from `current` that a refresh
+    /// toward `desired` takes: the local one [`choose_delta`] picks, or the
+    /// fallback's.
+    fn delta_from(&self, kind: BlobKind, current: i64, desired: i64) -> io::Result<Option<Blob>> {
+        self.expire(kind)?;
+        let candidates: Vec<Blob> = self
+            .local(kind)?
+            .into_iter()
+            .filter(|b| b.from_version() == Some(current))
+            .collect();
+        if let Some(best) = choose_delta(&candidates, desired) {
+            return Ok(Some(best));
+        }
+        match (&self.fallback, kind) {
+            (Some(remote), BlobKind::Delta) => remote.delta(current, desired),
+            (Some(remote), _) => remote.reverse_delta(current, desired),
+            (None, _) => Ok(None),
+        }
+    }
+}
+
 impl BlobRetriever for FilesystemRetriever {
     /// `snapshot-<desired_version>` if it is in the directory, and otherwise
     /// the newest local snapshot before it, or the fallback's (as
     /// [`use_existing_stale_snapshot`](FilesystemRetriever::use_existing_stale_snapshot)
     /// decides).
     fn snapshot(&self, desired_version: i64) -> io::Result<Option<Blob>> {
-        todo!()
+        self.expire(BlobKind::Snapshot)?;
+        let exact = Blob::Snapshot {
+            version: desired_version,
+        };
+        if exact.local_path(&self.root).is_file() {
+            return Ok(Some(exact));
+        }
+        let stale = self
+            .local(BlobKind::Snapshot)?
+            .into_iter()
+            .filter(|b| b.to_version() < desired_version)
+            .max_by_key(|b| b.to_version());
+        if stale.is_some() && self.use_existing_stale_snapshot {
+            return Ok(stale);
+        }
+        if let Some(remote) = &self.fallback {
+            if let Some(blob) = remote.snapshot(desired_version)? {
+                return Ok(Some(blob));
+            }
+        }
+        Ok(stale)
     }
 
     /// The local delta from `current_version` ([`choose_delta`] among
     /// several), or the fallback's.
     fn delta(&self, current_version: i64, desired_version: i64) -> io::Result<Option<Blob>> {
-        todo!()
+        self.delta_from(BlobKind::Delta, current_version, desired_version)
     }
 
     /// The local reverse delta from `current_version` ([`choose_delta`]
@@ -186,19 +332,114 @@ impl BlobRetriever for FilesystemRetriever {
         current_version: i64,
         desired_version: i64,
     ) -> io::Result<Option<Blob>> {
-        todo!()
+        self.delta_from(BlobKind::ReverseDelta, current_version, desired_version)
     }
 
-    /// Opens the blob in the directory, retrieving it from the fallback and
-    /// saving it there first when it is missing.
+    /// Opens the blob in the directory. A blob missing from it is opened
+    /// from the fallback, and the reader returned saves what it reads into
+    /// the directory: under a temporary name, renamed to the blob's once
+    /// the fallback's stream has been read to its end. A blob read only
+    /// part way (a failed or cancelled refresh) leaves nothing behind, and
+    /// a failure to save it does not fail the read: the blob is retrieved
+    /// again next time.
     fn open(&self, blob: &Blob) -> io::Result<Box<dyn Read + Send>> {
-        todo!()
+        let path = blob.local_path(&self.root);
+        match File::open(&path) {
+            Ok(file) => return Ok(Box::new(file)),
+            Err(err) if err.kind() == io::ErrorKind::NotFound && self.fallback.is_some() => {}
+            Err(err) => return Err(err),
+        }
+        let remote = self.fallback.as_ref().map(|f| f.open(blob));
+        let source = remote.unwrap_or_else(|| Err(io::ErrorKind::NotFound.into()))?;
+        Ok(Box::new(SavingReader::new(source, path)))
     }
 }
 
 impl fmt::Debug for FilesystemRetriever {
     /// The directory and the options.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        f.debug_struct("FilesystemRetriever")
+            .field("root", &self.root)
+            .field("fallback", &self.fallback.is_some())
+            .field(
+                "use_existing_stale_snapshot",
+                &self.use_existing_stale_snapshot,
+            )
+            .field("max_blob_age", &self.max_blob_age)
+            .finish()
+    }
+}
+
+/// Reads a blob from a fallback store and saves what it reads in the
+/// local directory: a write-through cache that commits, by renaming its
+/// temporary file, only once the whole blob has been read.
+struct SavingReader {
+    source: Box<dyn Read + Send>,
+    /// The temporary file being written and its path; `None` once the blob
+    /// is saved, or when saving it failed.
+    cache: Option<(File, PathBuf)>,
+    /// The blob's path in the directory.
+    path: PathBuf,
+}
+
+impl SavingReader {
+    fn new(source: Box<dyn Read + Send>, path: PathBuf) -> SavingReader {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let cache = path.parent().and_then(|dir| {
+            fs::create_dir_all(dir).ok()?;
+            let name = path.file_name()?.to_string_lossy();
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let tmp = dir.join(format!(".{name}.{}.{n}.tmp", std::process::id()));
+            let file = File::create_new(&tmp).ok()?;
+            Some((file, tmp))
+        });
+        SavingReader {
+            source,
+            cache,
+            path,
+        }
+    }
+
+    /// Stops saving: the temporary file is deleted.
+    fn abandon(&mut self) {
+        if let Some((file, tmp)) = self.cache.take() {
+            drop(file);
+            let _ = fs::remove_file(tmp);
+        }
+    }
+}
+
+impl Read for SavingReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = match self.source.read(buf) {
+            Ok(n) => n,
+            Err(err) => {
+                if err.kind() != io::ErrorKind::Interrupted {
+                    self.abandon();
+                }
+                return Err(err);
+            }
+        };
+        if n == 0 {
+            // The end of the blob: publish the copy under the blob's name.
+            if let Some((file, tmp)) = self.cache.take() {
+                drop(file);
+                if fs::rename(&tmp, &self.path).is_err() {
+                    let _ = fs::remove_file(tmp);
+                }
+            }
+        } else if let Some((file, _)) = &mut self.cache {
+            if file.write_all(&buf[..n]).is_err() {
+                self.abandon();
+            }
+        }
+        Ok(n)
+    }
+}
+
+impl Drop for SavingReader {
+    /// A blob not read to its end is not saved.
+    fn drop(&mut self) {
+        self.abandon();
     }
 }

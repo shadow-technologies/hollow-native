@@ -10,9 +10,6 @@
 //! and the values *attached* to the consumer (indexes, typed views), built
 //! for that state.
 //!
-//! **API draft.** The items of this module are declared and documented but
-//! not implemented yet: their bodies panic with `todo!()`.
-//!
 //! # Starting points
 //!
 //! ```no_run
@@ -131,15 +128,11 @@
 //! | `HollowConsumerMetrics`, `withMetricsCollector` | [`Metrics`], [`MetricsCollector`] |
 //! | `holdVersion`, `HollowVersionHold`, `HollowVersionDiff` | an `Arc<Bundle>` held, and [`ReadState::changes_since`](crate::read::ReadState::changes_since) |
 
-// The bodies of this module are `todo!()` until the consumer is built:
-// parameters and private fields are unused until then. This allowance goes
-// away when the bodies arrive.
-#![allow(unused_variables, dead_code, clippy::needless_pass_by_value)]
-
 mod bundle;
 mod client;
 mod error;
 mod listener;
+mod plan;
 mod retriever;
 mod watcher;
 
@@ -162,23 +155,4 @@ pub use watcher::{AnnouncementWatcher, FilesystemAnnouncementWatcher, Follower};
 pub const LATEST_VERSION: i64 = i64::MAX;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Every type a reader or a refreshing thread shares is `Send + Sync`,
-    /// and the traits are object safe.
-    #[test]
-    fn types_are_send_and_sync() {
-        fn check<T: Send + Sync + ?Sized>() {}
-        check::<Consumer>();
-        check::<Bundle>();
-        check::<Attachment<crate::index::UniqueKeyIndex>>();
-        check::<Follower>();
-        check::<CancelToken>();
-        check::<Error>();
-        check::<dyn BlobRetriever>();
-        check::<dyn AnnouncementWatcher>();
-        check::<dyn RefreshListener>();
-        check::<dyn MetricsCollector>();
-    }
-}
+mod tests;

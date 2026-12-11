@@ -2,14 +2,17 @@
 
 //! Announcement watchers, and following announcements in the background.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::thread::JoinHandle;
-use std::time::Duration;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
-use super::{CancelToken, Consumer, VersionInfo};
+use super::{CancelToken, Consumer, RefreshTarget, VersionInfo};
+use crate::blob::read_announcement;
 
 /// Reports the version consumers should be on: Java's
 /// `HollowConsumer.AnnouncementWatcher`.
@@ -37,6 +40,14 @@ pub trait AnnouncementWatcher: Send + Sync {
     fn latest(&self) -> io::Result<Option<VersionInfo>>;
 }
 
+/// A shared watcher is a watcher, so that the code that gives one to a
+/// consumer can keep using it.
+impl<W: AnnouncementWatcher + ?Sized> AnnouncementWatcher for Arc<W> {
+    fn latest(&self) -> io::Result<Option<VersionInfo>> {
+        (**self).latest()
+    }
+}
+
 /// Reads the announcement file that Java's `HollowFilesystemAnnouncer` and
 /// this crate's announcer write ([`blob::read_announcement`](crate::blob::read_announcement)):
 /// Java's `HollowFilesystemAnnouncementWatcher`, without its thread.
@@ -57,9 +68,10 @@ impl FilesystemAnnouncementWatcher {
 
 impl AnnouncementWatcher for FilesystemAnnouncementWatcher {
     /// The version in the announcement file, announced, with no metadata;
-    /// `None` when there is no file.
+    /// `None` when there is no file. Only the file's first line is read, as
+    /// in Java.
     fn latest(&self) -> io::Result<Option<VersionInfo>> {
-        todo!()
+        Ok(read_announcement(&self.dir)?.map(|v| VersionInfo::announced(v, BTreeMap::new())))
     }
 }
 
@@ -113,7 +125,19 @@ impl Follower {
     ///
     /// When the thread cannot be created.
     pub fn spawn(consumer: Arc<Consumer>, interval: Duration) -> io::Result<Follower> {
-        todo!()
+        let cancel = CancelToken::new();
+        let thread = thread::Builder::new()
+            .name("hollow-follower".to_owned())
+            .spawn({
+                let consumer = Arc::clone(&consumer);
+                let cancel = cancel.clone();
+                move || follow(&consumer, interval, &cancel)
+            })?;
+        Ok(Follower {
+            consumer,
+            cancel,
+            thread: Some(thread),
+        })
     }
 
     /// The consumer it follows.
@@ -132,13 +156,64 @@ impl Drop for Follower {
     /// Cancels the refresh in progress, if any, and joins the thread. A
     /// panic of the thread (from a listener) is not propagated.
     fn drop(&mut self) {
-        todo!()
+        self.cancel.cancel();
+        if let Some(thread) = self.thread.take() {
+            thread.thread().unpark();
+            // Dropped by its own thread (a listener held it): that thread
+            // ends at its next check of the token.
+            if thread.thread().id() != thread::current().id() {
+                let _ = thread.join();
+            }
+        }
     }
 }
 
 impl fmt::Debug for Follower {
     /// The consumer's current version and whether the thread is running.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        f.debug_struct("Follower")
+            .field("version", &self.consumer.current().version())
+            .field(
+                "running",
+                &self.thread.as_ref().is_some_and(|t| !t.is_finished()),
+            )
+            .finish()
     }
+}
+
+/// The follower's thread: a check at once, then one per `interval`, until
+/// `cancel` is cancelled.
+fn follow(consumer: &Consumer, interval: Duration, cancel: &CancelToken) {
+    while !cancel.is_cancelled() {
+        // A panicking listener fails this check only; the next one runs.
+        let _ = panic::catch_unwind(AssertUnwindSafe(|| check(consumer, cancel)));
+        let deadline = Instant::now() + interval;
+        loop {
+            if cancel.is_cancelled() {
+                return;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            // Woken early by a stop, or spuriously.
+            thread::park_timeout(deadline - now);
+        }
+    }
+}
+
+/// Refreshes `consumer` if the announced version is not its version, or
+/// to the newest version without a watcher. A failure is the consumer's
+/// listeners' and metrics' to report; the next check tries again.
+fn check(consumer: &Consumer, cancel: &CancelToken) {
+    let target = match consumer.watcher() {
+        None => RefreshTarget::Announced,
+        Some(watcher) => match watcher.latest() {
+            // Nothing announced, or unreadable for now.
+            Ok(None) | Err(_) => return,
+            Ok(Some(info)) if Some(info.version) == consumer.current().version() => return,
+            Ok(Some(info)) => RefreshTarget::Version(info),
+        },
+    };
+    let _ = consumer.refresh_with(target, cancel);
 }
