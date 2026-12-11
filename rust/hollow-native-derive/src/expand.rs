@@ -11,7 +11,7 @@
 //! struct is.
 
 use proc_macro2::{Span, TokenStream};
-use quote::{format_ident, quote, quote_spanned};
+use quote::{quote, quote_spanned};
 use syn::spanned::Spanned as _;
 use syn::{Ident, Index, LitStr};
 
@@ -30,12 +30,15 @@ fn lit(s: &str) -> LitStr {
     LitStr::new(s, Span::call_site())
 }
 
-/// `Standard` or `Inline`, the mode a field's options select.
-fn mode(field: &MappedField) -> Ident {
-    if field.inline {
-        format_ident!("Inline")
+/// `Standard` or `Inline`, the mode a field's options select, spanned on
+/// the field's type, so that a type the mode does not map is reported
+/// there.
+fn mode(field: &FieldItem, mapped: &MappedField) -> Ident {
+    let span = field.ty.span();
+    if mapped.inline {
+        Ident::new("Inline", span)
     } else {
-        format_ident!("Standard")
+        Ident::new("Standard", span)
     }
 }
 
@@ -104,13 +107,23 @@ fn expand_struct(s: &StructItem) -> TokenStream {
     // field's type so that a type the mapping refuses is reported there.
     let field_as = |f: &FieldItem, m: &MappedField| {
         let ty = &f.ty;
-        let mode = mode(m);
+        let mode = mode(f, m);
         quote_spanned!(ty.span()=> <#ty as __model::Field<__model::#mode>>)
     };
 
+    // One check per field, spanned on its type, so that a type the field's
+    // options do not map is reported on the field (the other errors it
+    // causes point at the derive).
+    let checks = mapped.iter().map(|(f, m)| {
+        let field = field_as(f, m);
+        let span = f.ty.span();
+        quote_spanned!(span=> let _ = #field::describe;)
+    });
+
     let views = mapped.iter().map(|(f, m)| {
         let field = field_as(f, m);
-        quote!(#field::View,)
+        let span = f.ty.span();
+        quote_spanned!(span=> #field::View,)
     });
 
     let mut option_consts = Vec::new();
@@ -119,7 +132,7 @@ fn expand_struct(s: &StructItem) -> TokenStream {
         .enumerate()
         .map(|(i, (f, m))| {
             let ty = &f.ty;
-            let mode = mode(m);
+            let mode = mode(f, m);
             let name = lit(&m.name);
             let options = if m.options.is_empty() {
                 quote!(&__model::FieldOptions::new())
@@ -146,12 +159,13 @@ fn expand_struct(s: &StructItem) -> TokenStream {
     let writes = mapped.iter().enumerate().map(|(i, (f, m))| {
         let field = field_as(f, m);
         let fi = &f.ident;
-        quote!(#field::write(&self.#fi, &mut record.field(#i))?;)
+        let span = f.ty.span();
+        quote_spanned!(span=> #field::write(&self.#fi, &mut record.field(#i))?;)
     });
 
     let binds = mapped.iter().enumerate().map(|(i, (f, m))| {
         let ty = &f.ty;
-        let mode = mode(m);
+        let mode = mode(f, m);
         quote!(object.field::<#ty, __model::#mode>(#i),)
     });
 
@@ -162,9 +176,10 @@ fn expand_struct(s: &StructItem) -> TokenStream {
             Some(m) => {
                 let field = field_as(f, m);
                 let name = lit(&m.name);
+                let span = f.ty.span();
+                let read = quote_spanned!(span=> #field::read_owned(value.#fi()));
                 quote! {
-                    #fi: #field::read_owned(value.#fi())
-                        .map_err(|e| e.in_field(#type_name, #name))?,
+                    #fi: #read.map_err(|e| e.in_field(#type_name, #name))?,
                 }
             }
         }
@@ -174,6 +189,9 @@ fn expand_struct(s: &StructItem) -> TokenStream {
         let field = field_as(f, m);
         let fi = &f.ident;
         let pos = Index::from(i);
+        let span = f.ty.span();
+        let value = quote_spanned!(span=> #field::Value<'a>);
+        let get = quote_spanned!(span=> #field::get);
         let doc = lit(&format!(
             "The `{}` field: `None` when it is null or the read state does not hold it.",
             m.name
@@ -181,8 +199,8 @@ fn expand_struct(s: &StructItem) -> TokenStream {
         quote! {
             #[doc = #doc]
             #[inline(always)]
-            #vis fn #fi(self) -> ::core::option::Option<#field::Value<'a>> {
-                #field::get(&self.view.fields().#pos, self.view.record(self.at)?)
+            #vis fn #fi(self) -> ::core::option::Option<#value> {
+                #get(&self.view.fields().#pos, self.view.record(self.at)?)
             }
         }
     });
@@ -247,6 +265,10 @@ fn expand_struct(s: &StructItem) -> TokenStream {
 
         const _: () = {
             use #krate::model as __model;
+
+            const _: () = {
+                #(#checks)*
+            };
 
             impl __model::HollowType for #ident {
                 type TypeView = __model::ObjectView<(#(#views)*)>;
