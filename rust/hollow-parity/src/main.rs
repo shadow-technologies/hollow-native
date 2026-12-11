@@ -15,6 +15,7 @@ mod filter;
 mod input;
 mod json;
 mod queries;
+mod query;
 mod scenario;
 
 use std::process::ExitCode;
@@ -37,7 +38,8 @@ fn main() -> ExitCode {
     let result = match command.as_deref() {
         Some("bench") => bench::run(&args),
         Some("dump") => dump::run(&args),
-        Some(command @ ("produce" | "produce-mapped" | "query")) => {
+        Some("query") => query::run(&args),
+        Some(command @ ("produce" | "produce-mapped")) => {
             Err(format!("{command} is not implemented yet").into())
         }
         _ => {

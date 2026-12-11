@@ -97,15 +97,15 @@ struct Mode {
 
 /// A consumer-side session over a blob directory, driven by the protocol's
 /// steps.
-struct Session<'a> {
-    blobs: &'a Path,
-    options: ReadOptions,
+pub(crate) struct Session<'a> {
+    pub(crate) blobs: &'a Path,
+    pub(crate) options: ReadOptions,
 }
 
 impl Session<'_> {
     /// Applies one step and returns the state it leads to, or why it
     /// failed. A panic of the library is the step's failure too.
-    fn apply(&self, step: &str) -> Result<ReadState, String> {
+    pub(crate) fn apply(&self, step: &str) -> Result<ReadState, String> {
         let (kind, arg) = step
             .split_once(':')
             .ok_or_else(|| format!("malformed step {step:?}"))?;
@@ -503,7 +503,7 @@ fn push_joined<'p>(
 
 /// Reads a filter file, `{"rules": [{"op": ..., "type": ..., "field":
 /// ...}]}`, into Hollow's type filter, applying the rules in order.
-fn load_filter(path: &Path) -> Result<TypeFilter, Box<dyn Error>> {
+pub(crate) fn load_filter(path: &Path) -> Result<TypeFilter, Box<dyn Error>> {
     let rules = Filter::load(path)?.rules;
     let mut filter = TypeFilter::new();
     for rule in rules {

@@ -9,9 +9,6 @@
 //! kept ([`Options::float_text`]) and rendered with
 //! [`crate::json::write_key_tuple`].
 
-// Removed when the commands that use this module are written.
-#![allow(dead_code)]
-
 use std::path::Path;
 
 use crate::input::{InputError, Members, read_json};
