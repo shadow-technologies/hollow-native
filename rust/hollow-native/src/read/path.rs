@@ -334,11 +334,6 @@ impl KeyPath {
             && self.field_type == other.field_type
     }
 
-    /// Whether the path follows at least one reference.
-    pub(crate) fn has_refs(&self) -> bool {
-        !self.refs.is_empty()
-    }
-
     /// The object states the path reads.
     pub(crate) fn states(&self) -> impl Iterator<Item = &Arc<ObjectState>> {
         self.refs

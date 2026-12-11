@@ -165,7 +165,7 @@ impl PackedArray {
     }
 
     /// A mutable copy of the array.
-    pub(crate) fn to_mut(&self) -> PackedArrayMut {
+    pub(crate) fn copy_mut(&self) -> PackedArrayMut {
         PackedArrayMut {
             bytes: self.bytes.clone(),
         }

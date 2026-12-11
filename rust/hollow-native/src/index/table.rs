@@ -39,9 +39,9 @@ impl Packed {
     }
 
     /// A mutable copy of the array.
-    pub(super) fn to_mut(&self) -> PackedMut {
+    pub(super) fn copy_mut(&self) -> PackedMut {
         PackedMut {
-            data: self.data.to_mut(),
+            data: self.data.copy_mut(),
             width: self.width,
         }
     }
