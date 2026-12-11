@@ -298,7 +298,20 @@ impl ReadState {
     /// alive any more, and otherwise leaves the new state unrecorded: this
     /// method then returns `None` for it, never a wrong answer.
     pub fn changes_since(&self, ancestor: &ReadState) -> Option<StateChanges> {
-        changes::changes_since(self, ancestor)
+        changes::changes_since(self, ancestor, |_| true)
+    }
+
+    /// [`changes_since`](ReadState::changes_since) for the types named
+    /// `types` only: what an index needs, at the cost of the changes of the
+    /// types it reads rather than of every type.
+    pub(crate) fn changes_since_in<'n>(
+        &self,
+        ancestor: &ReadState,
+        types: impl IntoIterator<Item = &'n str>,
+    ) -> Option<StateChanges> {
+        let mut types: Vec<&str> = types.into_iter().collect();
+        types.sort_unstable();
+        changes::changes_since(self, ancestor, |name| types.binary_search(&name).is_ok())
     }
 }
 

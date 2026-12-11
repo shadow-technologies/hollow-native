@@ -12,7 +12,7 @@ use std::fs::File;
 use std::io::BufReader;
 use std::time::Instant;
 
-use super::super::Update;
+use super::super::{Update, unique};
 use super::*;
 use crate::test_util::{median_min, perf_dir, thread_cpu_ns};
 
@@ -31,6 +31,9 @@ fn perf_states() -> Vec<ReadState> {
     states
 }
 
+/// The updates or builds timed together.
+const BLOCK: u64 = 15;
+
 /// Times `f` (wall and thread CPU), returning its value.
 fn timed<T>(f: impl FnOnce() -> T) -> (T, u64, u64) {
     let cpu = thread_cpu_ns().unwrap_or(0);
@@ -46,25 +49,45 @@ fn timed<T>(f: impl FnOnce() -> T) -> (T, u64, u64) {
 #[ignore = "a measurement: needs HOLLOW_PERF_DIR, run in release"]
 fn measure_unique_key_index_updates() {
     let states = perf_states();
-    let rounds = 41;
+    let rounds = 9;
     for paths in [&["id"][..], &["name"][..]] {
         for v in 0..3 {
             let (from, to) = (&states[v], &states[v + 1]);
             let index = UniqueKeyIndex::new(from, "Title", paths).unwrap();
             let changes = to.changes_since(from).unwrap();
             let titles = changes.get("Title").unwrap();
-            let (mut update_wall, mut update_cpu, mut build_wall, mut build_cpu) =
-                (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            // As shipped, forced incremental, and a rebuild, interleaved by
+            // blocks of `BLOCK` (the thread CPU clock counts milliseconds
+            // on some machines).
+            let mut walls: [Vec<u64>; 3] = Default::default();
+            let mut cpus: [Vec<u64>; 3] = Default::default();
             let mut outcome = None;
             for _ in 0..rounds {
-                let ((updated, how), wall, cpu) = timed(|| index.update(to).unwrap());
-                update_wall.push(wall);
-                update_cpu.push(cpu);
+                let (how, wall, cpu) = timed(|| {
+                    (0..BLOCK)
+                        .fold(None, |_, _| Some(index.update(to).unwrap().1))
+                        .unwrap()
+                });
                 outcome = Some(how);
-                let (fresh, wall, cpu) = timed(|| UniqueKeyIndex::new(to, "Title", paths).unwrap());
-                build_wall.push(wall);
-                build_cpu.push(cpu);
-                drop((updated, fresh));
+                walls[0].push(wall / BLOCK);
+                cpus[0].push(cpu / BLOCK);
+                unique::cost::ignore(true);
+                let (forced, wall, cpu) = timed(|| {
+                    (0..BLOCK)
+                        .fold(None, |_, _| Some(index.update(to).unwrap().1))
+                        .unwrap()
+                });
+                unique::cost::ignore(false);
+                assert_eq!(forced, Update::Incremental);
+                walls[1].push(wall / BLOCK);
+                cpus[1].push(cpu / BLOCK);
+                let (_, wall, cpu) = timed(|| {
+                    for _ in 0..BLOCK {
+                        drop(UniqueKeyIndex::new(to, "Title", paths).unwrap());
+                    }
+                });
+                walls[2].push(wall / BLOCK);
+                cpus[2].push(cpu / BLOCK);
             }
             // The same answers.
             let (updated, _) = index.update(to).unwrap();
@@ -85,21 +108,23 @@ fn measure_unique_key_index_updates() {
                 updated.duplicate_keys().count(),
                 fresh.duplicate_keys().count()
             );
-            let (uw, uw_min) = median_min(&mut update_wall);
-            let (uc, _) = median_min(&mut update_cpu);
-            let (bw, bw_min) = median_min(&mut build_wall);
-            let (bc, _) = median_min(&mut build_cpu);
+            let stats: Vec<String> = ["updated", "incremental", "rebuild"]
+                .iter()
+                .zip(walls.iter_mut().zip(cpus.iter_mut()))
+                .map(|(name, (wall, cpu))| {
+                    let (w, w_min) = median_min(wall);
+                    let (c, _) = median_min(cpu);
+                    format!("{name}: cpu {c} ns, wall {w} (min {w_min})")
+                })
+                .collect();
             println!(
-                "{paths:?} delta {}-{}: removed {} added {} of {}: {outcome:?}; \
-                 update cpu {uc} ns wall {uw} (min {uw_min}); rebuild cpu {bc} ns wall {bw} \
-                 (min {bw_min}); heap {} vs {}",
+                "{paths:?} delta {}-{}: removed {} added {} of {}: {outcome:?}; {}",
                 v + 1,
                 v + 2,
                 titles.removed().len(),
                 titles.added().len(),
                 root.populated_ordinals().len(),
-                updated.approx_heap_size(),
-                fresh.approx_heap_size(),
+                stats.join("; "),
             );
             assert!(outcome.is_some_and(|o| o != Update::Shared));
         }

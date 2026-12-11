@@ -72,7 +72,8 @@ struct MovieSpec {
 /// How a cycle changes the catalog.
 #[derive(Clone, Copy, Debug)]
 enum Change {
-    /// A few movies removed, modified and added.
+    /// A few movies removed, modified and added: about 6% of the records
+    /// removed or added.
     Usual,
     /// More than a tenth of the movies removed.
     ManyRemoved,
@@ -135,7 +136,8 @@ impl Catalog {
     fn change(&mut self, change: Change) {
         let n = self.movies.len();
         let (remove, modify, add) = match change {
-            Change::Usual => (n * 3 / 100 + 1, n * 5 / 100 + 1, n * 3 / 100 + 1),
+            // Few enough changes that an update costs less than a rebuild.
+            Change::Usual => (n / 100 + 1, n * 2 / 100 + 1, n / 100 + 1),
             Change::ManyRemoved => (n / 5, 0, n / 20),
             Change::Growth => (0, 0, n / 2),
             Change::TitlesOnly | Change::CastsOnly => (0, n / 10 + 1, 0),
@@ -493,6 +495,7 @@ fn unique_key_indexes_follow_delta_chains_exactly() {
         format!("{:?}", Update::Shared),
         format!("{:?}", Update::Rebuilt(Rebuild::ManyRemoved)),
         format!("{:?}", Update::Rebuilt(Rebuild::ReplacedReference)),
+        format!("{:?}", Update::Rebuilt(Rebuild::Costly)),
     ] {
         assert!(
             outcomes.contains_key(&expected),
@@ -587,10 +590,11 @@ fn a_hash_index_keeps_its_tables_when_only_a_hash_key_type_changed() {
 /// findable, the lowest ordinal first, and duplicates exactly counted.
 #[test]
 fn removing_a_duplicate_keeps_the_others() {
-    // Every movie has one of four ids: long runs of duplicates.
+    // Every movie has one of forty ids: runs of duplicates, short enough
+    // for an update to cost less than a rebuild.
     let mut catalog = Catalog::new(7, 200);
     for m in &mut catalog.movies {
-        m.id %= 4;
+        m.id %= 40;
     }
     let mut state = WriteState::new();
     for s in crate::schema::parse_all(MODEL).unwrap() {
@@ -618,7 +622,7 @@ fn removing_a_duplicate_keeps_the_others() {
         incremental += usize::from(how == Update::Incremental);
         let fresh = UniqueKeyIndex::new(&read, "Movie", ["id"]).unwrap();
         assert_same(&updated, &fresh, &index, &format!("step {step}"));
-        for id in 0..4i64 {
+        for id in 0..40i64 {
             assert_eq!(updated.find(id), fresh.find(id), "step {step}, id {id}");
         }
         index = updated;
@@ -796,4 +800,36 @@ fn indexes_follow_javas_delta_chains_exactly() {
     // rebuild (too many records removed, or a wider ordinal).
     eprintln!("{outcomes:?}");
     assert!(outcomes.values().sum::<usize>() > 50, "{outcomes:?}");
+}
+
+/// Long runs of duplicate keys make an update read more keys than a
+/// rebuild would: it gives up and rebuilds, with the same answers.
+#[test]
+fn an_update_reading_more_keys_than_a_rebuild_rebuilds() {
+    let mut catalog = Catalog::new(5, 300);
+    for m in &mut catalog.movies {
+        m.id %= 2;
+    }
+    let mut state = WriteState::new();
+    for s in crate::schema::parse_all(MODEL).unwrap() {
+        state.add_type(s).unwrap();
+    }
+    catalog.write(&state);
+    let mut blob = Vec::new();
+    state.write_snapshot(&mut blob).unwrap();
+    state.prepare_for_next_cycle();
+    let before = ReadState::read_snapshot(&blob[..]).unwrap();
+    for _ in 0..6 {
+        let i = catalog.rng.index(catalog.movies.len());
+        catalog.movies.remove(i);
+    }
+    catalog.write(&state);
+    let mut delta = Vec::new();
+    state.write_delta(&mut delta).unwrap();
+    let after = before.apply_delta(&delta[..]).unwrap();
+    let index = UniqueKeyIndex::new(&before, "Movie", ["id"]).unwrap();
+    let (updated, how) = index.update(&after).unwrap();
+    assert_eq!(how, Update::Rebuilt(Rebuild::Costly));
+    let fresh = UniqueKeyIndex::new(&after, "Movie", ["id"]).unwrap();
+    assert_same(&updated, &fresh, &index, "costly");
 }

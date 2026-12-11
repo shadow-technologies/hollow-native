@@ -325,7 +325,7 @@ impl HashIndex {
         let reason = if match_types != shape.match_types || !plan.reads_like(&table.plan) {
             Rebuild::KeyChanged
         } else {
-            match next.changes_since(state) {
+            match next.changes_since_in(state, table.plan.types_read()) {
                 None => Rebuild::Unrelated,
                 Some(changes) if table.plan.types_read().all(|t| changes.get(t).is_none()) => {
                     let rebound = Table {
