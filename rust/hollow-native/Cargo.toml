@@ -66,6 +66,10 @@ required-features = ["derive"]
 name = "codegen"
 required-features = ["derive"]
 
+[[test]]
+name = "typed_perf"
+required-features = ["derive"]
+
 [lints]
 workspace = true
 
