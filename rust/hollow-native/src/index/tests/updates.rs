@@ -270,7 +270,7 @@ fn chain(seed: u64, changes: &[Change]) -> Chain {
 }
 
 /// A key value, owned.
-fn probe(value: Option<FieldValue<'_>>, field_type: &FieldType) -> Probe {
+pub(super) fn probe(value: Option<FieldValue<'_>>, field_type: &FieldType) -> Probe {
     match (value, field_type) {
         // The values Hollow reads nulls as, which `record_key` gives as
         // `None`, are looked up as themselves.

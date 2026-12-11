@@ -13,6 +13,7 @@
 
 use std::fmt::Write as _;
 
+mod perf;
 mod updates;
 
 use super::*;

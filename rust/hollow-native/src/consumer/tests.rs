@@ -26,6 +26,7 @@ use crate::read::{ReadOptions, ReadState, TypeFilter};
 mod attach;
 mod concurrency;
 mod filesystem;
+mod perf;
 mod refresh;
 
 // ---------------------------------------------------------------------------
