@@ -74,3 +74,39 @@ pub(crate) fn perf_dir() -> std::path::PathBuf {
         .expect("set HOLLOW_PERF_DIR to the blobs of the performance dataset")
         .into()
 }
+
+/// The stack of the thread [`on_small_stack`] runs a test on: a recursion
+/// once per level of a deep input (100,000 types) overflows it at once.
+pub(crate) const SMALL_STACK: usize = 256 * 1024;
+
+/// Runs `f` on a thread with a [`SMALL_STACK`], in a child process of the
+/// test binary: a stack overflow aborts the process that has it, and so a
+/// regression to recursion over a deep input fails the calling test (whose
+/// path is `test`, as `concat!(module_path!(), "::name")` gives it) rather
+/// than aborting the whole test binary.
+pub(crate) fn on_small_stack(test: &str, f: impl FnOnce() + Send + 'static) {
+    const CHILD: &str = "HOLLOW_TEST_ON_SMALL_STACK";
+    // The path within the crate, which the test harness filters by.
+    let name = test.split_once("::").map_or(test, |(_, path)| path);
+    if std::env::var_os(CHILD).is_some_and(|v| v == name) {
+        std::thread::Builder::new()
+            .stack_size(SMALL_STACK)
+            .spawn(f)
+            .unwrap()
+            .join()
+            .unwrap();
+        return;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--test-threads=1", "--nocapture"])
+        .env(CHILD, name)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && stdout.contains("1 passed"),
+        "{name} on a {SMALL_STACK}-byte stack, in a child process: {}\n{stdout}\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

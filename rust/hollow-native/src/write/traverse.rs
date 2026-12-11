@@ -364,12 +364,10 @@ mod tests {
     #[test]
     fn long_chains_are_ordered_on_a_small_stack() {
         const N: usize = 100_000;
-        let order = std::thread::Builder::new()
-            .stack_size(256 * 1024)
-            .spawn(|| dependency_order(&Chain::new(N)))
-            .unwrap()
-            .join()
-            .unwrap();
-        assert_eq!(order, (0..N).rev().collect::<Vec<_>>());
+        let test = concat!(module_path!(), "::long_chains_are_ordered_on_a_small_stack");
+        crate::test_util::on_small_stack(test, || {
+            let order = dependency_order(&Chain::new(N));
+            assert_eq!(order, (0..N).rev().collect::<Vec<_>>());
+        });
     }
 }

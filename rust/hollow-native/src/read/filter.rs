@@ -470,31 +470,31 @@ mod tests {
     #[test]
     fn long_reference_chains_resolve_on_a_small_stack() {
         const N: usize = 100_000;
-        let schemas: Vec<Schema> = (0..N)
-            .map(|i| {
-                let field = schema::Field::new("r", FieldType::Reference(format!("T{}", i + 1)));
-                schema::ObjectSchema::new(format!("T{i}"), vec![field], &[])
-                    .unwrap()
-                    .into()
-            })
-            .collect();
-        let kept = std::thread::Builder::new()
-            .stack_size(256 * 1024)
-            .spawn(move || {
-                let resolved = TypeFilter::new()
-                    .exclude_all()
-                    .include_recursive("T0")
-                    .resolve(&schemas)
-                    .unwrap();
-                schemas
-                    .iter()
-                    .filter(|s| resolved.includes_type(s.name()))
-                    .count()
-            })
-            .unwrap()
-            .join()
-            .unwrap();
-        assert_eq!(kept, N);
+        let test = concat!(
+            module_path!(),
+            "::long_reference_chains_resolve_on_a_small_stack"
+        );
+        crate::test_util::on_small_stack(test, || {
+            let schemas: Vec<Schema> = (0..N)
+                .map(|i| {
+                    let field =
+                        schema::Field::new("r", FieldType::Reference(format!("T{}", i + 1)));
+                    schema::ObjectSchema::new(format!("T{i}"), vec![field], &[])
+                        .unwrap()
+                        .into()
+                })
+                .collect();
+            let resolved = TypeFilter::new()
+                .exclude_all()
+                .include_recursive("T0")
+                .resolve(&schemas)
+                .unwrap();
+            let kept = schemas
+                .iter()
+                .filter(|s| resolved.includes_type(s.name()))
+                .count();
+            assert_eq!(kept, N);
+        });
     }
 
     /// Excluding a field of a type a type-level rule includes does nothing

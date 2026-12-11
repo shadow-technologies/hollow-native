@@ -706,34 +706,29 @@ fn a_populated_ordinal_needs_a_record_in_its_shard() {
 #[test]
 fn hash_keys_through_long_key_chains_bind_on_a_small_stack() {
     const N: usize = 100_001;
-    let mut write = crate::write::WriteState::new();
-    for i in 0..=N {
-        let text = if i < N {
-            format!("T{i} @PrimaryKey(r) {{ T{} r; int x; }}", i + 1)
-        } else {
-            format!("T{i} @PrimaryKey(v) {{ int v; int x; }}")
-        };
-        write.add_type(Schema::parse(&text).unwrap()).unwrap();
-    }
-    write
-        .add_type(Schema::parse("S Set<T0> @HashKey(r);").unwrap())
-        .unwrap();
-    let mut blob = Vec::new();
-    write.write_snapshot(&mut blob).unwrap();
-    let key_types = std::thread::Builder::new()
-        .stack_size(256 * 1024)
-        .spawn(move || {
-            let state = ReadState::read_snapshot(&blob[..]).unwrap();
-            state
-                .set_type("S")
-                .unwrap()
-                .hash_key_types()
-                .map(<[FieldType]>::to_vec)
-        })
-        .unwrap()
-        .join()
-        .unwrap();
-    assert_eq!(key_types, Some(vec![FieldType::Int]));
+    let test = concat!(
+        module_path!(),
+        "::hash_keys_through_long_key_chains_bind_on_a_small_stack"
+    );
+    crate::test_util::on_small_stack(test, || {
+        let mut write = crate::write::WriteState::new();
+        for i in 0..=N {
+            let text = if i < N {
+                format!("T{i} @PrimaryKey(r) {{ T{} r; int x; }}", i + 1)
+            } else {
+                format!("T{i} @PrimaryKey(v) {{ int v; int x; }}")
+            };
+            write.add_type(Schema::parse(&text).unwrap()).unwrap();
+        }
+        write
+            .add_type(Schema::parse("S Set<T0> @HashKey(r);").unwrap())
+            .unwrap();
+        let mut blob = Vec::new();
+        write.write_snapshot(&mut blob).unwrap();
+        let state = ReadState::read_snapshot(&blob[..]).unwrap();
+        let key_types = state.set_type("S").unwrap().hash_key_types();
+        assert_eq!(key_types, Some(&[FieldType::Int][..]));
+    });
 }
 
 /// A one-shard delta of `T { int x; string s; }`, from the state of tag

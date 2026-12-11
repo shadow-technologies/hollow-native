@@ -315,37 +315,33 @@ mod tests {
     #[test]
     fn long_expansions_resolve_on_a_small_stack() {
         const N: usize = 100_000;
-        let schemas: Vec<Schema> = (0..=N)
-            .map(|i| {
-                let fields = if i < N {
-                    vec![
-                        Field::new("r", FieldType::Reference(format!("T{}", i + 1))),
-                        Field::new("x", FieldType::Int),
-                    ]
-                } else {
-                    vec![
-                        Field::new("v", FieldType::Int),
-                        Field::new("x", FieldType::Int),
-                    ]
-                };
-                let key: &[&str] = if i < N { &["r"] } else { &["v"] };
-                ObjectSchema::new(format!("T{i}"), fields, key)
-                    .unwrap()
-                    .into()
-            })
-            .collect();
-        let steps = std::thread::Builder::new()
-            .stack_size(256 * 1024)
-            .spawn(move || {
-                let lookup = |name: &str| {
-                    let i: usize = name.strip_prefix('T')?.parse().ok()?;
-                    schemas.get(i)
-                };
-                resolve(lookup, N + 1, "T0", "r", PathRules::KEY).map(|s| s.len())
-            })
-            .unwrap()
-            .join()
-            .unwrap();
-        assert_eq!(steps, Ok(N + 1));
+        let test = concat!(module_path!(), "::long_expansions_resolve_on_a_small_stack");
+        crate::test_util::on_small_stack(test, || {
+            let schemas: Vec<Schema> = (0..=N)
+                .map(|i| {
+                    let fields = if i < N {
+                        vec![
+                            Field::new("r", FieldType::Reference(format!("T{}", i + 1))),
+                            Field::new("x", FieldType::Int),
+                        ]
+                    } else {
+                        vec![
+                            Field::new("v", FieldType::Int),
+                            Field::new("x", FieldType::Int),
+                        ]
+                    };
+                    let key: &[&str] = if i < N { &["r"] } else { &["v"] };
+                    ObjectSchema::new(format!("T{i}"), fields, key)
+                        .unwrap()
+                        .into()
+                })
+                .collect();
+            let lookup = |name: &str| {
+                let i: usize = name.strip_prefix('T')?.parse().ok()?;
+                schemas.get(i)
+            };
+            let steps = resolve(lookup, N + 1, "T0", "r", PathRules::KEY).map(|s| s.len());
+            assert_eq!(steps, Ok(N + 1));
+        });
     }
 }
