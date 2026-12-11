@@ -258,7 +258,11 @@ impl fmt::Display for ValidationResult {
     /// As Java's `ValidationResult.toString`, details in name order:
     /// `ValidationResult[name="..." result=FAILED message="..." details={...} throwable=null ]`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "ValidationResult[name=\"{}\" result={} ", self.name, self.outcome)?;
+        write!(
+            f,
+            "ValidationResult[name=\"{}\" result={} ",
+            self.name, self.outcome
+        )?;
         match &self.message {
             Some(message) => write!(f, "message=\"{message}\" ")?,
             None => f.write_str("message=null ")?,

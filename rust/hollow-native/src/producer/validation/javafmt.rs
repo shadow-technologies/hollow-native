@@ -13,7 +13,11 @@ pub(super) struct JavaFloat(pub(super) f32);
 
 impl fmt::Display for JavaFloat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&float(f64::from(self.0), format!("{}", self.0), format!("{:e}", self.0)))
+        f.write_str(&float(
+            f64::from(self.0),
+            format!("{}", self.0),
+            format!("{:e}", self.0),
+        ))
     }
 }
 
@@ -35,7 +39,11 @@ fn float(v: f64, plain: String, exp: String) -> String {
         return if v.is_sign_negative() { "-0.0" } else { "0.0" }.to_owned();
     }
     if (1e-3..1e7).contains(&v.abs()) {
-        return if plain.contains('.') { plain } else { plain + ".0" };
+        return if plain.contains('.') {
+            plain
+        } else {
+            plain + ".0"
+        };
     }
     let (mantissa, exponent) = exp.split_once('e').unwrap_or((&exp, "0"));
     let mantissa = if mantissa.contains('.') {

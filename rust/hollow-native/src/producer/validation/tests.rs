@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use super::shipped::modifications;
 use super::*;
 use crate::blob::Blob;
-use crate::producer::{InMemoryBlobStager, InMemoryPublisher, Producer, ProducedState};
+use crate::producer::{InMemoryBlobStager, InMemoryPublisher, ProducedState, Producer};
 use crate::read::ReadState as State;
 use crate::read::ReadState;
 use crate::schema::{self, Schema};
@@ -45,7 +45,10 @@ struct Recorder(Mutex<Vec<ValidationResult>>);
 
 impl Listener for Recorder {
     fn validation_completed(&self, status: &ValidationStatus, _: i64, _: std::time::Duration) {
-        self.0.lock().unwrap().extend(status.results().iter().cloned());
+        self.0
+            .lock()
+            .unwrap()
+            .extend(status.results().iter().cloned());
     }
 }
 
@@ -71,24 +74,35 @@ impl Validator for Modification {
                 .map(|s| s.to_string())
                 .unwrap_or_default()
         };
-        modifications(&self.name, self.type_name, produced, &mut |old, from, new, to| {
-            Ok((self.filter)(&read(old, from), &read(new, to)))
-        })
+        modifications(
+            &self.name,
+            self.type_name,
+            produced,
+            &mut |old, from, new, to| Ok((self.filter)(&read(old, from), &read(new, to))),
+        )
     }
 }
 
 /// The data model of a kind.
 fn model(kind: &str) -> &'static str {
     match kind {
-        "ddd-null-ref" => "RefKey @PrimaryKey(id) { Integer id; String name; }\nInteger { int value; }\nString { string value; }",
+        "ddd-null-ref" => {
+            "RefKey @PrimaryKey(id) { Integer id; String name; }\nInteger { int value; }\nString { string value; }"
+        }
         "nullpk-multi" => "NullableMultiKey @PrimaryKey(id, name) { int id; string name; }",
         "nullpk-nested" | "nullpk-nokey" | "percent-nokey" => {
             "NestedKey @PrimaryKey(nested.id) { NestedValue nested; }\nNestedValue { Integer id; }\nInteger { int value; }"
         }
-        k if k.starts_with("ddd-null") || k.starts_with("nullpk") || k == "percent-null" || k == "modification-null" => {
+        k if k.starts_with("ddd-null")
+            || k.starts_with("nullpk")
+            || k == "percent-null"
+            || k == "modification-null" =>
+        {
             "NullableKey @PrimaryKey(id) { int id; string name; }"
         }
-        k if k.starts_with("ddd") || k.starts_with("min") => "TypeWithPrimaryKey @PrimaryKey(id) { int id; string name; }",
+        k if k.starts_with("ddd") || k.starts_with("min") => {
+            "TypeWithPrimaryKey @PrimaryKey(id) { int id; string name; }"
+        }
         k if k == "variance" || k.starts_with("percent") => {
             "VarianceRecord @PrimaryKey(id, name) { int id; string name; string desc; }"
         }
@@ -100,12 +114,19 @@ fn model(kind: &str) -> &'static str {
 /// nullable keys), rather than registered by the first add as an object
 /// mapper does.
 fn declared(kind: &str) -> bool {
-    model(kind).contains("Nullable") || model(kind).contains("NestedKey") || model(kind).contains("RefKey")
+    model(kind).contains("Nullable")
+        || model(kind).contains("NestedKey")
+        || model(kind).contains("RefKey")
 }
 
 /// Adds one record of the script: `id:name`, `id:name:desc`, `~` for a
 /// null, or a nested id (`~` a null id, `-` a null nested record).
-fn add(state: &WriteState, w: &mut Writer<'_>, schemas: &[Schema], parts: &[&str]) -> Result<(), crate::write::Error> {
+fn add(
+    state: &WriteState,
+    w: &mut Writer<'_>,
+    schemas: &[Schema],
+    parts: &[&str],
+) -> Result<(), crate::write::Error> {
     let top = schemas[0].name();
     let int_ref = |w: &mut Writer<'_>, s: &str| -> Result<u32, crate::write::Error> {
         let t = state.object_type("Integer")?;
@@ -117,7 +138,11 @@ fn add(state: &WriteState, w: &mut Writer<'_>, schemas: &[Schema], parts: &[&str
             let mut nested = None;
             if parts[0] != "-" {
                 let nv = state.object_type("NestedValue")?;
-                let id = if parts[0] == "~" { None } else { Some(int_ref(w, parts[0])?) };
+                let id = if parts[0] == "~" {
+                    None
+                } else {
+                    Some(int_ref(w, parts[0])?)
+                };
                 let mut r = w.object(&nv);
                 if let Some(id) = id {
                     r.set_ref(0, id);
@@ -131,7 +156,11 @@ fn add(state: &WriteState, w: &mut Writer<'_>, schemas: &[Schema], parts: &[&str
             r.add()?;
         }
         "RefKey" => {
-            let id = if parts[0] == "~" { None } else { Some(int_ref(w, parts[0])?) };
+            let id = if parts[0] == "~" {
+                None
+            } else {
+                Some(int_ref(w, parts[0])?)
+            };
             let name = if parts[1] == "~" {
                 None
             } else {
@@ -152,7 +181,12 @@ fn add(state: &WriteState, w: &mut Writer<'_>, schemas: &[Schema], parts: &[&str
             if parts[0] != "~" {
                 r.set_int(0, parts[0].parse().unwrap_or(0));
             }
-            for (i, p) in parts.iter().enumerate().skip(1).take(t.schema().fields().len() - 1) {
+            for (i, p) in parts
+                .iter()
+                .enumerate()
+                .skip(1)
+                .take(t.schema().fields().len() - 1)
+            {
                 if *p != "~" {
                     r.set_str(i, p);
                 }
@@ -174,22 +208,24 @@ fn run_script(script: &str) -> String {
     let mut validator: Option<Arc<dyn Validator>> = None;
     let mut store = InMemoryPublisher::new();
     let mut producer: Option<Producer> = None;
-    let new_producer = |kind: &str, validator: &Arc<dyn Validator>, store: &mut InMemoryPublisher| {
-        *store = InMemoryPublisher::new();
-        let next = AtomicI64::new(0);
-        let mut p = Producer::builder(store.clone())
-            .blob_stager(InMemoryBlobStager)
-            .version_minter(move || next.fetch_add(1, Ordering::Relaxed) + 1)
-            .listener(recorder.clone())
-            .validator(validator.clone())
-            .validator(toggle.clone())
-            .build()
-            .unwrap();
-        if declared(kind) {
-            p.initialize_data_model(&schema::parse_all(model(kind)).unwrap()).unwrap();
-        }
-        p
-    };
+    let new_producer =
+        |kind: &str, validator: &Arc<dyn Validator>, store: &mut InMemoryPublisher| {
+            *store = InMemoryPublisher::new();
+            let next = AtomicI64::new(0);
+            let mut p = Producer::builder(store.clone())
+                .blob_stager(InMemoryBlobStager)
+                .version_minter(move || next.fetch_add(1, Ordering::Relaxed) + 1)
+                .listener(recorder.clone())
+                .validator(validator.clone())
+                .validator(toggle.clone())
+                .build()
+                .unwrap();
+            if declared(kind) {
+                p.initialize_data_model(&schema::parse_all(model(kind)).unwrap())
+                    .unwrap();
+            }
+            p
+        };
     for line in script.lines() {
         let line = line.trim();
         if line.is_empty() {
@@ -207,39 +243,62 @@ fn run_script(script: &str) -> String {
                 let on = move || inc.load(Ordering::Relaxed);
                 let v: Arc<dyn Validator> = match f[1] {
                     "ddd" => Arc::new(DuplicateDataDetectionValidator::new("TypeWithPrimaryKey")),
-                    "ddd-inc" => Arc::new(DuplicateDataDetectionValidator::new("TypeWithPrimaryKey").incremental(on)),
-                    "ddd-name" => Arc::new(DuplicateDataDetectionValidator::new("TypeWithPrimaryKey").field_paths(["name"])),
-                    "ddd-missing" => Arc::new(DuplicateDataDetectionValidator::new("Missing")),
-                    "ddd-null" => Arc::new(DuplicateDataDetectionValidator::new("NullableKey").incremental(on)),
-                    "ddd-null-name" => Arc::new(
-                        DuplicateDataDetectionValidator::new("NullableKey").field_paths(["name"]).incremental(on),
+                    "ddd-inc" => Arc::new(
+                        DuplicateDataDetectionValidator::new("TypeWithPrimaryKey").incremental(on),
                     ),
-                    "ddd-null-ref" => Arc::new(DuplicateDataDetectionValidator::new("RefKey").incremental(on)),
+                    "ddd-name" => Arc::new(
+                        DuplicateDataDetectionValidator::new("TypeWithPrimaryKey")
+                            .field_paths(["name"]),
+                    ),
+                    "ddd-missing" => Arc::new(DuplicateDataDetectionValidator::new("Missing")),
+                    "ddd-null" => Arc::new(
+                        DuplicateDataDetectionValidator::new("NullableKey").incremental(on),
+                    ),
+                    "ddd-null-name" => Arc::new(
+                        DuplicateDataDetectionValidator::new("NullableKey")
+                            .field_paths(["name"])
+                            .incremental(on),
+                    ),
+                    "ddd-null-ref" => {
+                        Arc::new(DuplicateDataDetectionValidator::new("RefKey").incremental(on))
+                    }
                     "variance" => {
                         *threshold.lock().unwrap() = f[2].parse().ok();
                         let t = threshold.clone();
-                        Arc::new(RecordCountVarianceValidator::dynamic("VarianceRecord", move || *t.lock().unwrap()))
+                        Arc::new(RecordCountVarianceValidator::dynamic(
+                            "VarianceRecord",
+                            move || *t.lock().unwrap(),
+                        ))
                     }
                     "min" => {
                         *minimum.lock().unwrap() = f[2].parse().ok();
                         let m = minimum.clone();
-                        Arc::new(MinimumRecordCountValidator::dynamic("TypeWithPrimaryKey", move || *m.lock().unwrap()))
+                        Arc::new(MinimumRecordCountValidator::dynamic(
+                            "TypeWithPrimaryKey",
+                            move || *m.lock().unwrap(),
+                        ))
                     }
                     "min-missing" => Arc::new(MinimumRecordCountValidator::new("Missing", 0)),
                     "nullpk-single" => Arc::new(NullPrimaryKeyFieldValidator::new("NullableKey")),
-                    "nullpk-multi" => Arc::new(NullPrimaryKeyFieldValidator::new("NullableMultiKey")),
+                    "nullpk-multi" => {
+                        Arc::new(NullPrimaryKeyFieldValidator::new("NullableMultiKey"))
+                    }
                     "nullpk-nested" => Arc::new(NullPrimaryKeyFieldValidator::new("NestedKey")),
                     "nullpk-nokey" => Arc::new(NullPrimaryKeyFieldValidator::new("NestedValue")),
                     "nullpk-missing" => Arc::new(NullPrimaryKeyFieldValidator::new("Missing")),
                     k @ ("percent" | "percent-null" | "percent-nokey" | "percent-missing") => {
-                        let value = |s: &str| -> Option<f32> { if s == "-" { None } else { s.parse().ok() } };
-                        let mut t = PercentChangeThreshold::new();
-                        let set = |t: PercentChangeThreshold, v: Option<f32>, which: u8| match (v, which) {
-                            (None, _) => t,
-                            (Some(v), 0) => t.removed(move || v),
-                            (Some(v), 1) => t.added(move || v),
-                            (Some(v), _) => t.updated(move || v),
+                        let value = |s: &str| -> Option<f32> {
+                            if s == "-" { None } else { s.parse().ok() }
                         };
+                        let mut t = PercentChangeThreshold::new();
+                        let set =
+                            |t: PercentChangeThreshold, v: Option<f32>, which: u8| match (v, which)
+                            {
+                                (None, _) => t,
+                                (Some(v), 0) => t.removed(move || v),
+                                (Some(v), 1) => t.added(move || v),
+                                (Some(v), _) => t.updated(move || v),
+                            };
                         let type_name = match k {
                             "percent" => {
                                 t = set(t, value(f[2]), 0);
@@ -280,7 +339,8 @@ fn run_script(script: &str) -> String {
             }
             "init" => {
                 let p = producer.as_mut().unwrap();
-                p.initialize_data_model(&schema::parse_all(model(&kind)).unwrap()).unwrap();
+                p.initialize_data_model(&schema::parse_all(model(&kind)).unwrap())
+                    .unwrap();
             }
             "incremental" => incremental.store(f[1] == "on", Ordering::Relaxed),
             "other" => toggle.0.store(f[1] == "fail", Ordering::Relaxed),
@@ -295,7 +355,11 @@ fn run_script(script: &str) -> String {
                 let version: i64 = f[1].parse().unwrap();
                 let data = store.get(&Blob::Snapshot { version }).expect("snapshot");
                 let state = ReadState::read_snapshot(&data[..]).unwrap();
-                producer.as_mut().unwrap().restore_from_state(version, &state).unwrap();
+                producer
+                    .as_mut()
+                    .unwrap()
+                    .restore_from_state(version, &state)
+                    .unwrap();
             }
             "range" | "nulls" | "cycle" => {
                 let records: Vec<String> = match f[0] {
@@ -303,8 +367,14 @@ fn run_script(script: &str) -> String {
                         let (from, to): (i64, i64) = (f[1].parse().unwrap(), f[2].parse().unwrap());
                         (from..=to).map(|i| format!("{i}:r{i}:")).collect()
                     }
-                    "nulls" => (0..f[1].parse::<usize>().unwrap()).map(|i| format!("~:n{i}")).collect(),
-                    _ => f[1..].iter().filter(|r| !r.is_empty()).map(|r| (*r).to_owned()).collect(),
+                    "nulls" => (0..f[1].parse::<usize>().unwrap())
+                        .map(|i| format!("~:n{i}"))
+                        .collect(),
+                    _ => f[1..]
+                        .iter()
+                        .filter(|r| !r.is_empty())
+                        .map(|r| (*r).to_owned())
+                        .collect(),
                 };
                 recorder.0.lock().unwrap().clear();
                 let p = producer.as_mut().unwrap();
@@ -326,7 +396,11 @@ fn run_script(script: &str) -> String {
                     Ok(v) => out.push_str(&format!("ok {}\n", v.unwrap_or(i64::MIN))),
                 }
                 for r in recorder.0.lock().unwrap().iter() {
-                    let details: Vec<String> = r.details().iter().map(|(k, v)| format!("{k}={v}")).collect();
+                    let details: Vec<String> = r
+                        .details()
+                        .iter()
+                        .map(|(k, v)| format!("{k}={v}"))
+                        .collect();
                     out.push_str(&format!(
                         "  {} {} | {} | {{{}}}\n",
                         r.outcome(),
@@ -353,7 +427,8 @@ fn run_script(script: &str) -> String {
 ///   wrong: the two agree on the result type, the name and the details.
 fn allowed_difference(java: &str, ours: &str) -> bool {
     if java.starts_with("  ERROR ") && ours.starts_with("  ERROR ") {
-        let (j, o): (Vec<&str>, Vec<&str>) = (java.split(" | ").collect(), ours.split(" | ").collect());
+        let (j, o): (Vec<&str>, Vec<&str>) =
+            (java.split(" | ").collect(), ours.split(" | ").collect());
         return j.len() == 3
             && o.len() == 3
             && j[0] == o[0]
@@ -371,7 +446,10 @@ fn allowed_difference(java: &str, ours: &str) -> bool {
         let list = s.split(" ... (").next().unwrap_or("");
         let mut out = HashMap::new();
         for k in list.split("), ") {
-            let (key, c) = k.trim_end_matches(')').split_once(" (count=").unwrap_or((k, "0"));
+            let (key, c) = k
+                .trim_end_matches(')')
+                .split_once(" (count=")
+                .unwrap_or((k, "0"));
             let n: u32 = c.parse().unwrap_or(0);
             let e = out.entry(key.to_owned()).or_insert(0);
             *e = (*e).max(n);
@@ -403,7 +481,10 @@ fn validators_match_java() {
 
 #[test]
 fn results_print_as_javas() {
-    let r = ValidationResult::builder("v").detail("b", 2).detail("a", JavaFloatForTest(1.5)).failed("bad");
+    let r = ValidationResult::builder("v")
+        .detail("b", 2)
+        .detail("a", JavaFloatForTest(1.5))
+        .failed("bad");
     assert_eq!(
         r.to_string(),
         "ValidationResult[name=\"v\" result=FAILED message=\"bad\" details={a=1.5, b=2} throwable=null ]"

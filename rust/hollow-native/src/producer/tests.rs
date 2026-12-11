@@ -38,9 +38,19 @@ fn producer(store: &InMemoryPublisher) -> ProducerBuilder {
 }
 
 /// Adds a movie (id, title) led by the actor (id, name).
-fn add_movie(w: &mut Writer<'_>, movie: &ObjectType, actor: &ObjectType, m: (i64, &str), a: (i64, &str)) -> Result<u32, crate::write::Error> {
+fn add_movie(
+    w: &mut Writer<'_>,
+    movie: &ObjectType,
+    actor: &ObjectType,
+    m: (i64, &str),
+    a: (i64, &str),
+) -> Result<u32, crate::write::Error> {
     let lead = w.object(actor).set_long(0, a.0).set_str(1, a.1).add()?;
-    w.object(movie).set_long(0, m.0).set_str(1, m.1).set_ref(2, lead).add()
+    w.object(movie)
+        .set_long(0, m.0)
+        .set_str(1, m.1)
+        .set_ref(2, lead)
+        .add()
 }
 
 /// The movies of a state as (id, title, lead name), sorted.
@@ -56,7 +66,10 @@ fn movies(state: &ReadState) -> Vec<(i64, String, String)> {
             let lead = movies.read_ref(o, 2).and_then(|a| actors.read_str(a, 1));
             (
                 movies.read_long(o, 0).unwrap_or(-1),
-                movies.read_str(o, 1).map(|s| s.to_string()).unwrap_or_default(),
+                movies
+                    .read_str(o, 1)
+                    .map(|s| s.to_string())
+                    .unwrap_or_default(),
                 lead.map(|s| s.to_string()).unwrap_or_default(),
             )
         })
@@ -90,25 +103,52 @@ fn cycles_publish_a_chain_a_consumer_follows() {
     assert_eq!(p.run_cycle(|_| Ok::<(), String>(())).unwrap(), None);
     assert!(store.blobs().is_empty());
     assert_eq!(run(&mut p, &[(1, "Alien", 10, "Weaver")]).unwrap(), Some(2));
-    assert_eq!(run(&mut p, &[(1, "Alien", 10, "Weaver"), (2, "Heat", 11, "Pacino")]).unwrap(), Some(3));
+    assert_eq!(
+        run(
+            &mut p,
+            &[(1, "Alien", 10, "Weaver"), (2, "Heat", 11, "Pacino")]
+        )
+        .unwrap(),
+        Some(3)
+    );
     // Nothing changed: no delta, the last version returned.
-    assert_eq!(run(&mut p, &[(2, "Heat", 11, "Pacino"), (1, "Alien", 10, "Weaver")]).unwrap(), Some(3));
+    assert_eq!(
+        run(
+            &mut p,
+            &[(2, "Heat", 11, "Pacino"), (1, "Alien", 10, "Weaver")]
+        )
+        .unwrap(),
+        Some(3)
+    );
     assert_eq!(
         names(&store),
-        ["delta-2-3", "header-2", "header-3", "reversedelta-3-2", "snapshot-2", "snapshot-3"]
+        [
+            "delta-2-3",
+            "header-2",
+            "header-3",
+            "reversedelta-3-2",
+            "snapshot-2",
+            "snapshot-3"
+        ]
     );
     let consumer = Consumer::builder(store.clone()).build();
     consumer.refresh_to(2).unwrap();
     let bundle = consumer.refresh_to(3).unwrap();
     assert_eq!(movies(bundle.state()), movies(p.read_state().unwrap()));
-    assert_eq!(bundle.state().checksum(), p.read_state().unwrap().checksum());
+    assert_eq!(
+        bundle.state().checksum(),
+        p.read_state().unwrap().checksum()
+    );
     let tags = bundle.state().header_tags();
     assert_eq!(tags[header_tags::TO_VERSION], "3");
     assert_eq!(tags[header_tags::DELTA_CHAIN_COUNTER], "2");
     assert_eq!(tags[header_tags::PARTITIONED_ORDINAL_MAP], "false");
     assert!(!tags.contains_key(header_tags::SCHEMA_CHANGE));
     let m = p.metrics();
-    assert_eq!((m.cycles_completed, m.cycles_succeeded, m.cycles_failed), (4, 4, 0));
+    assert_eq!(
+        (m.cycles_completed, m.cycles_succeeded, m.cycles_failed),
+        (4, 4, 0)
+    );
     assert_eq!(m.last_announced_version, Some(3));
     assert_eq!(m.total_populated_ordinals, 4);
 }
@@ -116,16 +156,25 @@ fn cycles_publish_a_chain_a_consumer_follows() {
 #[test]
 fn snapshots_every_few_states() {
     let store = InMemoryPublisher::new();
-    let mut p = producer(&store).num_states_between_snapshots(1).build().unwrap();
+    let mut p = producer(&store)
+        .num_states_between_snapshots(1)
+        .build()
+        .unwrap();
     p.initialize_data_model(&schemas()).unwrap();
     for i in 1..=4 {
         run(&mut p, &[(i, "m", 10, "a")]).unwrap();
     }
-    let snapshots: Vec<_> = names(&store).into_iter().filter(|n| n.starts_with("snapshot")).collect();
+    let snapshots: Vec<_> = names(&store)
+        .into_iter()
+        .filter(|n| n.starts_with("snapshot"))
+        .collect();
     assert_eq!(snapshots, ["snapshot-1", "snapshot-3"]);
     let consumer = Consumer::builder(store.clone()).build();
     let bundle = consumer.refresh_to(4).unwrap();
-    assert_eq!(movies(bundle.state()), [(4, "m".to_owned(), "a".to_owned())]);
+    assert_eq!(
+        movies(bundle.state()),
+        [(4, "m".to_owned(), "a".to_owned())]
+    );
 }
 
 /// Records every event a listener receives.
@@ -159,7 +208,10 @@ impl Listener for Events {
         self.push("incremental_populate_started".into());
     }
     fn incremental_populate_completed(&self, s: &Status<'_>, removed: usize, added: usize) {
-        self.push(format!("incremental_populate_completed {} {removed} {added}", s.succeeded()));
+        self.push(format!(
+            "incremental_populate_completed {} {removed} {added}",
+            s.succeeded()
+        ));
     }
     fn no_delta(&self, _: i64) {
         self.push("no_delta".into());
@@ -181,7 +233,10 @@ impl Listener for Events {
     }
     fn integrity_check_completed(&self, s: &Status<'_>, state: Option<&ProducedState<'_>>) {
         let previous = state.and_then(|p| p.previous).map(|(v, _)| v);
-        self.push(format!("integrity_check_completed {} {previous:?}", s.succeeded()));
+        self.push(format!(
+            "integrity_check_completed {} {previous:?}",
+            s.succeeded()
+        ));
     }
     fn validation_started(&self, _: i64) {
         self.push("validation_started".into());
@@ -196,7 +251,11 @@ impl Listener for Events {
         self.push(format!("announcement_completed {}", s.succeeded()));
     }
     fn cycle_completed(&self, s: &Status<'_>, state: Option<&ProducedState<'_>>) {
-        self.push(format!("cycle_completed {} {:?}", s.succeeded(), state.map(|p| p.version)));
+        self.push(format!(
+            "cycle_completed {} {:?}",
+            s.succeeded(),
+            state.map(|p| p.version)
+        ));
     }
     fn restore_started(&self, v: i64) {
         self.push(format!("restore_started {v}"));
@@ -280,7 +339,13 @@ fn listeners_hear_the_stages_in_javas_order() {
     run(&mut p, &[(2, "b", 10, "x")]).unwrap();
     assert_eq!(
         events.take(),
-        ["cycle_started 3", "populate_started", "populate_completed true", "no_delta", "cycle_completed true Some(2)"]
+        [
+            "cycle_started 3",
+            "populate_started",
+            "populate_completed true",
+            "no_delta",
+            "cycle_completed true Some(2)"
+        ]
     );
     assert_eq!(*announced.0.lock().unwrap(), [1, 2]);
 }
@@ -292,7 +357,11 @@ fn a_failed_validation_rolls_back_and_withdraws() {
     let toggle = fail.clone();
     let mut p = producer(&store)
         .validator(validation::from_fn("toggle", move |_| {
-            if toggle.load(Ordering::Relaxed) { Err("no") } else { Ok(()) }
+            if toggle.load(Ordering::Relaxed) {
+                Err("no")
+            } else {
+                Ok(())
+            }
         }))
         .validator(validation::from_fn("panics", |p| {
             assert!(p.version != 3, "boom at {}", p.version);
@@ -305,7 +374,9 @@ fn a_failed_validation_rolls_back_and_withdraws() {
     fail.store(true, Ordering::Relaxed);
     let before = names(&store);
     let err = run(&mut p, &[(1, "a", 10, "x"), (2, "b", 11, "y")]).unwrap_err();
-    let Error::Validation(status) = &err else { panic!("{err}") };
+    let Error::Validation(status) = &err else {
+        panic!("{err}")
+    };
     assert_eq!(status.results().len(), 2);
     assert_eq!(status.results()[0].outcome(), Outcome::Failed);
     assert!(status.results()[1].is_passed());
@@ -315,16 +386,24 @@ fn a_failed_validation_rolls_back_and_withdraws() {
     // A panicking validator is an ERROR result.
     fail.store(false, Ordering::Relaxed);
     let err = run(&mut p, &[(3, "c", 11, "y")]).unwrap_err();
-    let Error::Validation(status) = &err else { panic!("{err}") };
+    let Error::Validation(status) = &err else {
+        panic!("{err}")
+    };
     assert_eq!(status.results()[1].outcome(), Outcome::Error);
-    assert!(status.results()[1].message().unwrap().contains("boom at 3"), "{status}");
+    assert!(
+        status.results()[1].message().unwrap().contains("boom at 3"),
+        "{status}"
+    );
     // The next cycle continues the chain from 1.
     assert_eq!(run(&mut p, &[(4, "d", 12, "z")]).unwrap(), Some(4));
     assert!(names(&store).contains(&"delta-1-4".to_owned()));
     let consumer = Consumer::builder(store.clone()).build();
     consumer.refresh_to(1).unwrap();
     let bundle = consumer.refresh_to(4).unwrap();
-    assert_eq!(movies(bundle.state()), [(4, "d".to_owned(), "z".to_owned())]);
+    assert_eq!(
+        movies(bundle.state()),
+        [(4, "d".to_owned(), "z".to_owned())]
+    );
     assert_eq!(p.metrics().cycles_failed, 2);
 }
 
@@ -361,7 +440,10 @@ fn a_failed_populate_discards_its_records() {
 #[test]
 fn restore_continues_the_chain_and_refuses_an_unreachable_version() {
     let store = InMemoryPublisher::new();
-    let mut p = producer(&store).num_states_between_snapshots(5).build().unwrap();
+    let mut p = producer(&store)
+        .num_states_between_snapshots(5)
+        .build()
+        .unwrap();
     p.initialize_data_model(&schemas()).unwrap();
     run(&mut p, &[(1, "a", 10, "x")]).unwrap();
     run(&mut p, &[(1, "a", 10, "x"), (2, "b", 11, "y")]).unwrap();
@@ -378,7 +460,16 @@ fn restore_continues_the_chain_and_refuses_an_unreachable_version() {
     assert!(matches!(q.restore(2, &store), Err(Error::NoDataModel)));
     q.initialize_data_model(&schemas()).unwrap();
     let err = q.restore(7, &store).unwrap_err();
-    assert!(matches!(err, Error::RestoreVersion { requested: 7, reached: Some(2) }), "{err}");
+    assert!(
+        matches!(
+            err,
+            Error::RestoreVersion {
+                requested: 7,
+                reached: Some(2)
+            }
+        ),
+        "{err}"
+    );
     // Version 2 has no snapshot: it is reached through the delta.
     q.restore(2, &store).unwrap();
     assert_eq!(q.version(), Some(2));
@@ -427,10 +518,16 @@ impl CompressWriter for ReversingWriter<'_> {
 }
 
 impl Compressor for Reversed {
-    fn compress<'a>(&self, sink: Box<dyn Write + Send + 'a>) -> io::Result<Box<dyn CompressWriter + 'a>> {
+    fn compress<'a>(
+        &self,
+        sink: Box<dyn Write + Send + 'a>,
+    ) -> io::Result<Box<dyn CompressWriter + 'a>> {
         Ok(Box::new(ReversingWriter(Vec::new(), sink)))
     }
-    fn decompress<'a>(&self, mut source: Box<dyn Read + Send + 'a>) -> io::Result<Box<dyn Read + Send + 'a>> {
+    fn decompress<'a>(
+        &self,
+        mut source: Box<dyn Read + Send + 'a>,
+    ) -> io::Result<Box<dyn Read + Send + 'a>> {
         let mut data = Vec::new();
         source.read_to_end(&mut data)?;
         data.reverse();
@@ -457,10 +554,17 @@ fn the_integrity_check_and_restore_read_through_the_compressor() {
     let plain = Consumer::builder(crate::consumer::FilesystemRetriever::new(&dir)).build();
     assert!(plain.refresh_to(2).is_err(), "the blobs are compressed");
     let consumer = Consumer::builder(retriever).compressor(Reversed).build();
-    assert_eq!(movies(consumer.refresh_to(2).unwrap().state()), movies(p.read_state().unwrap()));
-    let mut q = Producer::builder(FilesystemPublisher::new(&dir)).compressor(Reversed).build().unwrap();
+    assert_eq!(
+        movies(consumer.refresh_to(2).unwrap().state()),
+        movies(p.read_state().unwrap())
+    );
+    let mut q = Producer::builder(FilesystemPublisher::new(&dir))
+        .compressor(Reversed)
+        .build()
+        .unwrap();
     q.initialize_data_model(&schemas()).unwrap();
-    q.restore(2, &crate::consumer::FilesystemRetriever::new(&dir)).unwrap();
+    q.restore(2, &crate::consumer::FilesystemRetriever::new(&dir))
+        .unwrap();
     // Staged files are gone once their cycle is over.
     assert_eq!(std::fs::read_dir(dir.join("staging")).unwrap().count(), 0);
     std::fs::remove_dir_all(&dir).unwrap();
@@ -469,21 +573,33 @@ fn the_integrity_check_and_restore_read_through_the_compressor() {
 #[test]
 fn type_resharding_needs_the_integrity_check() {
     let store = InMemoryPublisher::new();
-    let err = producer(&store).type_resharding(true).integrity_check(false).build().unwrap_err();
+    let err = producer(&store)
+        .type_resharding(true)
+        .integrity_check(false)
+        .build()
+        .unwrap_err();
     assert!(matches!(err, Error::Config(_)));
 }
 
 #[test]
 fn without_the_integrity_check_the_state_is_derived_by_the_delta() {
     let store = InMemoryPublisher::new();
-    let mut p = producer(&store).integrity_check(false).num_states_between_snapshots(3).build().unwrap();
+    let mut p = producer(&store)
+        .integrity_check(false)
+        .num_states_between_snapshots(3)
+        .build()
+        .unwrap();
     p.initialize_data_model(&schemas()).unwrap();
     run(&mut p, &[(1, "a", 10, "x")]).unwrap();
     let first = p.read_state().unwrap().clone();
     run(&mut p, &[(2, "b", 10, "x")]).unwrap();
     // No snapshot was staged for version 2.
     assert!(!names(&store).contains(&"snapshot-2".to_owned()));
-    let changes = p.read_state().unwrap().changes_since(&first).expect("derived");
+    let changes = p
+        .read_state()
+        .unwrap()
+        .changes_since(&first)
+        .expect("derived");
     assert_eq!(changes.get("Movie").unwrap().added().len(), 1);
 }
 
@@ -493,7 +609,11 @@ fn incremental(store: &InMemoryPublisher) -> IncrementalProducer {
     p
 }
 
-fn change(p: &mut IncrementalProducer, adds: &[(i64, &str, i64, &str)], deletes: &[i64]) -> Result<Option<i64>, Error> {
+fn change(
+    p: &mut IncrementalProducer,
+    adds: &[(i64, &str, i64, &str)],
+    deletes: &[i64],
+) -> Result<Option<i64>, Error> {
     let movie = p.write_state().object_type("Movie")?;
     let actor = p.write_state().object_type("Actor")?;
     p.run_cycle(|c| {
@@ -501,7 +621,8 @@ fn change(p: &mut IncrementalProducer, adds: &[(i64, &str, i64, &str)], deletes:
             c.changes().delete_key("Movie", id)?;
         }
         for &(id, title, aid, name) in adds {
-            c.changes().add_or_modify_with(|w| add_movie(w, &movie, &actor, (id, title), (aid, name)))?;
+            c.changes()
+                .add_or_modify_with(|w| add_movie(w, &movie, &actor, (id, title), (aid, name)))?;
         }
         Ok::<(), crate::write::Error>(())
     })
@@ -513,7 +634,12 @@ fn incremental_cycles_change_records_by_key() {
     let events = Arc::new(Events::default());
     let mut p = incremental(&store);
     p.add_listener(events.clone());
-    change(&mut p, &[(1, "a", 10, "x"), (2, "b", 10, "x"), (3, "c", 11, "y")], &[]).unwrap();
+    change(
+        &mut p,
+        &[(1, "a", 10, "x"), (2, "b", 10, "x"), (3, "c", 11, "y")],
+        &[],
+    )
+    .unwrap();
     events.take();
     // Modify 1 (to a new actor), delete 3: actor 11 goes with it, actor 10
     // stays, still referenced by 2.
@@ -521,11 +647,24 @@ fn incremental_cycles_change_records_by_key() {
     let state = p.read_state().unwrap();
     assert_eq!(
         movies(state),
-        [(1, "a2".to_owned(), "z".to_owned()), (2, "b".to_owned(), "x".to_owned())]
+        [
+            (1, "a2".to_owned(), "z".to_owned()),
+            (2, "b".to_owned(), "x".to_owned())
+        ]
     );
-    assert_eq!(state.object_type("Actor").unwrap().populated_ordinals().len(), 2);
+    assert_eq!(
+        state
+            .object_type("Actor")
+            .unwrap()
+            .populated_ordinals()
+            .len(),
+        2
+    );
     let events = events.take();
-    assert!(events.contains(&"incremental_populate_completed true 1 1".to_owned()), "{events:?}");
+    assert!(
+        events.contains(&"incremental_populate_completed true 1 1".to_owned()),
+        "{events:?}"
+    );
     let at = |e: &str| events.iter().position(|x| x == e).unwrap();
     assert!(at("populate_started") < at("incremental_populate_started"));
     assert!(at("incremental_populate_completed true 1 1") < at("populate_completed true"));
@@ -533,7 +672,10 @@ fn incremental_cycles_change_records_by_key() {
     assert_eq!(change(&mut p, &[], &[99]).unwrap(), Some(2));
     let consumer = Consumer::builder(store.clone()).build();
     consumer.refresh_to(1).unwrap();
-    assert_eq!(consumer.refresh_to(2).unwrap().state().checksum(), p.read_state().unwrap().checksum());
+    assert_eq!(
+        consumer.refresh_to(2).unwrap().state().checksum(),
+        p.read_state().unwrap().checksum()
+    );
 }
 
 #[test]
@@ -555,7 +697,10 @@ fn add_if_absent_never_replaces() {
     .unwrap();
     assert_eq!(
         movies(p.read_state().unwrap()),
-        [(1, "a".to_owned(), "x".to_owned()), (2, "first".to_owned(), "x".to_owned())]
+        [
+            (1, "a".to_owned(), "x".to_owned()),
+            (2, "first".to_owned(), "x".to_owned())
+        ]
     );
 }
 
@@ -574,10 +719,17 @@ fn mutation_errors() {
         let e = ch.delete_key("Nope", 1i64).unwrap_err();
         assert!(matches!(e, crate::write::Error::UnknownType { .. }), "{e}");
         // A reference to a record the mutation does not carry.
-        let e = ch.add_or_modify_with(|w| w.object(&movie).set_long(0, 5).set_ref(2, 0).add()).unwrap_err();
-        assert!(matches!(e, crate::write::Error::MutationReference { .. }), "{e}");
+        let e = ch
+            .add_or_modify_with(|w| w.object(&movie).set_long(0, 5).set_ref(2, 0).add())
+            .unwrap_err();
+        assert!(
+            matches!(e, crate::write::Error::MutationReference { .. }),
+            "{e}"
+        );
         // A null key field.
-        let e = ch.add_or_modify_with(|w| w.object(&movie).set_str(1, "t").add()).unwrap_err();
+        let e = ch
+            .add_or_modify_with(|w| w.object(&movie).set_str(1, "t").add())
+            .unwrap_err();
         assert!(matches!(e, crate::write::Error::Value { .. }), "{e}");
         ch.delete_key("Movie", &[KeyValue::Int(1)][..])?;
         // The closure fails after a valid change: nothing is applied.
@@ -596,7 +748,8 @@ fn the_removal_closure_follows_the_prior_state_when_the_model_changed() {
     let store = InMemoryPublisher::new();
     let wide = "Movie @PrimaryKey(id) { long id; Tag tag; } Tag { string name; }";
     let mut p = producer(&store).build_incremental().unwrap();
-    p.initialize_data_model(&schema::parse_all(wide).unwrap()).unwrap();
+    p.initialize_data_model(&schema::parse_all(wide).unwrap())
+        .unwrap();
     let movie = p.write_state().object_type("Movie").unwrap();
     let tag = p.write_state().object_type("Tag").unwrap();
     p.run_cycle(|c| {
@@ -616,13 +769,26 @@ fn the_removal_closure_follows_the_prior_state_when_the_model_changed() {
         .version_minter(|| 2)
         .build_incremental()
         .unwrap();
-    q.initialize_data_model(&schema::parse_all(narrow).unwrap()).unwrap();
+    q.initialize_data_model(&schema::parse_all(narrow).unwrap())
+        .unwrap();
     q.restore(1, &store).unwrap();
-    q.run_cycle(|c| c.changes().delete_key("Movie", 1i64)).unwrap();
+    q.run_cycle(|c| c.changes().delete_key("Movie", 1i64))
+        .unwrap();
     let state = q.read_state().unwrap();
-    assert_eq!(state.object_type("Movie").unwrap().populated_ordinals().len(), 1);
+    assert_eq!(
+        state
+            .object_type("Movie")
+            .unwrap()
+            .populated_ordinals()
+            .len(),
+        1
+    );
     let tags = state.object_type("Tag").unwrap();
-    let names: Vec<String> = tags.populated_ordinals().iter().map(|o| tags.read_str(o, 0).unwrap().to_string()).collect();
+    let names: Vec<String> = tags
+        .populated_ordinals()
+        .iter()
+        .map(|o| tags.read_str(o, 0).unwrap().to_string())
+        .collect();
     assert_eq!(names, ["y"]);
 }
 
@@ -632,11 +798,16 @@ fn compaction_fills_holes_and_consumers_follow() {
     let mut p = producer(&store).build().unwrap();
     p.initialize_data_model(&schemas()).unwrap();
     let mut rng = Rng::new(7);
-    let all: Vec<(i64, String, i64, String)> =
-        (0..200).map(|i| (i, format!("m{i}"), i % 50, format!("a{}", i % 50))).collect();
-    let as_ref = |v: &[(i64, String, i64, String)]| -> Vec<(i64, String, i64, String)> { v.to_vec() };
+    let all: Vec<(i64, String, i64, String)> = (0..200)
+        .map(|i| (i, format!("m{i}"), i % 50, format!("a{}", i % 50)))
+        .collect();
+    let as_ref =
+        |v: &[(i64, String, i64, String)]| -> Vec<(i64, String, i64, String)> { v.to_vec() };
     let run_owned = |p: &mut Producer, v: &[(i64, String, i64, String)]| {
-        let rows: Vec<(i64, &str, i64, &str)> = v.iter().map(|(a, b, c, d)| (*a, b.as_str(), *c, d.as_str())).collect();
+        let rows: Vec<(i64, &str, i64, &str)> = v
+            .iter()
+            .map(|(a, b, c, d)| (*a, b.as_str(), *c, d.as_str()))
+            .collect();
         run(p, &rows).unwrap()
     };
     run_owned(&mut p, &as_ref(&all));
@@ -662,7 +833,10 @@ fn compaction_fills_holes_and_consumers_follow() {
     // A consumer follows the chain through the compaction, both ways.
     let consumer = Consumer::builder(store.clone()).build();
     consumer.refresh_to(2).unwrap();
-    assert_eq!(consumer.refresh_to(v).unwrap().state().checksum(), state.checksum());
+    assert_eq!(
+        consumer.refresh_to(v).unwrap().state().checksum(),
+        state.checksum()
+    );
     assert_eq!(movies(consumer.refresh_to(2).unwrap().state()), before);
     // Later cycles go on as usual.
     run_owned(&mut p, &kept[..10]);
@@ -676,7 +850,11 @@ fn compaction_with_a_budget_converges_over_cycles() {
     p.initialize_data_model(&schemas()).unwrap();
     let rows: Vec<(i64, String)> = (0..300).map(|i| (i, format!("title {i}"))).collect();
     let go = |p: &mut Producer, keep: &dyn Fn(i64) -> bool| {
-        let r: Vec<(i64, &str, i64, &str)> = rows.iter().filter(|(i, _)| keep(*i)).map(|(i, t)| (*i, t.as_str(), *i, "n")).collect();
+        let r: Vec<(i64, &str, i64, &str)> = rows
+            .iter()
+            .filter(|(i, _)| keep(*i))
+            .map(|(i, t)| (*i, t.as_str(), *i, "n"))
+            .collect();
         run(p, &r).unwrap();
     };
     go(&mut p, &|_| true);
@@ -693,6 +871,14 @@ fn compaction_with_a_budget_converges_over_cycles() {
     assert!(cycles > 1, "a budget spreads compaction over cycles");
     for t in p.read_state().unwrap().types() {
         let n = t.populated_ordinals().len();
-        assert_eq!(t.populated_ordinals().iter().filter(|&o| o as usize >= n).count(), 0, "{}", t.name());
+        assert_eq!(
+            t.populated_ordinals()
+                .iter()
+                .filter(|&o| o as usize >= n)
+                .count(),
+            0,
+            "{}",
+            t.name()
+        );
     }
 }

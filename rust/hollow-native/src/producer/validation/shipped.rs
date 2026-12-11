@@ -267,14 +267,25 @@ impl DuplicateDataDetectionValidator {
         keyed.len()
     }
 
-    fn full_scan(&self, state: &ReadState, fields: &[String], paths: &str, b: ValidationResultBuilder) -> ValidationResult {
+    fn full_scan(
+        &self,
+        state: &ReadState,
+        fields: &[String],
+        paths: &str,
+        b: ValidationResultBuilder,
+    ) -> ValidationResult {
         match UniqueKeyIndex::new(state, &self.inner.type_name, fields) {
             Ok(index) => self.check_duplicates(&index, paths, b),
             Err(err) => ValidationResult::builder(&*self.inner.name).error(index_error(&err)),
         }
     }
 
-    fn check_duplicates(&self, index: &UniqueKeyIndex, paths: &str, b: ValidationResultBuilder) -> ValidationResult {
+    fn check_duplicates(
+        &self,
+        index: &UniqueKeyIndex,
+        paths: &str,
+        b: ValidationResultBuilder,
+    ) -> ValidationResult {
         let duplicates: Vec<_> = index.duplicate_keys().take(MAX_DUPLICATE_KEYS).collect();
         if duplicates.is_empty() {
             return b.passed();
@@ -298,7 +309,14 @@ impl DuplicateDataDetectionValidator {
     /// The incremental check (Go's `validateDelta`): the keys the cycle
     /// added, duplicated among themselves or matching a record of the
     /// previous state that the new one still holds.
-    fn delta(&self, lagged: &UniqueKeyIndex, produced: &ProducedState<'_>, fields: &[String], paths: &str, b: ValidationResultBuilder) -> ValidationResult {
+    fn delta(
+        &self,
+        lagged: &UniqueKeyIndex,
+        produced: &ProducedState<'_>,
+        fields: &[String],
+        paths: &str,
+        b: ValidationResultBuilder,
+    ) -> ValidationResult {
         let name = &self.inner.type_name;
         let now = populated(produced.state, name);
         let added = and_not(now, previous(produced, name));
@@ -440,7 +458,10 @@ impl Validator for DuplicateDataDetectionValidator {
     /// Itself, in incremental mode, to keep its index in step with the
     /// announced state.
     fn listener(&self) -> Option<&dyn Listener> {
-        self.inner.incremental.as_ref().map(|_| self as &dyn Listener)
+        self.inner
+            .incremental
+            .as_ref()
+            .map(|_| self as &dyn Listener)
     }
 }
 
@@ -555,7 +576,10 @@ impl Validator for NullPrimaryKeyFieldValidator {
             })
             .collect();
         if nulls.is_empty() {
-            return b.passed_with(format!("{}no records with null primary key fields", self.name));
+            return b.passed_with(format!(
+                "{}no records with null primary key fields",
+                self.name
+            ));
         }
         b.failed(format!(
             "Null primary key fields found for type {type_name}. Primary Key in schema is {paths}. Null records: [{}]",
@@ -764,7 +788,13 @@ impl Validator for RecordCountVarianceValidator {
 
 /// Java's `Float.compare`.
 fn java_float_compare(a: f32, b: f32) -> std::cmp::Ordering {
-    let bits = |f: f32| if f.is_nan() { 0x7fc0_0000 } else { f.to_bits() as i32 };
+    let bits = |f: f32| {
+        if f.is_nan() {
+            0x7fc0_0000
+        } else {
+            f.to_bits() as i32
+        }
+    };
     a.partial_cmp(&b)
         .filter(|o| o.is_ne())
         .unwrap_or_else(|| bits(a).cmp(&bits(b)))
@@ -855,15 +885,22 @@ impl RecordCountPercentChangeValidator {
         type_name: impl Into<String>,
         threshold: PercentChangeThreshold,
     ) -> Result<Self, String> {
-        let check = |t: &Option<Box<dyn Fn() -> f32 + Send + Sync>>, what: &str, max: bool| {
-            match t.as_ref().map(|t| t()) {
-                Some(v) if v < 0.0 || (max && v > 1.0) => Err(if max {
-                    format!("{what} percentage threshold must be between 0 and 1, value {} is invalid.", JavaFloat(v))
-                } else {
-                    format!("{what} percentage threshold must be >= 0, value {} is invalid.", JavaFloat(v))
-                }),
-                _ => Ok(()),
-            }
+        let check = |t: &Option<Box<dyn Fn() -> f32 + Send + Sync>>, what: &str, max: bool| match t
+            .as_ref()
+            .map(|t| t())
+        {
+            Some(v) if v < 0.0 || (max && v > 1.0) => Err(if max {
+                format!(
+                    "{what} percentage threshold must be between 0 and 1, value {} is invalid.",
+                    JavaFloat(v)
+                )
+            } else {
+                format!(
+                    "{what} percentage threshold must be >= 0, value {} is invalid.",
+                    JavaFloat(v)
+                )
+            }),
+            _ => Ok(()),
         };
         check(&threshold.removed, "removed", true)?;
         check(&threshold.updated, "updated", true)?;
@@ -878,7 +915,11 @@ impl RecordCountPercentChangeValidator {
 
     /// The records added, removed and updated (removed and added with the
     /// same key) since the previous state.
-    fn changes(&self, produced: &ProducedState<'_>, key: &[String]) -> Result<(usize, usize, usize), String> {
+    fn changes(
+        &self,
+        produced: &ProducedState<'_>,
+        key: &[String],
+    ) -> Result<(usize, usize, usize), String> {
         let name = &self.type_name;
         let now = populated(produced.state, name);
         let before = previous(produced, name);
@@ -924,7 +965,9 @@ impl Validator for RecordCountPercentChangeValidator {
         let name = &self.type_name;
         let thrown = |message: String| ValidationResult::builder(&*self.name).error(message);
         let Some(t) = produced.state.type_state(name) else {
-            return thrown(format!("type not loaded or does not exist in dataset; type={name}"));
+            return thrown(format!(
+                "type not loaded or does not exist in dataset; type={name}"
+            ));
         };
         let Schema::Object(object) = t.schema() else {
             return thrown(format!(
@@ -950,13 +993,15 @@ impl Validator for RecordCountPercentChangeValidator {
             Err(err) => return thrown(err),
         };
         let fraction = |n: usize| n as f32 / prev as f32;
-        let threshold = |t: &Option<Box<dyn Fn() -> f32 + Send + Sync>>| t.as_ref().map_or(-1.0, |t| t());
+        let threshold =
+            |t: &Option<Box<dyn Fn() -> f32 + Send + Sync>>| t.as_ref().map_or(-1.0, |t| t());
         let (added_t, removed_t, updated_t) = (
             threshold(&self.threshold.added),
             threshold(&self.threshold.removed),
             threshold(&self.threshold.updated),
         );
-        let (added_p, removed_p, updated_p) = (fraction(added), fraction(removed), fraction(updated));
+        let (added_p, removed_p, updated_p) =
+            (fraction(added), fraction(removed), fraction(updated));
         let b = ValidationResult::builder(&*self.name)
             .detail("addedRecordNumber", added)
             .detail("removedRecordNumber", removed)
@@ -968,7 +1013,11 @@ impl Validator for RecordCountPercentChangeValidator {
         let pct = |f: f32| javafmt::fixed(f * 100.0, 2);
         let over = |p: f32, t: f32| t >= 0.0 && p >= t;
         let mut details = Vec::new();
-        for (what, p, t) in [("added", added_p, added_t), ("removed", removed_p, removed_t), ("updated", updated_p, updated_t)] {
+        for (what, p, t) in [
+            ("added", added_p, added_t),
+            ("removed", removed_p, removed_t),
+            ("updated", updated_p, updated_t),
+        ] {
             if over(p, t) {
                 details.push(format!("{what} {}% > {}%", pct(p), pct(t)));
             }
@@ -1040,19 +1089,24 @@ where
 
     fn validate(&self, produced: &ProducedState<'_>) -> ValidationResult {
         let mut views = None;
-        modifications(&self.name, self.model.type_name(), produced, &mut |old, from, new, to| {
-            if views.is_none() {
-                views = Some((self.model.build(old), self.model.build(new)));
-            }
-            match &views {
-                Some((Ok(old), Ok(new))) => match (old.get(from), new.get(to)) {
-                    (Some(a), Some(b)) => Ok((self.filter)(a, b)),
-                    _ => Ok(true),
-                },
-                Some((Err(err), _) | (_, Err(err))) => Err(err.to_string()),
-                None => Ok(true),
-            }
-        })
+        modifications(
+            &self.name,
+            self.model.type_name(),
+            produced,
+            &mut |old, from, new, to| {
+                if views.is_none() {
+                    views = Some((self.model.build(old), self.model.build(new)));
+                }
+                match &views {
+                    Some((Ok(old), Ok(new))) => match (old.get(from), new.get(to)) {
+                        (Some(a), Some(b)) => Ok((self.filter)(a, b)),
+                        _ => Ok(true),
+                    },
+                    Some((Err(err), _) | (_, Err(err))) => Err(err.to_string()),
+                    None => Ok(true),
+                }
+            },
+        )
     }
 }
 
@@ -1081,10 +1135,11 @@ pub(super) fn modifications(
             java_kind(t.kind())
         ));
     };
-    let (Some((_, prior)), true) = (produced.previous, count(previous(produced, type_name)) > 0) else {
-        return b
-            .detail(DETAIL_SKIPPED, true)
-            .passed_with(format!("Nothing to do because previous cycle has no {type_name}"));
+    let (Some((_, prior)), true) = (produced.previous, count(previous(produced, type_name)) > 0)
+    else {
+        return b.detail(DETAIL_SKIPPED, true).passed_with(format!(
+            "Nothing to do because previous cycle has no {type_name}"
+        ));
     };
     let gone = and_not(populated(prior, type_name), Some(t.populated_ordinals()));
     if gone.is_empty() {

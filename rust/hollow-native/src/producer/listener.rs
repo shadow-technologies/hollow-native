@@ -79,8 +79,11 @@ pub struct RestoreStatus<'a> {
 /// 1. [`new_delta_chain`](Listener::new_delta_chain) when the cycle has no
 ///    previous state, then [`cycle_started`](Listener::cycle_started);
 /// 2. [`populate_started`](Listener::populate_started) and
-///    [`populate_completed`](Listener::populate_completed) (their
-///    `incremental_` forms in an incremental cycle);
+///    [`populate_completed`](Listener::populate_completed); in an
+///    incremental cycle, [`incremental_populate_started`](Listener::incremental_populate_started)
+///    and [`incremental_populate_completed`](Listener::incremental_populate_completed)
+///    come between them, as Java's incremental populate is a sub-stage of
+///    its populate stage;
 /// 3. when nothing changed, [`no_delta`](Listener::no_delta), and the cycle
 ///    ends; otherwise [`publish_started`](Listener::publish_started),
 ///    [`blob_staged`](Listener::blob_staged) and
@@ -120,6 +123,10 @@ pub struct RestoreStatus<'a> {
 ///     }
 /// }
 /// ```
+#[allow(
+    unused_variables,
+    reason = "the empty defaults name their parameters for the documentation"
+)]
 pub trait Listener: Send + Sync {
     /// The data model was initialized, in `elapsed` (Java's
     /// `onProducerInit`).

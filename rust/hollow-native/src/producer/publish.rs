@@ -29,6 +29,10 @@ use crate::consumer::{BlobRetriever, choose_delta};
 /// The trait is object safe, and a publisher must be `Send + Sync`. It is
 /// synchronous: an adapter over an async client blocks on its runtime.
 /// Errors are [`io::Error`]s: wrap a client's error with `io::Error::other`.
+#[allow(
+    unused_variables,
+    reason = "the default withdraw names its parameter for the documentation"
+)]
 pub trait Publisher: Send + Sync {
     /// Stores `blob` in the blob store, replacing a blob of the same
     /// identity.
@@ -53,9 +57,9 @@ pub trait Publisher: Send + Sync {
     ///
     /// # Errors
     ///
-    /// When the blob cannot be removed; the failure is reported to
-    /// listeners as part of the cycle's error and does not stop the
-    /// withdrawal of the other blobs.
+    /// When the blob cannot be removed; the blob then stays, the other
+    /// blobs are still withdrawn, and the cycle fails with the error of the
+    /// stage that failed.
     fn withdraw(&self, blob: &Blob) -> io::Result<()> {
         Ok(())
     }
@@ -308,7 +312,7 @@ impl FilesystemAnnouncer {
 }
 
 impl Announcer for FilesystemAnnouncer {
-    fn announce(&self, version: i64, metadata: &BTreeMap<String, String>) -> io::Result<()> {
+    fn announce(&self, version: i64, _metadata: &BTreeMap<String, String>) -> io::Result<()> {
         crate::blob::write_announcement(&self.dir, version)
     }
 }
@@ -340,7 +344,11 @@ impl BlobStager for FilesystemBlobStager {
     ) -> io::Result<Box<dyn StagedBlob>> {
         fs::create_dir_all(&self.dir)?;
         let path = self.dir.join(unique_name(&blob.to_string()));
-        let mut staged = StagedFile { blob, path, size: 0 };
+        let mut staged = StagedFile {
+            blob,
+            path,
+            size: 0,
+        };
         let file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)

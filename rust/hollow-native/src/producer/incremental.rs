@@ -6,8 +6,8 @@ use std::error;
 use std::fmt;
 use std::time::Instant;
 
-use super::validation::Validator;
 use super::run::PopulateArgs;
+use super::validation::Validator;
 use super::{Error, Listener, ListenerId, Metrics, Producer, Status};
 use crate::consumer::BlobRetriever;
 use crate::model::HollowType;

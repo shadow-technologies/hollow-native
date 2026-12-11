@@ -119,10 +119,7 @@ struct Keyed<'a> {
 }
 
 impl<'a> Keyed<'a> {
-    fn index(
-        schemas: &HashMap<&str, &Schema>,
-        records: &'a [Record],
-    ) -> Result<Keyed<'a>, String> {
+    fn index(schemas: &HashMap<&str, &Schema>, records: &'a [Record]) -> Result<Keyed<'a>, String> {
         let mut keyed = Keyed {
             order: Vec::new(),
             by_key: HashMap::new(),
@@ -224,7 +221,11 @@ fn key_values<'v>(
     let mut spans = Vec::new();
     for path in key {
         if let (Some(FieldType::Bytes), Some(Value::String(hex))) = (
-            object.fields().iter().find(|f| f.name() == path).map(|f| f.field_type()),
+            object
+                .fields()
+                .iter()
+                .find(|f| f.name() == path)
+                .map(|f| f.field_type()),
             data.get(path),
         ) {
             let start = bytes.len();

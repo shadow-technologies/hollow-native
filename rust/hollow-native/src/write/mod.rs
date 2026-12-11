@@ -12,12 +12,9 @@
 //! are added through, the low-level [`ObjectRecord`] and type handles, and
 //! [`Mutations`].
 //!
-//! Three parts are declared and documented here but built by later work,
-//! and panic with `todo!()` until then: the object mapper's
-//! [`Writer::add`] and [`WriteState::register`] (the typed layer of
-//! [`crate::model`]), [`Mutations`] and [`WriteState::apply_mutations`]
-//! (the incremental producer), and compaction
-//! ([`WriteState::needs_compaction`], [`WriteState::compact`]).
+//! The object mapper's [`Writer::add`] and [`WriteState::register`] (the
+//! typed layer of [`crate::model`]) are declared and documented here but
+//! built by later work, and panic with `todo!()` until then.
 //!
 //! # Hollow concepts
 //!

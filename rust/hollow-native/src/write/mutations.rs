@@ -185,7 +185,9 @@ impl Mutations {
         let type_name = top_entry.info.name().to_owned();
         let enc = self.encoder(&type_name)?;
         let mut key = Vec::new();
-        if let Some(path) = enc.encode(&mut key, flat.top() as Ordinal, &|t, o| flat.record_of(t, o)) {
+        if let Some(path) = enc.encode(&mut key, flat.top() as Ordinal, &|t, o| {
+            flat.record_of(t, o)
+        }) {
             return Err(Error::Value {
                 type_name,
                 field: enc.paths[path].name.clone(),
@@ -354,7 +356,10 @@ impl KeyEncoder {
     /// The encoder of `type_name`'s primary key, bound with the schemas
     /// `lookup` finds, by the rules of hash keys (a final reference expands
     /// into the referenced type's only field or single-field key).
-    fn new<'s>(lookup: &impl Fn(&str) -> Option<&'s Schema>, type_name: &str) -> Result<KeyEncoder, Error> {
+    fn new<'s>(
+        lookup: &impl Fn(&str) -> Option<&'s Schema>,
+        type_name: &str,
+    ) -> Result<KeyEncoder, Error> {
         let schema = lookup(type_name).ok_or_else(|| Error::UnknownType {
             type_name: type_name.to_owned(),
         })?;
@@ -510,7 +515,10 @@ fn encode_value(out: &mut Vec<u8>, kind: Kind, value: KeyValue<'_>) -> Result<()
         (_, KeyValue::Null) => record::push_null(out, kind),
         (Kind::Int, KeyValue::Int(v)) => push_int(out, v),
         (Kind::Int, KeyValue::Long(v)) => {
-            push_int(out, i32::try_from(v).map_err(|_| format!("{v} is out of int's range"))?);
+            push_int(
+                out,
+                i32::try_from(v).map_err(|_| format!("{v} is out of int's range"))?,
+            );
         }
         (Kind::Long, KeyValue::Long(v)) => push_long(out, v),
         (Kind::Long, KeyValue::Int(v)) => push_long(out, i64::from(v)),

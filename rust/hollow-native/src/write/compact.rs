@@ -94,7 +94,10 @@ fn targets(prior: &ReadState, config: &CompactionConfig) -> Vec<(String, u64)> {
         {
             continue;
         }
-        if targets.iter().all(|&(target, _)| !depends_on(&graph, t, target)) {
+        if targets
+            .iter()
+            .all(|&(target, _)| !depends_on(&graph, t, target))
+        {
             targets.push((t, cost));
         }
     }
@@ -240,7 +243,11 @@ fn footprint(t: &read::TypeState) -> u64 {
         shards
             .iter()
             .map(|s| {
-                let units = if s.records == 0 { 0 } else { s.end(s.records - 1) };
+                let units = if s.records == 0 {
+                    0
+                } else {
+                    s.end(s.records - 1)
+                };
                 (u64::from(s.records) * u64::from(s.ptr_bits + s.size_bits)
                     + units * u64::from(s.unit_bits))
                     / 8

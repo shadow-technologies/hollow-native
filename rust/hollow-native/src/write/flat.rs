@@ -150,7 +150,11 @@ pub(super) fn for_each_reference<'s>(
                 .nth(slot),
             Schema::List(l) => Some(l.element_type()),
             Schema::Set(s) => Some(s.element_type()),
-            Schema::Map(m) => Some(if slot == 0 { m.key_type() } else { m.value_type() }),
+            Schema::Map(m) => Some(if slot == 0 {
+                m.key_type()
+            } else {
+                m.value_type()
+            }),
         };
         if let Some(target) = target {
             f(target, ordinal);
@@ -230,8 +234,7 @@ pub(super) fn remap(
             record::push_list(out, &elements);
         }
         Schema::Set(_) => {
-            let mut elements: Vec<Ordinal> =
-                record::set_elements(rec).map(|e| map(0, e)).collect();
+            let mut elements: Vec<Ordinal> = record::set_elements(rec).map(|e| map(0, e)).collect();
             record::push_set(out, &mut elements);
         }
         Schema::Map(_) => {

@@ -12,14 +12,14 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use super::blob::{self, BlobKind, TypeJob};
-use super::hash_key::KeyHasher;
-use super::plan::{Plan, TypeKind, shards_for};
-use super::types::{TypeInfo, TypeState, TypeTable};
 use super::compact;
 use super::flat::{self, FlatRecord};
+use super::hash_key::KeyHasher;
 use super::mutations::{Change, ChangeKind, KeyEncoder};
 use super::ordinal_map::Full;
+use super::plan::{Plan, TypeKind, shards_for};
 use super::traverse::{self, Graph, ReadGraph, WriteGraph};
+use super::types::{TypeInfo, TypeState, TypeTable};
 use super::{Error, ListType, MapType, Mutations, ObjectType, Ordinal, SetType, Writer, restore};
 use crate::blob::BlobHeader;
 use crate::model::HollowType;
@@ -907,9 +907,8 @@ impl WriteState {
             let (Some(t), Some(enc)) = (graph.index(type_name), encoders.get(*type_name)) else {
                 continue;
             };
-            let lookup = |name: &str, o: Ordinal| {
-                graph.index(name).and_then(|i| graph.types[i].1.record(o))
-            };
+            let lookup =
+                |name: &str, o: Ordinal| graph.index(name).and_then(|i| graph.types[i].1.record(o));
             for ordinal in graph.types[t].0.previous.iter() {
                 key.clear();
                 enc.encode(&mut key, ordinal as Ordinal, &lookup);
@@ -970,9 +969,13 @@ impl WriteState {
         for (i, entry) in flat.entries().iter().enumerate() {
             let ts = self.inner.type_named_or_err(entry.info.name())?;
             buf.clear();
-            flat::remap(&ts.info.schema, &ts.info.kinds, flat.record(i), buf, |_, local| {
-                ordinals[local as usize]
-            });
+            flat::remap(
+                &ts.info.schema,
+                &ts.info.kinds,
+                flat.record(i),
+                buf,
+                |_, local| ordinals[local as usize],
+            );
             match ts.map.assign(buf, &ts.current) {
                 Ok((ordinal, _)) => ordinals.push(ordinal),
                 Err(Full) => {

@@ -27,7 +27,6 @@ use hollow_native::producer::{
 use hollow_native::schema::{self, Schema};
 use hollow_native::write::{self, WriteState};
 
-
 use crate::args::Args;
 use crate::ingest::{Ingest, Scratch};
 use crate::scenario::{Cycle, Scenario};

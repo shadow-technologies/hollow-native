@@ -165,12 +165,12 @@ mod string;
 pub(crate) mod tests;
 
 pub use changes::{StateChanges, TypeChanges};
+pub(crate) use collection::CollShard;
 pub use collection::{
     ListIter, ListRecord, ListState, MapIter, MapRecord, MapState, SetIter, SetRecord, SetState,
 };
 pub use error::Error;
 pub use filter::TypeFilter;
-pub(crate) use collection::CollShard;
 pub(crate) use hash_key::bind_hash_keys;
 pub(crate) use key::Converted;
 pub use key::{Key, KeyValue};

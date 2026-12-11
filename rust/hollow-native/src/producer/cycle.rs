@@ -9,8 +9,8 @@ use std::time::{Instant, SystemTime};
 use super::run::{Listeners, PopulateArgs};
 use super::validation::Validator;
 use super::{
-    Announcer, BlobStager, Error, FilesystemBlobStager, IncrementalProducer, Listener,
-    Publisher, VersionMinter, VersionMinterWithCounter,
+    Announcer, BlobStager, Error, FilesystemBlobStager, IncrementalProducer, Listener, Publisher,
+    VersionMinter, VersionMinterWithCounter,
 };
 use crate::blob::Compressor;
 use crate::consumer::BlobRetriever;
@@ -224,7 +224,9 @@ impl Producer {
     {
         let mut populate = Some(populate);
         self.inner.run_cycle(&mut |args: PopulateArgs<'_>| {
-            let populate = populate.take().ok_or(Error::Config("a cycle populated twice"))?;
+            let populate = populate
+                .take()
+                .ok_or(Error::Config("a cycle populated twice"))?;
             let cycle = Cycle {
                 state: args.state,
                 version: args.version,
@@ -488,7 +490,10 @@ impl ProducerBuilder {
 
     /// Passes the producer's [`Metrics`] to `collector` after every cycle
     /// (Java's `withMetricsCollector`).
-    pub fn metrics_collector(mut self, collector: impl MetricsCollector + 'static) -> ProducerBuilder {
+    pub fn metrics_collector(
+        mut self,
+        collector: impl MetricsCollector + 'static,
+    ) -> ProducerBuilder {
         self.inner.config.collector = Some(Box::new(collector));
         self
     }

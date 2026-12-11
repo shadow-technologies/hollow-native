@@ -56,6 +56,24 @@ The Rust implementation is under construction and has not been released.
   (schemas, object mapper, typed handles, typed indexes, a consumer
   attachment), and the schema-to-struct generator. The examples
   `derive_movie.rs` and `derive_mapped.rs` write out the derive's expansion.
+- `producer`: producing works. `Producer` runs Java's cycle stages
+  (populate, no-delta, header tags, publish in Java's order, the integrity
+  check with its two halves in parallel, validation, announcement), rolls
+  the write state back and withdraws a failed cycle's blobs
+  (`Publisher::withdraw`) unless announcing failed; `restore` fails unless
+  the store reaches the version exactly; `run_compaction_cycle`;
+  `IncrementalProducer`; `FilesystemPublisher` (links staged files into
+  place), `InMemoryPublisher` (also a `BlobRetriever`),
+  `FilesystemAnnouncer`, `FilesystemBlobStager`, `InMemoryBlobStager`,
+  `VersionMinterWithCounter`; the six shipped validators with Java's names,
+  messages and details. Mapped values (`initialize_data_model_for`,
+  `ObjectModificationValidator`) wait for the typed layer.
+- `write`: `Mutations` (keyed by canonical primary-key bytes, with flat
+  records a `Writer` builds for a mutation), `WriteState::apply_mutations`
+  (the removal closure follows the prior read state when the data model
+  changed), compaction (`needs_compaction`, `compact`, `CompactionConfig`
+  with a byte budget), `Mutations::counts`, and the error
+  `Error::MutationReference`.
 
 ### Changed
 

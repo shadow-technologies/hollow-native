@@ -259,7 +259,12 @@ impl ProducerInner {
         let counter: i64 = self
             .current
             .as_ref()
-            .and_then(|(_, s)| s.header_tags().get(header_tags::DELTA_CHAIN_COUNTER)?.parse().ok())
+            .and_then(|(_, s)| {
+                s.header_tags()
+                    .get(header_tags::DELTA_CHAIN_COUNTER)?
+                    .parse()
+                    .ok()
+            })
             .unwrap_or(0);
         state.set_header_tag(header_tags::DELTA_CHAIN_COUNTER, (counter + 1).to_string());
         state.set_header_tag(header_tags::PARTITIONED_ORDINAL_MAP, "false");
@@ -303,12 +308,9 @@ impl ProducerInner {
             ..
         } = self;
         if current.is_none() || config.integrity_check || *states_until_snapshot <= 0 {
-            art.snapshot = Some(stage(
-                config,
-                listeners,
-                Blob::Snapshot { version },
-                |w| state.write_snapshot(w),
-            )?);
+            art.snapshot = Some(stage(config, listeners, Blob::Snapshot { version }, |w| {
+                state.write_snapshot(w)
+            })?);
         }
         let header = stage_blob(config, Blob::Header { version }, |w| state.write_header(w))?;
         art.published.push(header.blob());
@@ -334,7 +336,10 @@ impl ProducerInner {
         art.reverse_delta = Some(stage(
             config,
             listeners,
-            Blob::ReverseDelta { from: version, to: from },
+            Blob::ReverseDelta {
+                from: version,
+                to: from,
+            },
             |w| state.write_reverse_delta(w),
         )?);
         publish_blob(config, listeners, art, Artifact::Delta)?;
@@ -366,15 +371,18 @@ impl ProducerInner {
             elapsed: start.elapsed(),
             error: result.as_ref().err(),
         };
-        let produced = result.as_ref().ok().map(|(state, continues)| ProducedState {
-            version,
-            state,
-            previous: self
-                .current
-                .as_ref()
-                .filter(|_| *continues)
-                .map(|(v, s)| (*v, s)),
-        });
+        let produced = result
+            .as_ref()
+            .ok()
+            .map(|(state, continues)| ProducedState {
+                version,
+                state,
+                previous: self
+                    .current
+                    .as_ref()
+                    .filter(|_| *continues)
+                    .map(|(v, s)| (*v, s)),
+            });
         self.listeners
             .each(|l| l.integrity_check_completed(&status, produced.as_ref()));
         result
@@ -399,7 +407,11 @@ impl ProducerInner {
             let forward = (|| {
                 let expected = pending.checksum_with_common_schemas(current);
                 let state = read_back(delta, compressor, |r| current.apply_delta(r))?;
-                Ok::<_, Error>((state.checksum_with_common_schemas(&pending), expected, state))
+                Ok::<_, Error>((
+                    state.checksum_with_common_schemas(&pending),
+                    expected,
+                    state,
+                ))
             })();
             let backward = backward
                 .join()
@@ -589,7 +601,8 @@ pub(super) fn load_version(
         let source = retriever
             .open(&blob)
             .map_err(|source| (restore(consumer::Error::Open { blob, source }), None))?;
-        let read_err = |source: read::Error| (restore(consumer::Error::Read { blob, source }), None);
+        let read_err =
+            |source: read::Error| (restore(consumer::Error::Read { blob, source }), None);
         let mut reader = match compressor {
             None => source,
             Some(c) => c
