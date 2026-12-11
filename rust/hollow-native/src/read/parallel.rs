@@ -19,7 +19,7 @@ use std::thread::{self, Scope, ScopedJoinHandle};
 /// The work (records to rebuild) below which a piece runs on the thread
 /// that submits it: starting a thread costs more than it saves. See
 /// [`super::delta`] for how it was measured.
-pub(super) const MIN_PARALLEL_WORK: u64 = 4096;
+pub(super) const MIN_PARALLEL_WORK: u64 = 65_536;
 
 /// The default bound on threads: the available parallelism, read once per
 /// process (it may read cgroup files).
@@ -84,6 +84,36 @@ impl Threads {
             }
             _ => Task::Done(f()),
         }
+    }
+}
+
+impl Threads {
+    /// Runs every job, each `(work, job)`, and returns their results in
+    /// order: each as [`run`](Threads::run) runs it, except the last, which
+    /// always runs on this thread, since this thread would otherwise only
+    /// wait (a type of one shard never starts a thread for it).
+    pub(super) fn run_all<'scope, 'env, T, F>(
+        &'env self,
+        scope: Option<&'scope Scope<'scope, 'env>>,
+        jobs: Vec<(u64, F)>,
+    ) -> Vec<T>
+    where
+        F: FnOnce() -> T + Send + 'scope,
+        T: Send + 'scope,
+    {
+        let last = jobs.len().saturating_sub(1);
+        let tasks: Vec<Task<'scope, T>> = jobs
+            .into_iter()
+            .enumerate()
+            .map(|(i, (work, job))| {
+                if i == last {
+                    Task::Done(job())
+                } else {
+                    self.run(scope, work, job)
+                }
+            })
+            .collect();
+        tasks.into_iter().map(Task::join).collect()
     }
 }
 

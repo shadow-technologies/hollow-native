@@ -46,9 +46,22 @@
 //! up to [`ReadOptions::max_threads`](super::ReadOptions::max_threads)
 //! scoped threads, largest first ([`super::parallel`]). A piece of work
 //! smaller than [`MIN_PARALLEL_WORK`](super::parallel::MIN_PARALLEL_WORK)
-//! records runs on the calling thread, and a delta all of whose types are
-//! smaller runs without starting a thread at all.
-//! TODO(measure): thread start cost.
+//! records runs on the calling thread, and so does the last piece of each
+//! batch, since that thread would otherwise only wait; a delta all of whose
+//! types are smaller starts no thread at all.
+//!
+//! The threshold was measured (December 2026, 4 CPUs, under a load of
+//! about 40) on chains of three deltas applied to a 40,000-record catalog
+//! state of eight types of 20,000 to 185,000 records: one with deltas of
+//! about 610 KB, one with deltas of about 50 KB (a few hundred changed
+//! records, every type still rebuilt). A scoped thread is not free: its
+//! spawn and stack, and the pages of the arrays it builds, which another
+//! thread faults in. At Go's threshold of
+//! 4,096 records, 4 threads took 17% more CPU than 1 for 29% less wall
+//! time on the large deltas (and 13% more CPU for 21% less wall time on
+//! the small ones); at 65,536 records, 8% more CPU (10% on the small ones)
+//! for the same wall time. Below 65,536 records a shard rebuilds in well
+//! under a millisecond, too little to pay for a thread.
 
 mod collection;
 mod object;
@@ -65,7 +78,7 @@ use super::changes::{DeltaChanges, Lineage};
 use super::collection::{CollShard, CollState, ListState, MapState, SetState};
 use super::load::{EAGER_ENTRIES, read_shard_count};
 use super::object::{ObjectShard, ObjectState};
-use super::parallel::{Task, Threads};
+use super::parallel::Threads;
 use super::{Error, ReadState, TypeState};
 use crate::blob::{BlobHeader, DecodeError};
 use crate::encoding::BlobInput;
@@ -157,19 +170,17 @@ fn rebuild(state: &ReadState, mut deltas: Vec<TypeDelta>) -> Result<Box<[TypeSta
         .is_some_and(|d| threads.worth_spawning(work(d)));
     let built: Vec<(usize, Result<TypeState, DecodeError>)> = if parallel {
         thread::scope(|scope| {
-            let tasks: Vec<_> = deltas
+            let threads = &threads;
+            let jobs: Vec<_> = deltas
                 .into_iter()
                 .map(|d| {
                     let (index, size) = (d.index, work(&d));
                     let old = &state.types()[index];
-                    let threads = &threads;
-                    let task = threads.run(Some(scope), size, move || {
-                        rebuild_type(old, d, threads, Some(scope))
-                    });
-                    (index, task)
+                    let job = move || (index, rebuild_type(old, d, threads, Some(scope)));
+                    (size, job)
                 })
                 .collect();
-            tasks.into_iter().map(|(i, t)| (i, t.join())).collect()
+            threads.run_all(Some(scope), jobs)
         })
     } else {
         deltas
@@ -314,16 +325,16 @@ fn rebuild_shards<'scope, 'env, D>(
 where
     D: ShardDelta + 'scope,
 {
-    let tasks: Vec<_> = base
+    let jobs: Vec<_> = base
         .into_iter()
         .zip(deltas)
         .zip(covers)
         .map(|((old, delta), cover)| {
             let size = u64::from(delta.records());
-            threads.run(scope, size, move || delta.apply(&old, cover))
+            (size, move || delta.apply(&old, cover))
         })
         .collect();
-    tasks.into_iter().map(Task::join).collect()
+    threads.run_all(scope, jobs).into_iter().collect()
 }
 
 #[cfg(test)]
