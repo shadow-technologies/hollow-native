@@ -113,6 +113,7 @@
 [write.StructSchemas]: https://github.com/shadow-technologies/hollow-native/tree/main/go/write
 
 [hollow_native::blob]: https://docs.rs/hollow-native/latest/hollow_native/blob/index.html
+[hollow_native::blob::Blob]: https://docs.rs/hollow-native/latest/hollow_native/blob/enum.Blob.html
 [hollow_native::blob::Compressor]: https://docs.rs/hollow-native/latest/hollow_native/blob/trait.Compressor.html
 [hollow_native::codegen]: https://docs.rs/hollow-native/latest/hollow_native/codegen/index.html
 [hollow_native::codegen::generate]: https://docs.rs/hollow-native/latest/hollow_native/codegen/fn.generate.html
@@ -142,6 +143,7 @@
 [hollow_native::consumer::MetricsCollector]: https://docs.rs/hollow-native/latest/hollow_native/consumer/trait.MetricsCollector.html
 [hollow_native::consumer::RefreshListener]: https://docs.rs/hollow-native/latest/hollow_native/consumer/trait.RefreshListener.html
 [hollow_native::consumer::VersionInfo]: https://docs.rs/hollow-native/latest/hollow_native/consumer/struct.VersionInfo.html
+[hollow_native::consumer::choose_delta]: https://docs.rs/hollow-native/latest/hollow_native/consumer/fn.choose_delta.html
 [hollow_native::index]: https://docs.rs/hollow-native/latest/hollow_native/index/index.html
 [hollow_native::index::Error]: https://docs.rs/hollow-native/latest/hollow_native/index/enum.Error.html
 [hollow_native::index::HashIndex::new]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.HashIndex.html#method.new
@@ -182,6 +184,7 @@
 [hollow_native::producer::ProducerBuilder::build_incremental]: https://docs.rs/hollow-native/latest/hollow_native/producer/struct.ProducerBuilder.html#method.build_incremental
 [hollow_native::producer::Publisher]: https://docs.rs/hollow-native/latest/hollow_native/producer/trait.Publisher.html
 [hollow_native::producer::Publisher::withdraw]: https://docs.rs/hollow-native/latest/hollow_native/producer/trait.Publisher.html#method.withdraw
+[hollow_native::producer::StagedBlob]: https://docs.rs/hollow-native/latest/hollow_native/producer/trait.StagedBlob.html
 [hollow_native::producer::validation]: https://docs.rs/hollow-native/latest/hollow_native/producer/validation/index.html
 [hollow_native::producer::validation::DuplicateDataDetectionValidator]: https://docs.rs/hollow-native/latest/hollow_native/producer/validation/struct.DuplicateDataDetectionValidator.html
 [hollow_native::producer::validation::MinimumRecordCountValidator]: https://docs.rs/hollow-native/latest/hollow_native/producer/validation/struct.MinimumRecordCountValidator.html
@@ -221,4 +224,5 @@
 [hollow_native::write::Mutations]: https://docs.rs/hollow-native/latest/hollow_native/write/struct.Mutations.html
 [hollow_native::write::RecordBuilder]: https://docs.rs/hollow-native/latest/hollow_native/write/struct.RecordBuilder.html
 [hollow_native::write::WriteState]: https://docs.rs/hollow-native/latest/hollow_native/write/struct.WriteState.html
+[hollow_native::write::WriteState::add_type_with_shards]: https://docs.rs/hollow-native/latest/hollow_native/write/struct.WriteState.html#method.add_type_with_shards
 [hollow_native::write::Writer]: https://docs.rs/hollow-native/latest/hollow_native/write/struct.Writer.html

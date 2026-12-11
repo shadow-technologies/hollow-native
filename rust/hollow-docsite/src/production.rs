@@ -55,19 +55,15 @@ struct ObjectStoreRetriever {
 }
 
 impl ObjectStoreRetriever {
-    /// The versions in the names of the objects `<namespace>/<prefix><versions>`.
-    fn versions(&self, prefix: &str) -> io::Result<Vec<(i64, Option<i64>)>> {
+    /// The versions that end the names of the objects
+    /// `<namespace>/<prefix><version>`.
+    fn versions(&self, prefix: &str) -> io::Result<Vec<i64>> {
         let prefix = format!("{}/{prefix}", self.namespace);
-        let mut found = Vec::new();
-        for key in self.store.list(&prefix)? {
-            let mut numbers = key[prefix.len()..].split('-').map(str::parse::<i64>);
-            match (numbers.next(), numbers.next(), numbers.next()) {
-                (Some(Ok(first)), None, _) => found.push((first, None)),
-                (Some(Ok(first)), Some(Ok(second)), None) => found.push((first, Some(second))),
-                _ => {} // not a blob name
-            }
-        }
-        Ok(found)
+        let keys = self.store.list(&prefix)?;
+        Ok(keys
+            .iter()
+            .filter_map(|key| key[prefix.len()..].parse().ok())
+            .collect())
     }
 }
 
@@ -78,7 +74,6 @@ impl BlobRetriever for ObjectStoreRetriever {
         let best = self
             .versions("snapshot-")?
             .into_iter()
-            .map(|(version, _)| version)
             .filter(|&version| version <= desired_version)
             .max();
         Ok(best.map(|version| Blob::Snapshot { version }))
@@ -90,7 +85,7 @@ impl BlobRetriever for ObjectStoreRetriever {
         let candidates: Vec<Blob> = self
             .versions(&format!("delta-{current_version}-"))?
             .into_iter()
-            .map(|(to, _)| Blob::Delta {
+            .map(|to| Blob::Delta {
                 from: current_version,
                 to,
             })
@@ -106,7 +101,7 @@ impl BlobRetriever for ObjectStoreRetriever {
         let candidates: Vec<Blob> = self
             .versions(&format!("reversedelta-{current_version}-"))?
             .into_iter()
-            .map(|(to, _)| Blob::ReverseDelta {
+            .map(|to| Blob::ReverseDelta {
                 from: current_version,
                 to,
             })

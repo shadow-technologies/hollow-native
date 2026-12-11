@@ -9,6 +9,7 @@
 //! exists too (the links below).
 //!
 //! - [`hollow_native::blob`]
+//! - [`hollow_native::blob::Blob`]
 //! - [`hollow_native::blob::Compressor`]
 //! - [`hollow_native::codegen`]
 //! - [`hollow_native::codegen::generate`]
@@ -38,6 +39,7 @@
 //! - [`hollow_native::consumer::MetricsCollector`]
 //! - [`hollow_native::consumer::RefreshListener`]
 //! - [`hollow_native::consumer::VersionInfo`]
+//! - [`hollow_native::consumer::choose_delta`]
 //! - [`hollow_native::index`]
 //! - [`hollow_native::index::Error`]
 //! - [`hollow_native::index::HashIndex::new`]
@@ -78,6 +80,7 @@
 //! - [`hollow_native::producer::ProducerBuilder::build_incremental`]
 //! - [`hollow_native::producer::Publisher`]
 //! - [`hollow_native::producer::Publisher::withdraw`]
+//! - [`hollow_native::producer::StagedBlob`]
 //! - [`hollow_native::producer::validation`]
 //! - [`hollow_native::producer::validation::DuplicateDataDetectionValidator`]
 //! - [`hollow_native::producer::validation::MinimumRecordCountValidator`]
@@ -117,11 +120,13 @@
 //! - [`hollow_native::write::Mutations`]
 //! - [`hollow_native::write::RecordBuilder`]
 //! - [`hollow_native::write::WriteState`]
+//! - [`hollow_native::write::WriteState::add_type_with_shards`]
 //! - [`hollow_native::write::Writer`]
 
 #![allow(unused_imports)]
 
 use hollow_native::blob as _;
+use hollow_native::blob::Blob as _;
 use hollow_native::blob::Compressor as _;
 use hollow_native::codegen as _;
 use hollow_native::codegen::generate as _;
@@ -144,6 +149,7 @@ use hollow_native::consumer::Metrics as _;
 use hollow_native::consumer::MetricsCollector as _;
 use hollow_native::consumer::RefreshListener as _;
 use hollow_native::consumer::VersionInfo as _;
+use hollow_native::consumer::choose_delta as _;
 use hollow_native::index as _;
 use hollow_native::index::Error as _;
 use hollow_native::index::HashIndex as _;
@@ -172,6 +178,7 @@ use hollow_native::producer::ProducedState as _;
 use hollow_native::producer::Producer as _;
 use hollow_native::producer::ProducerBuilder as _;
 use hollow_native::producer::Publisher as _;
+use hollow_native::producer::StagedBlob as _;
 use hollow_native::producer::validation as _;
 use hollow_native::producer::validation::DuplicateDataDetectionValidator as _;
 use hollow_native::producer::validation::MinimumRecordCountValidator as _;
