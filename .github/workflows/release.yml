@@ -10,6 +10,8 @@
 # version given, from the branch it is started on, and nothing is published.
 # A pushed tag cannot be taken back, so rehearse a change to this file before
 # the next tag.
+#
+# The Rust crates (rust/vX.Y.Z tags) are released by release-rust.yml.
 name: release
 
 on:
@@ -248,7 +250,7 @@ jobs:
       - name: Release notes
         run: |
           {
-            tools/release/changelog-notes.sh "$VERSION"
+            tools/release/changelog-notes.sh "go/v$VERSION"
             echo
             echo "---"
             echo
