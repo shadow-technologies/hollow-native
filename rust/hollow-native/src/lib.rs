@@ -32,9 +32,61 @@
 //!
 //! # A first example
 //!
-//! A state built from schema text, written as a snapshot and read back,
-//! without a producer or consumer (the documentation site's first-run page
-//! runs both, with the derive):
+//! A data model as a Rust struct, a producer that publishes it, and a
+//! consumer that follows the blob store with a typed primary key index
+//! attached, read per request from one version (with the `derive`
+//! feature; the blob store is in memory here, a directory or an object
+//! store in a service):
+//!
+//! ```
+//! # #[cfg(feature = "derive")]
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! use hollow_native::Hollow;
+//! use hollow_native::consumer::Consumer;
+//! use hollow_native::model::Model;
+//! use hollow_native::producer::{InMemoryBlobStager, InMemoryPublisher, Producer};
+//! use hollow_native::write;
+//!
+//! #[derive(Hollow)]
+//! struct Movie {
+//!     #[hollow(key)]
+//!     id: i64,
+//!     #[hollow(inline)]
+//!     title: String,
+//!     release_year: i32,
+//! }
+//!
+//! // The producer publishes each version of the data set to the blob store.
+//! let store = InMemoryPublisher::new();
+//! let mut producer = Producer::builder(store.clone())
+//!     .blob_stager(InMemoryBlobStager)
+//!     .build()?;
+//! producer.run_cycle(|cycle| {
+//!     let mut writer = cycle.writer();
+//!     writer.add(&Movie { id: 1, title: "The Matrix".into(), release_year: 1999 })?;
+//!     writer.add(&Movie { id: 2, title: "Inception".into(), release_year: 2010 })?;
+//!     Ok::<(), write::Error>(())
+//! })?;
+//!
+//! // The consumer, with the index attached once, before the first refresh:
+//! // every version it publishes carries the index built for it.
+//! let consumer = Consumer::builder(store).build();
+//! let by_id = consumer.attach(Model::<Movie>::new()?.primary_key_index());
+//! consumer.refresh()?;
+//!
+//! // Per request: one bundle, one consistent version, read in place.
+//! let bundle = consumer.current();
+//! let movie = bundle.get(&by_id)?.find(2).ok_or("no movie 2")?;
+//! assert_eq!(movie.title().map(|t| t.to_string()).as_deref(), Some("Inception"));
+//! assert_eq!(movie.release_year(), Some(2010));
+//! # Ok(())
+//! # }
+//! # #[cfg(not(feature = "derive"))]
+//! # fn main() {}
+//! ```
+//!
+//! Below the producer and consumer, a state built from schema text,
+//! written as a snapshot and read back by field position, needs no derive:
 //!
 //! ```
 //! use hollow_native::read::ReadState;
