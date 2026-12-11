@@ -40,7 +40,7 @@ The method is described in full in the
 Any metric worse than Java's must be listed in the implementation's
 performance known-gaps file
 ([`parity/known-gaps/go-perf.txt`](https://github.com/shadow-technologies/hollow-native/blob/main/parity/known-gaps/go-perf.txt)
-for Go), which is empty.
+for Go, `rust-perf.txt` for Rust), which is empty.
 
 ## Go
 
@@ -259,7 +259,8 @@ The ratios within 0.15 of 1 (primary key index, index memory) may not hold at pr
   reads a few fields of a wide model, or has a different mix of types, may
   see different ratios.
 * **Warm-up and start-up.** "Steady state" is the JVM after warm-up. Cold
-  latencies, process start-up, CPU time and peak RSS favour Go further.
+  latencies, process start-up, CPU time and peak RSS favour Go and Rust
+  further.
 * **Producer input.** The produce-side latencies include turning each input
   record into write records, the same work in both drivers. Because the
   produce workload parses a large JSON input first, it reports retained heap
@@ -278,7 +279,15 @@ nothing else running:
 go test ./parity -run TestPerformance -parity.perf -parity.perf.records 40000 -parity.perf.java "-Xmx1500m" -v
 ```
 
-The report is written to `parity/build/report/perf-go.md` and `perf-go.json`,
+For Rust, build the driver first (`cargo build --release -p hollow-parity`
+from `rust/`), and measure it with Go as the baseline:
+
+```bash
+go test ./parity -run TestPerformance -parity.perf -parity.impl "rust=$PWD/../rust/target/release/hollow-parity" -parity.impl.toolchain "$(rustc --version)" -parity.perf.baseline go -parity.perf.records 40000 -parity.perf.java "-Xmx1500m" -v
+```
+
+The report is written to `parity/build/report/perf-go.md` and `perf-go.json`
+(`perf-rust.md` and `perf-rust.json` for Rust),
 which are not committed. `-parity.perf.enforce` turns worse-than-Java metrics
 into failures unless they are listed in the known-gaps file. Continuous
 integration runs the comparison at 20,000 records for information only,
@@ -303,6 +312,10 @@ data set, the versions of Go, the JDK and Java Hollow, the commit of this
 repository and the date. It refuses a run in which a workload failed or
 the two implementations' results differ. The second command regenerates the
 section of this page between its `perf:go` markers from that file; `go test
-./...` fails while the two disagree. Commit both. Use as many records as the
+./...` fails while the two disagree. Commit both. For Rust, add
+`-parity.perf.record` to the Rust command above: the run is written to
+`docs/compatibility/performance/rust.json`, with the Go baseline's figures
+in its `baseline` fields, and the page's `perf:rust` section, Go column
+included, is regenerated from it by the same second command. Use as many records as the
 release machine can hold; the parity suite's README gives the memory each
 size needs.

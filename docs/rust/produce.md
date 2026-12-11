@@ -173,12 +173,15 @@ previous state, so consumers that hold a state will need a
 [double snapshot](../concepts/memory-and-sharding.md#double-snapshots).
 
 Listeners cannot veto a cycle: Java's `VetoableListener` is not ported, and
-validators decide whether a state is announced. A listener that panics does
-not fail the cycle as an error would: the panic propagates out of
-`run_cycle` (where Java logs a listener's exception and goes on), and the
-producer is left consistent with what it published and announced, and
-usable; the [`Listener`][hollow_native::producer::Listener] documentation
-says, event by event, what was published.
+validators decide whether a state is announced.
+
+!!! differs "Differs from Java"
+    A listener that panics does not fail the cycle as an error would: the
+    panic propagates out of `run_cycle`, where Java logs a listener's
+    exception and goes on. The producer is left consistent with what it
+    published and announced, and usable; the
+    [`Listener`][hollow_native::producer::Listener] documentation says,
+    event by event, what was published.
 
 ## Metrics
 
@@ -315,7 +318,10 @@ must be initialized before the first cycle.
 !!! differs "Differs from Java"
     Records are added in the order their keys were first changed in the
     cycle, so the ordinals a cycle assigns do not depend on thread
-    scheduling. Java's order is not deterministic.
+    scheduling; Java's order is not deterministic. The data model must be
+    registered before the cycle that changes its types: a mutation of a
+    type the write state does not know is `write::Error::UnknownType`,
+    where Java's object mapper registers types as it meets them.
 
 ## Compacting data
 

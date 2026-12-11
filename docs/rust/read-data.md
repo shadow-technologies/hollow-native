@@ -42,6 +42,11 @@ Binding never fails: a type the state does not hold binds to nothing and
 reads as having no records, and a field it does not hold, or holds with
 another type, reads as null, as Java's generated API reads a missing type.
 
+!!! differs "Differs from Java"
+    The typed API is derived from Rust types rather than generated as
+    classes: getters return `Option` and have no `get` prefix, and a handle
+    borrows the version it reads, so it cannot outlive it.
+
 ### Record handles
 
 A record handle such as `MovieRef<'a>` is a `Copy` value of four words: a

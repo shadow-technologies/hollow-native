@@ -39,4 +39,41 @@ are not.
 
 ## Rust
 
-The Rust implementation is [planned](../rust/index.md).
+The Rust crate is not yet released; this is what it does not have today.
+
+### Producer and consumer
+
+| Java feature | Why | Instead |
+| --- | --- | --- |
+| Single producer enforcer (`withSingleProducerEnforcer`, `enablePrimaryProducer`) | Deployment plumbing a service supplies itself. | Run one producer per [namespace](../concepts/blob-store.md#namespaces), or elect one with your own coordination. |
+| Vetoable listeners (`VetoableListener`), `CycleSkipReason` | Validators decide whether a state is announced. | A [validator](../rust/validate.md). |
+| Asynchronous snapshot publishing (`withSnapshotPublishExecutor`) | Deployment plumbing. | Snapshots are published within the cycle. |
+| Optional blob parts (`withOptionalPartConfig`) | Rarely used; not yet needed. | |
+| Update plan blob verifier (`withUpdatePlanVerifier`) | Not yet needed. | |
+| Blob storage cleaner (`HollowFilesystemBlobStorageCleaner`, `withBlobStorageCleaner`) | Storage has its own retention tools. | [Cleaning the blob store](../rust/production.md#cleaning-the-blob-store). |
+| Partitioned ordinal map (`withPartitionedOrdinalMap`, `withIgnoreSoftLimits`) | Not ported. It raises the records a type can hold from about 500 million (2^29) to about two billion. The Rust producer writes the header tag `hollow.partitioned.ordinal.map` as `false`. | |
+| `withFocusHoleFillInFewestShards` | Experimental in Java, and not needed by immutable read states. | |
+| A blob compression codec | The crate has no dependencies; the `Compressor` trait is ported. | Implement [`Compressor`](../rust/production.md#other-settings) over the codec you use. |
+| An async API | Synchronous by design: cycles and refreshes block the calling thread. | Run them on blocking threads ([Synchronous by design](../rust/consume.md#synchronous-by-design)). |
+| Object longevity, stale reference detection, memory recycling modes, experimental read features, shared memory mode, memory pooling | Specific to the JVM's object model and garbage collector; immutable states make them unnecessary. | [Consistent reads](../rust/consume.md#consistent-reads). |
+| Performance API, POJO caching | Not needed: typed handles allocate nothing. | [Read data](../rust/read-data.md#record-handles). |
+| `__assigned_ordinal` memoization | Not ported. | Add a large shared value once and refer to its ordinal ([Memoizing records](../rust/add-records.md#memoizing-records)). |
+| `FlatRecord`, `FlatRecordWriter` as public types | Internal to mutations. | `Mutations::add_or_modify_with` ([Mutations](../rust/add-records.md#mutations-for-the-incremental-producer)). |
+| `HollowStateDeltaPatcher` | Not ported. | Avoid broken chains ([Double snapshots](../concepts/memory-and-sharding.md#double-snapshots)). |
+
+### Tools and adapters
+
+| Java feature | Why | Instead |
+| --- | --- | --- |
+| Command-line tools (Go has `hollow-query`, `hollow-checksum`, `hollow-diff`, `hollow-history`) | Not ported yet; planned after the first release. | The library calls on [Tools](../rust/tools.md#command-line-tools), or Go's tools, which read any blob store. |
+| Explorer, history and diff UIs (`hollow-explorer-ui`, `hollow-diff-ui`, `hollow-ui-tools`) | Out of scope for the core library. | [Tools](../rust/tools.md). |
+| `HollowRecordStringifier`, `HollowRecordJsonStringifier` | Not ported. | [Printing records](../rust/tools.md#printing-records); `read_owned` and a serializer for JSON. |
+| `HollowDiff` | Not ported. | [Comparing two states](../rust/tools.md#comparing-two-states). |
+| `HollowHistory` | Not ported. | `ReadState::changes_since` ([Changes over time](../rust/tools.md#changes-over-time)). |
+| `TransitiveSetTraverser` | Not ported. | Follow references with the generic API ([Following references](../rust/tools.md#following-references)). |
+| `HollowFieldMatchQuery` | Not ported. | A scan over the generic API ([Scanning](../rust/index-and-query.md#scanning)). |
+| `HollowCombiner`, `HollowSplitter` | Not ported. | |
+| Heap footprint per type, usage tracking (`HollowSamplingDirector`) | Not ported. | Index footprints and the process's memory ([Memory use](../rust/tools.md#memory-use)). |
+| JSON, protobuf and Zeno adapters | Out of scope for the core library. | Decode into Rust types and add them ([JSON and other formats](../rust/add-records.md#json-and-other-formats)). |
+| `hollow-test` (`HollowReadStateEngineBuilder`, `TestHollowConsumer`, `HollowTestDataAPIGenerator`) | The write and read states, the in-memory publisher and the consumer are small enough to use directly. | [Test](../rust/testing.md). |
+| The generator's ergonomic options (`withHollowPrimitiveTypes`, `withErgonomicShortcuts`, getter prefixes) | The derive gives one typed API. | [Structs generated from schemas](../rust/read-data.md#structs-generated-from-schemas). |

@@ -383,9 +383,11 @@ the deltas applied after it for as long as it is alive. `changes_since`
 returns `None` when the two states are not on one delta chain (a snapshot
 was loaded in between).
 
-Holding a bundle never stops the consumer from refreshing, unlike Java's
-held versions, which limit how far a consumer moves past the oldest hold;
-the cost of a hold is its memory.
+!!! differs "Differs from Java"
+    A hold is a bundle kept: holding one never stops the consumer from
+    refreshing, unlike Java's held versions, which limit how far a consumer
+    moves past the oldest hold, and the versions the consumer passed through
+    are not kept. The cost of a hold is its memory.
 
 ## Filtering
 

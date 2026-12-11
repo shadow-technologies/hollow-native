@@ -265,8 +265,12 @@ nothing has been announced. A watcher only answers: a
 [`Follower`][hollow_native::consumer::Follower] polls it and refreshes the
 consumer when the answer changes, and code that is told of announcements by
 other means (a message queue, a long poll) calls `consumer.refresh()`
-itself. Java's watchers push announcements to their consumers instead
-(`subscribeToUpdates`).
+itself.
+
+!!! differs "Differs from Java"
+    Java's watchers push announcements to their consumers
+    (`subscribeToUpdates`); here a watcher only answers, and a `Follower`
+    polls it.
 
 ```rust
 /// An `AnnouncementWatcher` that reads `<namespace>/announced.version`; a
@@ -478,6 +482,11 @@ keep its shards near the target.
   bytes can declare a type of 2^29 empty records. `ReadOptions::max_ordinal`
   lowers the limit a consumer accepts (by default Java's, 2^29 - 1) to what
   its data model needs.
+
+    !!! differs "Differs from Java"
+        A blob declaring a type whose max ordinal is above the limit is
+        refused with `DecodeError::MaxOrdinalLimit`; Java has no setting for
+        it.
 * **Delta threads.** `ReadOptions::max_threads` bounds the threads that
   apply a delta (types and shards are rebuilt in parallel; by default as
   many as the machine has cores).

@@ -232,6 +232,10 @@ fn print_checksums(
 }
 ```
 
+!!! differs "Differs from Java"
+    `checksum_with_common_schemas` leaves out a type of another kind, or a
+    field of another type, in each state, where Java throws.
+
 ```text title="Output"
 checksum: 910f8339
 checksum over the common schemas: 910f8339
