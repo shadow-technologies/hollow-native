@@ -12,10 +12,4 @@
 # Run it from go/, after `cargo build --release -p hollow-parity` in rust/:
 #   go test ./parity -run TestParity -parity.impl "rust=$PWD/../rust/target/release/hollow-parity"
 #
-# The driver is being built: every check it cannot pass yet is listed, one
-# line per check, to be deleted one by one as the implementation lands. It
-# reads snapshots, applies deltas and reverse deltas (with filters, the
-# checksum and the dumps) and refreshes through the consumer API; the other
-# commands fail cleanly for now.
-
-*/consume/generated-api             not implemented yet: generated typed API
+# No entry: the Rust implementation has functional parity with Java.
