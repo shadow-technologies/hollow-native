@@ -30,7 +30,7 @@ code; the optional feature `derive` adds the macro crate, which depends on
 - **Producer** (`producer`, Java's `HollowProducer`): cycles that populate,
   publish, check integrity, validate and announce a state, rolling back to
   the last announced state when a stage fails; snapshots, deltas and
-  reverse deltas, with snapshots every few states if wanted; restoring at
+  reverse deltas (a snapshot every state, or every few); restoring at
   startup from a published version or a state already loaded; listeners
   for every stage and metrics; version minters; blob stagers (files or
   memory) and the compression hook; shard counts chosen from a target size,
