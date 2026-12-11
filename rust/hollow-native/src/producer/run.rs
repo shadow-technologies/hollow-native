@@ -219,20 +219,22 @@ impl ProducerInner {
         let result = announcer
             .announce(version, &self.state.header_tags())
             .map_err(|source| Error::Announce { version, source });
-        let status = Status {
-            version,
-            elapsed: start.elapsed(),
-            error: None,
-        };
+        let elapsed = start.elapsed();
         if let Err(err) = result {
             let status = Status {
+                version,
+                elapsed,
                 error: Some(&err),
-                ..status
             };
             self.listeners
                 .each(|l| l.announcement_completed(&status, None));
             return Err(err);
         }
+        let status = Status {
+            version,
+            elapsed,
+            error: None,
+        };
         // Announced: the producer is on the new version, and its cycle is
         // over, before any listener hears of it, so that a listener's panic
         // cannot leave it behind what consumers were told.
