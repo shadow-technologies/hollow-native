@@ -779,7 +779,7 @@ impl<T: HollowType> HollowType for Vec<T> {
 
     #[inline]
     fn get(view: &ListView<T>, ordinal: Ordinal) -> Option<ListRef<'_, T>> {
-        view.get(ordinal)
+        Some(view.get(ordinal))
     }
 
     fn all(view: &ListView<T>) -> impl Iterator<Item = ListRef<'_, T>> + '_ {
@@ -826,7 +826,7 @@ where
 
     #[inline]
     fn get(view: &SetView<T>, ordinal: Ordinal) -> Option<SetRef<'_, T>> {
-        view.get(ordinal)
+        Some(view.get(ordinal))
     }
 
     fn all(view: &SetView<T>) -> impl Iterator<Item = SetRef<'_, T>> + '_ {
@@ -867,7 +867,7 @@ impl<T: HollowType + Ord> HollowType for BTreeSet<T> {
 
     #[inline]
     fn get(view: &SetView<T>, ordinal: Ordinal) -> Option<SetRef<'_, T>> {
-        view.get(ordinal)
+        Some(view.get(ordinal))
     }
 
     fn all(view: &SetView<T>) -> impl Iterator<Item = SetRef<'_, T>> + '_ {
@@ -916,7 +916,7 @@ where
 
     #[inline]
     fn get(view: &MapView<K, V>, ordinal: Ordinal) -> Option<MapRef<'_, K, V>> {
-        view.get(ordinal)
+        Some(view.get(ordinal))
     }
 
     fn all(view: &MapView<K, V>) -> impl Iterator<Item = MapRef<'_, K, V>> + '_ {
@@ -957,7 +957,7 @@ impl<K: HollowType + Ord, V: HollowType> HollowType for BTreeMap<K, V> {
 
     #[inline]
     fn get(view: &MapView<K, V>, ordinal: Ordinal) -> Option<MapRef<'_, K, V>> {
-        view.get(ordinal)
+        Some(view.get(ordinal))
     }
 
     fn all(view: &MapView<K, V>) -> impl Iterator<Item = MapRef<'_, K, V>> + '_ {
@@ -999,7 +999,7 @@ impl<T: HollowType> HollowType for SetOf<T> {
 
     #[inline]
     fn get(view: &SetView<T>, ordinal: Ordinal) -> Option<SetRef<'_, T>> {
-        view.get(ordinal)
+        Some(view.get(ordinal))
     }
 
     fn all(view: &SetView<T>) -> impl Iterator<Item = SetRef<'_, T>> + '_ {
@@ -1042,7 +1042,7 @@ impl<K: HollowType, V: HollowType> HollowType for MapOf<K, V> {
 
     #[inline]
     fn get(view: &MapView<K, V>, ordinal: Ordinal) -> Option<MapRef<'_, K, V>> {
-        view.get(ordinal)
+        Some(view.get(ordinal))
     }
 
     fn all(view: &MapView<K, V>) -> impl Iterator<Item = MapRef<'_, K, V>> + '_ {

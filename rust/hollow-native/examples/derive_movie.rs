@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! The typed layer on the documentation's movie model: what
-//! `#[derive(Hollow)]` gives an application, used end to end. The
-//! expansion itself, written out by hand, is `models/movie.rs`.
+//! The typed layer on the documentation's movie model (`models/movie.rs`):
+//! what `#[derive(Hollow)]` gives an application, used end to end.
 //!
 //! ```text
 //! cargo run --example derive_movie -- /data/movies

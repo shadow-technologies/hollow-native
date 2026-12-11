@@ -66,6 +66,11 @@ impl Args {
         }
     }
 
+    /// The flags given, by name (without `--`), in no particular order.
+    pub(crate) fn flags(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.flags.iter().map(|(k, v)| (k.as_str(), v.as_str()))
+    }
+
     /// The positional arguments.
     pub(crate) fn positional(&self) -> &[String] {
         &self.positional

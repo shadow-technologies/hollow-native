@@ -1,0 +1,47 @@
+hollow-native
+Copyright 2026 The hollow-native Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product is a derivative work of Netflix Hollow
+(https://github.com/Netflix/hollow), Copyright 2016 Netflix, Inc., which is
+licensed under the Apache License, Version 2.0. The implementations in this
+repository were ported from Hollow's Java source: the data format, the
+algorithms and the observable behaviour follow that implementation, in a
+different programming language and with changes throughout. Parts of the
+documentation draw on Hollow's documentation (https://hollow.how) for
+structure and for facts about the format.
+
+Hollow and Netflix are names of their respective owners. This project is not
+affiliated with, sponsored by or endorsed by Netflix, Inc.
+
+===========================================================================
+The following notices are carried forward from the NOTICE file of Netflix
+Hollow, for the parts of it this product derives from.
+===========================================================================
+
+Copyright (c) 2016 Netflix, Inc.
+
+Hollow makes use of Thomas Wang's well known 32-bit mix function, which is based on an original suggestion by Robert Jenkins.
+
+Hollow makes use of an implementation of the MurmurHash3 algorithm authored by Yonik Seeley.
+
+https://github.com/yonik/java_util/blob/master/src/util/hash/MurmurHash3.java
+
+/**
+ *  The MurmurHash3 algorithm was created by Austin Appleby and placed in the public domain.
+ *  This java port was authored by Yonik Seeley and also placed into the public domain.
+ *  The author hereby disclaims copyright to this source code.
+ *  <p>
+ *  This produces exactly the same hash values as the final C++
+ *  version of MurmurHash3 and is thus suitable for producing the same hash values across
+ *  platforms.
+ *  <p>
+ *  The 32 bit x86 version of this hash should be the fastest variant for relatively short keys like ids.
+ *  murmurhash3_x64_128 is a good choice for longer strings or if you need more than 32 bits of hash.
+ *  <p>
+ *  Note - The x86 and x64 versions do _not_ produce the same results, as the
+ *  algorithms are optimized for their respective platforms.
+ *  <p>
+ *  See http://github.com/yonik/java_util for future updates to this file.
+ */

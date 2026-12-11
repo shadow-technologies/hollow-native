@@ -1,0 +1,103 @@
+String {
+	string value;
+}
+MovieTitle {
+	string value;
+}
+Integer {
+	int value;
+}
+Short {
+	int value;
+}
+Byte {
+	int value;
+}
+Character {
+	int value;
+}
+Boolean {
+	boolean value;
+}
+Float {
+	float value;
+}
+Double {
+	double value;
+}
+Long {
+	long value;
+}
+Genre {
+	string _name;
+}
+Date {
+	long value;
+}
+Studio {
+	String name;
+	string country;
+}
+Person @PrimaryKey(id) {
+	long id;
+	string name;
+}
+ListOfPerson List<Person>;
+SetOfString Set<String> @HashKey(value);
+SetOfPerson Set<Person> @HashKey(id);
+CrewByName Set<Person> @HashKey(name);
+MapOfStringToInteger Map<String,Integer> @HashKey(value);
+AwardName {
+	string value;
+}
+AwardYear {
+	int value;
+}
+Awards Map<AwardName,AwardYear> @HashKey(value);
+Keyword {
+	string value;
+}
+ListOfString List<Keyword>;
+Country {
+	string code;
+}
+Release @PrimaryKey(country.code, year) {
+	Country country;
+	int year;
+}
+SetOfRelease Set<Release> @HashKey(country.code, year);
+Movie @PrimaryKey(id) {
+	long id;
+	int year;
+	int runtime;
+	int ageRating;
+	int grade;
+	boolean released;
+	float rating;
+	double score;
+	String title;
+	string code;
+	MovieTitle originalTitle;
+	String tagline;
+	Integer budget;
+	long boxOffice;
+	Short sequelNumber;
+	Byte region;
+	Character initial;
+	Boolean color;
+	Float aspect;
+	Double gross;
+	Long views;
+	bytes poster;
+	Genre genre;
+	Date premiere;
+	Studio studio;
+	ListOfPerson cast;
+	SetOfString tags;
+	SetOfPerson crew;
+	CrewByName crewByName;
+	MapOfStringToInteger ratings;
+	Awards awards;
+	ListOfString keywords;
+	SetOfRelease releases;
+}

@@ -65,6 +65,14 @@ pub mod read;
 pub mod schema;
 pub mod write;
 
+/// `#[derive(Hollow)]`: maps a struct with named fields or a fieldless enum
+/// to a Hollow type, with Java's mapping rules, and generates its typed read
+/// handle. Enabled by the `derive` feature (crate `hollow-native-derive`);
+/// the mapping and the `#[hollow(...)]` options are documented in
+/// [`model`], with examples.
+#[cfg(feature = "derive")]
+pub use hollow_native_derive::Hollow;
+
 // The crate-private foundations below are what the read engine, the delta
 // applier and the write engine are built from; until those land, parts of
 // them are used only by their own tests.

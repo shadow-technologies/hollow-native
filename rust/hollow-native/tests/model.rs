@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! The typed layer end to end, on the hand-written derive expansions of
-//! `examples/models/`: describing models (Java's mapping rules and their
+//! The typed layer end to end, on the derived models of `examples/models/`
+//! and small ones: describing models (Java's mapping rules and their
 //! errors), adding values with the object mapper (and what it refuses),
 //! writing snapshots and deltas, and reading back through typed handles and
 //! `read_owned`, with typed indexes and view updates.
@@ -34,10 +34,10 @@ mod small {
 
     use std::collections::{HashMap, HashSet};
 
-    include!("../examples/models/derived_struct.rs");
+    use hollow_native::Hollow;
 
     /// Every integer type, inline.
-    #[derive(Clone, Debug, PartialEq)]
+    #[derive(Hollow, Clone, Debug, PartialEq)]
     pub(crate) struct Integers {
         pub(crate) i8_: i8,
         pub(crate) i16_: i16,
@@ -49,22 +49,8 @@ mod small {
         pub(crate) u64_: u64,
     }
 
-    derived_struct! {
-        Integers, handle IntegersRef, type "Integers", __model::ObjectOptions::new(), primary key,
-        fields {
-            0 => i8_: i8 as Standard, "i8", __model::FieldOptions::new();
-            1 => i16_: i16 as Standard, "i16", __model::FieldOptions::new();
-            2 => i32_: i32 as Standard, "i32", __model::FieldOptions::new();
-            3 => i64_: i64 as Standard, "i64", __model::FieldOptions::new();
-            4 => u8_: u8 as Standard, "u8", __model::FieldOptions::new();
-            5 => u16_: u16 as Standard, "u16", __model::FieldOptions::new();
-            6 => u32_: u32 as Standard, "u32", __model::FieldOptions::new();
-            7 => u64_: u64 as Standard, "u64", __model::FieldOptions::new();
-        }
-    }
-
     /// Floats, boxed scalars in lists, dates.
-    #[derive(Clone, Debug)]
+    #[derive(Hollow, Clone, Debug)]
     pub(crate) struct Values {
         pub(crate) f: f32,
         pub(crate) d: f64,
@@ -73,197 +59,98 @@ mod small {
         pub(crate) maybe: Option<i64>,
     }
 
-    derived_struct! {
-        Values, handle ValuesRef, type "Values", __model::ObjectOptions::new(), primary key,
-        fields {
-            0 => f: f32 as Standard, "f", __model::FieldOptions::new();
-            1 => d: f64 as Standard, "d", __model::FieldOptions::new();
-            2 => numbers: Vec<i32> as Standard, "numbers", __model::FieldOptions::new();
-            3 => when: std::time::SystemTime as Standard, "when", __model::FieldOptions::new();
-            4 => maybe: Option<i64> as Standard, "maybe", __model::FieldOptions::new();
-        }
-    }
-
     /// `X { int x; }` and, named `X` too, `{ long y; }`: a name conflict.
+    #[derive(Hollow)]
+    #[hollow(name = "X")]
     pub(crate) struct ShortX {
         pub(crate) x: i32,
     }
+    #[derive(Hollow)]
+    #[hollow(name = "X")]
     pub(crate) struct LongX {
         pub(crate) y: i64,
     }
+    #[derive(Hollow)]
     pub(crate) struct Conflict {
         pub(crate) a: ShortX,
         pub(crate) b: LongX,
     }
 
-    derived_struct! {
-        ShortX, handle ShortXRef, type "X", __model::ObjectOptions::new(), primary key,
-        fields { 0 => x: i32 as Standard, "x", __model::FieldOptions::new(); }
-    }
-    derived_struct! {
-        LongX, handle LongXRef, type "X", __model::ObjectOptions::new(), primary key,
-        fields { 0 => y: i64 as Standard, "y", __model::FieldOptions::new(); }
-    }
-    derived_struct! {
-        Conflict, handle ConflictRef, type "Conflict", __model::ObjectOptions::new(), primary key,
-        fields {
-            0 => a: ShortX as Standard, "a", __model::FieldOptions::new();
-            1 => b: LongX as Standard, "b", __model::FieldOptions::new();
-        }
-    }
-
     /// The same schema under one name twice: not a conflict.
+    #[derive(Hollow)]
     pub(crate) struct Same {
         pub(crate) a: ShortX,
         pub(crate) b: ShortX,
     }
-    derived_struct! {
-        Same, handle SameRef, type "Same", __model::ObjectOptions::new(), primary key,
-        fields {
-            0 => a: ShortX as Standard, "a", __model::FieldOptions::new();
-            1 => b: ShortX as Standard, "b", __model::FieldOptions::new();
-        }
-    }
 
-    /// A struct whose options are given by the test, to check them.
+    /// A struct with one field `v` of type `$fty`, with the field options
+    /// and the struct options the test gives, to check them.
     macro_rules! with_options {
-        ($ty:ident, $handle:ident, $name:literal, $fty:ty, $mode:ident, $options:expr, $object:expr) => {
+        ($ty:ident, $fty:ty, #[hollow($($field:tt)*)] $(, #[hollow($($object:tt)*)])?) => {
+            #[derive(Hollow)]
+            $(#[hollow($($object)*)])?
             pub(crate) struct $ty {
+                #[hollow($($field)*)]
                 pub(crate) v: $fty,
-            }
-            derived_struct! {
-                $ty, handle $handle, type $name, $object, primary key,
-                fields { 0 => v: $fty as $mode, "v", $options; }
             }
         };
     }
 
-    with_options!(
-        TypeNameInline,
-        TypeNameInlineRef,
-        "TypeNameInline",
-        i32,
-        Standard,
-        __model::FieldOptions::new().with_type_name("N"),
-        __model::ObjectOptions::new()
-    );
-    with_options!(
-        HashKeyList,
-        HashKeyListRef,
-        "HashKeyList",
-        Vec<i32>,
-        Standard,
-        __model::FieldOptions::new().with_hash_key(&["value"]),
-        __model::ObjectOptions::new()
-    );
-    with_options!(ElementOnMap, ElementOnMapRef, "ElementOnMap", HashMap<String, i32>, Standard,
-        __model::FieldOptions::new().with_element_type_name("E"), __model::ObjectOptions::new());
-    with_options!(
-        KeyNameOnSet,
-        KeyNameOnSetRef,
-        "KeyNameOnSet",
-        HashSet<String>,
-        Standard,
-        __model::FieldOptions::new().with_key_type_name("K"),
-        __model::ObjectOptions::new()
-    );
-    with_options!(
-        ShardsOnObject,
-        ShardsOnObjectRef,
-        "ShardsOnObject",
-        ShortX,
-        Standard,
-        __model::FieldOptions::new().with_shards(2),
-        __model::ObjectOptions::new()
-    );
-    with_options!(
-        ShardsNotPowerOfTwo,
-        ShardsNotPowerOfTwoRef,
-        "ShardsNotPowerOfTwo",
-        Vec<i32>,
-        Standard,
-        __model::FieldOptions::new().with_shards(3),
-        __model::ObjectOptions::new()
-    );
-    with_options!(
-        BadPrimaryKey,
-        BadPrimaryKeyRef,
-        "BadPrimaryKey",
-        ShortX,
-        Standard,
-        __model::FieldOptions::new(),
-        __model::ObjectOptions::new().with_primary_key(&["v.nope"])
-    );
-    with_options!(
-        GoodPathKey,
-        GoodPathKeyRef,
-        "GoodPathKey",
-        ShortX,
-        Standard,
-        __model::FieldOptions::new(),
-        __model::ObjectOptions::new().with_primary_key(&["v"])
-    );
-    with_options!(
-        BadHashKey,
-        BadHashKeyRef,
-        "BadHashKey",
-        HashSet<String>,
-        Standard,
-        __model::FieldOptions::new().with_hash_key(&["text"]),
-        __model::ObjectOptions::new()
-    );
-    with_options!(
-        NoHashKey,
-        NoHashKeyRef,
-        "NoHashKey",
-        HashSet<String>,
-        Standard,
-        __model::FieldOptions::new().with_hash_key(&[]),
-        __model::ObjectOptions::new()
-    );
-    with_options!(
-        ShardsTwo,
-        ShardsTwoRef,
-        "ShardsTwo",
-        Vec<ShortX>,
-        Standard,
-        __model::FieldOptions::new().with_shards(2),
-        __model::ObjectOptions::new()
-    );
-    with_options!(
-        ShardsFour,
-        ShardsFourRef,
-        "ShardsFour",
-        Vec<ShortX>,
-        Standard,
-        __model::FieldOptions::new().with_shards(4),
-        __model::ObjectOptions::new()
-    );
+    with_options!(TypeNameInline, i32, #[hollow(type_name = "N")]);
+    with_options!(HashKeyList, Vec<i32>, #[hollow(hash_key = "value")]);
+    with_options!(ElementOnMap, HashMap<String, i32>, #[hollow(element_type_name = "E")]);
+    with_options!(KeyNameOnSet, HashSet<String>, #[hollow(key_type_name = "K")]);
+    with_options!(ShardsOnObject, ShortX, #[hollow(shards = 2)]);
+    with_options!(BadPrimaryKey, ShortX, #[hollow()], #[hollow(primary_key = "v.nope")]);
+    with_options!(GoodPathKey, ShortX, #[hollow()], #[hollow(primary_key = "v")]);
+    with_options!(BadHashKey, HashSet<String>, #[hollow(hash_key = "text")]);
+    with_options!(NoHashKey, HashSet<String>, #[hollow(hash_key = "")]);
+    with_options!(ShardsTwo, Vec<ShortX>, #[hollow(shards = 2)]);
+    with_options!(ShardsFour, Vec<ShortX>, #[hollow(shards = 4)]);
 
     /// Two pins of `ListOfX` that differ.
+    #[derive(Hollow)]
     pub(crate) struct ShardConflict {
         pub(crate) a: ShardsTwo,
         pub(crate) b: ShardsFour,
     }
-    derived_struct! {
-        ShardConflict, handle ShardConflictRef, type "ShardConflict", __model::ObjectOptions::new(), primary key,
-        fields {
-            0 => a: ShardsTwo as Standard, "a", __model::FieldOptions::new();
-            1 => b: ShardsFour as Standard, "b", __model::FieldOptions::new();
-        }
+}
+
+/// Two fields with one name: refused by the derive at compile time, and by
+/// describing for an implementation written by hand, as this one is.
+struct Twice;
+
+impl model::HollowType for Twice {
+    type TypeView = ();
+    type Value<'a> = ();
+
+    fn type_name() -> std::borrow::Cow<'static, str> {
+        "Twice".into()
     }
 
-    /// Two fields with one name.
-    pub(crate) struct Twice {
-        pub(crate) a: i32,
-        pub(crate) b: i32,
+    fn describe(cx: &mut model::Describe<'_>) -> Result<(), model::Error> {
+        let mut o = cx.object(&model::ObjectOptions::new());
+        o.field::<i32, model::Standard>("same", &model::FieldOptions::new())?;
+        o.field::<i32, model::Standard>("same", &model::FieldOptions::new())?;
+        o.finish()
     }
-    derived_struct! {
-        Twice, handle TwiceRef, type "Twice", __model::ObjectOptions::new(), primary key,
-        fields {
-            0 => a: i32 as Standard, "same", __model::FieldOptions::new();
-            1 => b: i32 as Standard, "same", __model::FieldOptions::new();
-        }
+
+    fn add(&self, _: &mut model::AddContext<'_, '_>) -> Result<u32, write::Error> {
+        unreachable!("never added")
+    }
+
+    fn bind(_: &mut model::BindContext<'_>) {}
+
+    fn populated_ordinals(_: &()) -> Option<&hollow_native::read::OrdinalSet> {
+        None
+    }
+
+    fn get(_: &(), _: u32) -> Option<()> {
+        None
+    }
+
+    fn read_owned(_: ()) -> Result<Twice, model::Error> {
+        Ok(Twice)
     }
 }
 
@@ -507,7 +394,8 @@ fn invalid_options_are_refused_naming_the_field() {
     assert!(invalid::<small::KeyNameOnSet>().2.contains("key_type_name"));
     assert!(invalid::<small::ShardsOnObject>().2.contains("shards"));
 
-    match Model::<small::ShardsNotPowerOfTwo>::new() {
+    // `shards = 3` is refused by the derive; a root's options are not.
+    match Model::<Vec<i32>>::with_options(model::FieldOptions::new().with_shards(3)) {
         Err(model::Error::ShardConflict {
             first: 3,
             second: 3,
@@ -545,7 +433,7 @@ fn invalid_options_are_refused_naming_the_field() {
         }
         other => panic!("{other:?}"),
     }
-    match Model::<small::Twice>::new() {
+    match Model::<Twice>::new() {
         Err(model::Error::InvalidSchema(schema::SchemaError::DuplicateField { field, .. })) => {
             assert_eq!(field, "same");
         }
@@ -1084,7 +972,14 @@ fn missing_types_and_fields_read_as_absent() {
         .unwrap()
         .bind(&ReadState::empty());
     assert_eq!((empty.len(), empty.all().count()), (0, 0));
-    assert!(empty.get(0).is_none());
+    // A handle of it, as a reference to a filtered-out type gives one, has
+    // its ordinal and reads as absent: Java's missing-type behaviour.
+    let absent = empty.get(3).unwrap();
+    assert_eq!(
+        (absent.ordinal(), absent.id(), absent.title()),
+        (3, None, None)
+    );
+    assert!(absent.cast().is_none());
 }
 
 /// Updating a view keeps the bound view of every type the delta did not

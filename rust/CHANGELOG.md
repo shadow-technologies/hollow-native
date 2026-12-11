@@ -94,6 +94,37 @@ The Rust implementation is under construction and has not been released.
   `Attach for Model`) keeping the bound views of the types a delta did not
   change; `PrimaryKeyIndex`, `UniqueIndex` and `HashIndex` return
   handles and follow consumers; `read_owned` reads values back.
+- `#[derive(Hollow)]`, the new crate `hollow-native-derive`, re-exported
+  as `hollow_native::Hollow` by the new optional feature `derive` (off by
+  default: without it the library still has no dependency). It implements
+  the typed layer for a struct with named fields or a fieldless enum, with
+  every option of the grammar in `model` (`name`, `primary_key`, `shards`,
+  `handle`, `crate` on a struct; `name`, `key`, `inline`, `type_name`,
+  `element_type_name`, `key_type_name`, `value_type_name`, `hash_key`,
+  `shards`, `skip` on a field; `name` on an enum and its variants), and
+  refuses at compile time, with a message on the offending option or
+  field, what the grammar does not allow, the shapes it does not map
+  (generics, lifetimes, tuple and unit structs, unions, variants with
+  fields), a field named `ordinal` or `read_owned`, and a struct that
+  refers to itself. The examples' models, the tests and the parity driver
+  use it; the hand-written expansions are gone.
+- `model`: the part options `element(...)`, `map_key(...)` and
+  `map_value(...)` (`FieldOptions::with_element`, `with_map_key`,
+  `with_map_value`) give a collection nested in a collection its name,
+  hash key and shard count, which the flat options cannot reach; field
+  paths can be given as a list of strings (`primary_key = ["a,b"]`) for
+  names with commas or spaces.
+- `codegen`: `generate` turns schemas into Rust structs annotated for the
+  derive that map back to exactly those schemas, for any valid data model
+  (every object type a struct, `HString` included; every field an
+  `Option`; options only where the default mapping differs; documented,
+  collision-free naming rules; names only in escaped string literals).
+  `names` reports what each type and field is called. `Config` gains
+  `visibility`, `header` and `allow_missing_types` (a type the schemas
+  reference but do not hold becomes a struct without fields, for a
+  filtered state), and its default derive path is the re-export
+  `::hollow_native::Hollow`. `Error::InvalidKeyPath` replaces
+  `Error::Unsupported`: nothing is unsupported any more.
 
 ### Changed
 
@@ -110,11 +141,16 @@ The Rust implementation is under construction and has not been released.
   their ordinal, so `ListRef::record`, `SetRef::record` and
   `MapRef::record` return an `Option`; `HollowType::all` (with a default)
   lets structs and collections iterate located records; `RefView::get`
-  reads a reference as its type's value; `HollowType::get` of a struct
-  is `None` when the state does not hold the type. `FieldOptions`
+  reads a reference as its type's value. `FieldOptions`
   implements `Hash`. A derived type that references itself does not
   compile; `Error::CircularReference` reports cycles of hand-written
   implementations.
+- `model`: a struct, enum or collection handle keeps its ordinal when
+  the read state does not hold its type (a reference to a filtered-out
+  type), and reads as absent, as Java's generated API reads a missing
+  type: `HollowType::get` of a struct or collection is always `Some`,
+  `ObjectView::at` returns a `RecordAt`, and `ListView::get`,
+  `SetView::get` and `MapView::get` return the handle itself.
 - `blob::Blob` (moved from `consumer`, which re-exports it) identifies a
   blob for producers and consumers alike, header blobs included; its
   `Display` is the filesystem name, and `Blob::local_path` and

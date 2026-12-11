@@ -447,12 +447,13 @@ impl<F> ObjectView<F> {
     }
 
     /// The record at `ordinal`, not located yet: what a handle built from
-    /// a reference holds ([`HollowType::get`]); `None` when the state does
-    /// not hold the type.
+    /// a reference holds ([`HollowType::get`]). A handle over a state that
+    /// does not hold the type (filtered out, say) still has its ordinal,
+    /// and its getters read `None`: Java's generated API returns an object
+    /// for a reference to a missing type too.
     #[inline]
-    pub fn at(&self, ordinal: Ordinal) -> Option<RecordAt<'_>> {
-        self.state.as_ref()?;
-        Some(RecordAt::Ordinal(ordinal))
+    pub fn at(&self, ordinal: Ordinal) -> RecordAt<'_> {
+        RecordAt::Ordinal(ordinal)
     }
 
     /// Every record of the type, located, in ascending ordinal order: what
@@ -646,12 +647,11 @@ pub struct ListView<T: HollowType> {
 
 impl<T: HollowType> ListView<T> {
     /// The list at `ordinal`: a handle that locates the record when it is
-    /// read, and reads as empty when `ordinal` holds none; `None` when the
-    /// state does not hold the type.
+    /// read, and reads as empty when `ordinal` holds none or the state does
+    /// not hold the type (its ordinal is still the reference's).
     #[inline]
-    pub fn get(&self, ordinal: Ordinal) -> Option<ListRef<'_, T>> {
-        self.state.as_ref()?;
-        Some(ListRef::new(self, ordinal))
+    pub fn get(&self, ordinal: Ordinal) -> ListRef<'_, T> {
+        ListRef::new(self, ordinal)
     }
 
     /// Every list of the type, located, in ascending ordinal order.
@@ -699,12 +699,11 @@ pub struct SetView<T: HollowType> {
 
 impl<T: HollowType> SetView<T> {
     /// The set at `ordinal`: a handle that locates the record when it is
-    /// read, and reads as empty when `ordinal` holds none; `None` when the
-    /// state does not hold the type.
+    /// read, and reads as empty when `ordinal` holds none or the state does
+    /// not hold the type (its ordinal is still the reference's).
     #[inline]
-    pub fn get(&self, ordinal: Ordinal) -> Option<SetRef<'_, T>> {
-        self.state.as_ref()?;
-        Some(SetRef::new(self, ordinal))
+    pub fn get(&self, ordinal: Ordinal) -> SetRef<'_, T> {
+        SetRef::new(self, ordinal)
     }
 
     /// Every set of the type, located, in ascending ordinal order.
@@ -754,12 +753,11 @@ pub struct MapView<K: HollowType, V: HollowType> {
 
 impl<K: HollowType, V: HollowType> MapView<K, V> {
     /// The map at `ordinal`: a handle that locates the record when it is
-    /// read, and reads as empty when `ordinal` holds none; `None` when the
-    /// state does not hold the type.
+    /// read, and reads as empty when `ordinal` holds none or the state does
+    /// not hold the type (its ordinal is still the reference's).
     #[inline]
-    pub fn get(&self, ordinal: Ordinal) -> Option<MapRef<'_, K, V>> {
-        self.state.as_ref()?;
-        Some(MapRef::new(self, ordinal))
+    pub fn get(&self, ordinal: Ordinal) -> MapRef<'_, K, V> {
+        MapRef::new(self, ordinal)
     }
 
     /// Every map of the type, located, in ascending ordinal order.

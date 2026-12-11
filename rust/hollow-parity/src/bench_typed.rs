@@ -2,8 +2,8 @@
 
 //! The typed workloads of `bench`, outside the driver protocol: they measure
 //! the typed layer (`hollow_native::model`) against the by-position API on
-//! the performance comparison's catalog model (`models/catalog.rs`, the
-//! hand-written expansion of `scenario.CatalogModel()`).
+//! the performance comparison's catalog model (`models/catalog.rs`,
+//! `scenario.CatalogModel()` as derived Rust types).
 //!
 //! - `read-all-typed` reads every field of every record through typed
 //!   handles and folds the same digest as `read-all`, which proves it read
