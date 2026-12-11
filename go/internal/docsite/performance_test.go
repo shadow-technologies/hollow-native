@@ -33,6 +33,17 @@ const perfPage = "compatibility/performance.md"
 // file under docs/ and its name in the tables.
 var perfImpls = []struct{ name, file, label string }{
 	{name: "go", file: "compatibility/performance/go.json", label: "Go"},
+	{name: "rust", file: "compatibility/performance/rust.json", label: "Rust"},
+}
+
+// implLabel returns the name of an implementation in the tables.
+func implLabel(name string) string {
+	for _, impl := range perfImpls {
+		if impl.name == name {
+			return impl.label
+		}
+	}
+	return name
 }
 
 // perfWorkloads names the comparison's workloads as the page does.
@@ -160,6 +171,35 @@ func renderPerf(name, label, file string, r *parity.PerfReport) (string, error) 
 	fmt.Fprintf(&b, "Each workload ran in %d fresh processes per implementation, with %d iterations in each; figures are medians, and latencies are steady state unless noted. ",
 		r.Options.Runs, r.Options.Iterations)
 	fmt.Fprintf(&b, "The ratio is %s divided by Java; lower is better.\n\n", label)
+	baseline := ""
+	if r.Baseline != "" {
+		baseline = implLabel(r.Baseline)
+		toolchain := e.BaselineToolchain
+		if toolchain == "" {
+			toolchain = "an unrecorded toolchain"
+		}
+		fmt.Fprintf(&b, "%s ran every workload in the same run, on the same inputs, as an informational baseline (built with %s); the tables show its figures and %s divided by %s. ",
+			baseline, toolchain, label, baseline)
+		worse, total := r.WorseThanBaseline()
+		var names []string
+		for _, w := range r.Workloads {
+			for _, m := range w.Metrics {
+				if m.WorseThanBaseline {
+					wl := perfWorkloads[w.Name]
+					if wl == "" {
+						wl = w.Name
+					}
+					names = append(names, fmt.Sprintf("%s, %s, %.2f", strings.ToLower(wl[:1])+wl[1:], m.Metric, m.BaselineRatio))
+				}
+			}
+		}
+		if worse == 0 {
+			fmt.Fprintf(&b, "None of the %d metrics compared with %s was above %s's by more than the %.0f%% tolerance.\n\n", total, baseline, baseline, r.Options.Tolerance*100)
+		} else {
+			fmt.Fprintf(&b, "Of the %d metrics compared with %s, %d %s above %s's by more than the %.0f%% tolerance (%s).\n\n",
+				total, baseline, worse, map[bool]string{true: "was", false: "were"}[worse == 1], baseline, r.Options.Tolerance*100, strings.Join(names, "; "))
+		}
+	}
 
 	worse, total := r.Worse()
 	atOrBelow := 0
@@ -179,13 +219,13 @@ func renderPerf(name, label, file string, r *parity.PerfReport) (string, error) 
 	}
 
 	b.WriteString("<div class=\"hn-perf\" markdown>\n\n")
-	fmt.Fprintf(&b, "| Workload | Metric | Java | %s | %s/Java |\n| --- | --- | ---: | ---: | ---: |\n", label, label)
+	b.WriteString(perfHeader("", label, baseline))
 	for _, h := range perfHighlights {
 		m, ok := metrics[[2]string{h.workload, h.recorded}]
 		if !ok {
 			return "", fmt.Errorf("no metric %q in workload %s, which the page's main table shows", h.recorded, h.workload)
 		}
-		fmt.Fprintf(&b, "| %s | %s | %s | %s | %.2f |\n", h.label, h.metric, value(m.Ref, m.Unit), value(m.Impl, m.Unit), m.Ratio)
+		b.WriteString(perfRow("", h.label, h.metric, m, baseline))
 	}
 	b.WriteString("\n</div>\n\n")
 
@@ -210,7 +250,7 @@ func renderPerf(name, label, file string, r *parity.PerfReport) (string, error) 
 
 	fmt.Fprintf(&b, "??? note \"All %d metrics of the run\"\n\n", total)
 	b.WriteString("    <div class=\"hn-perf\" markdown>\n\n")
-	fmt.Fprintf(&b, "    | Workload | Metric | Java | %s | %s/Java |\n    | --- | --- | ---: | ---: | ---: |\n", label, label)
+	b.WriteString(perfHeader("    ", label, baseline))
 	for _, w := range r.Workloads {
 		wl := perfWorkloads[w.Name]
 		if wl == "" {
@@ -221,11 +261,34 @@ func renderPerf(name, label, file string, r *parity.PerfReport) (string, error) 
 			if i == 0 {
 				cell = wl
 			}
-			fmt.Fprintf(&b, "    | %s | %s | %s | %s | %.2f |\n", cell, m.Metric, value(m.Ref, m.Unit), value(m.Impl, m.Unit), m.Ratio)
+			b.WriteString(perfRow("    ", cell, m.Metric, m, baseline))
 		}
 	}
 	b.WriteString("\n    </div>\n\n")
 	return b.String(), nil
+}
+
+// perfHeader returns the header of a measurements table: Java, the
+// baseline when the run had one, the implementation, the ratio to the
+// baseline, and last the ratio to Java, which the page's style emphasises.
+func perfHeader(indent, label, baseline string) string {
+	if baseline == "" {
+		return fmt.Sprintf("%s| Workload | Metric | Java | %s | %s/Java |\n%s| --- | --- | ---: | ---: | ---: |\n", indent, label, label, indent)
+	}
+	return fmt.Sprintf("%s| Workload | Metric | Java | %s | %s | %s/%s | %s/Java |\n%s| --- | --- | ---: | ---: | ---: | ---: | ---: |\n",
+		indent, baseline, label, label, baseline, label, indent)
+}
+
+// perfRow returns one row of a measurements table.
+func perfRow(indent, workload, metric string, m parity.PerfMetric, baseline string) string {
+	if baseline == "" {
+		return fmt.Sprintf("%s| %s | %s | %s | %s | %.2f |\n", indent, workload, metric, value(m.Ref, m.Unit), value(m.Impl, m.Unit), m.Ratio)
+	}
+	base, ratio := "n/a", "n/a"
+	if m.Baseline != 0 {
+		base, ratio = value(m.Baseline, m.Unit), fmt.Sprintf("%.2f", m.BaselineRatio)
+	}
+	return fmt.Sprintf("%s| %s | %s | %s | %s | %s | %s | %.2f |\n", indent, workload, metric, value(m.Ref, m.Unit), base, value(m.Impl, m.Unit), ratio, m.Ratio)
 }
 
 // repoBlob is where links to files of the repository point.

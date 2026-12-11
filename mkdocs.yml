@@ -1,7 +1,7 @@
 site_name: hollow-native
 site_description: >-
   Native implementations of Netflix Hollow, a format and toolset for
-  distributing in-memory datasets: Go today, Rust planned.
+  distributing in-memory datasets, in Go and Rust.
 repo_url: https://github.com/shadow-technologies/hollow-native
 repo_name: hollow-native
 edit_uri: edit/main/docs/
@@ -46,6 +46,21 @@ nav:
       - API reference: go/api-reference.md
   - Rust:
       - rust/index.md
+      - Install and first run: rust/get-started.md
+      - Walkthrough: rust/walkthrough.md
+      - Model your data: rust/model-data.md
+      - Produce: rust/produce.md
+      - Add records: rust/add-records.md
+      - Consume: rust/consume.md
+      - Read data: rust/read-data.md
+      - Index and query: rust/index-and-query.md
+      - Validate: rust/validate.md
+      - Run in production: rust/production.md
+      - Test: rust/testing.md
+      - Tools: rust/tools.md
+      - Use the state engines: rust/state-engines.md
+      - Migrate from Java: rust/from-java.md
+      - API reference: rust/api-reference.md
   - Compatibility:
       - compatibility/index.md
       - Status by area: compatibility/status.md
@@ -172,8 +187,9 @@ markdown_extensions:
   - pymdownx.superfences
   - pymdownx.tabbed:
       alternate_style: true
-  # API reference links ([`read.Engine`][read.Engine]) are defined once, in
-  # docs/.includes/api-links.md, and appended to every page.
+  # API reference links ([`read.Engine`][read.Engine] for Go,
+  # [`ReadState`][hollow_native::read::ReadState] for Rust) are defined
+  # once, in docs/.includes/api-links.md, and appended to every page.
   - pymdownx.snippets:
       base_path: [docs/.includes]
       auto_append: [api-links.md]
