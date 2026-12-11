@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "hollow-docsite"
+version = "0.1.0"
+dependencies = [
+ "hollow-native",
+]
+
+[[package]]
 name = "hollow-native"
 version = "0.1.0"
 dependencies = [

@@ -3,9 +3,9 @@
 package docsite
 
 // The checks that keep the site's structure honest: shared pages carry no
-// language-specific code outside a language tab or box, and the Go section
-// has exactly the pages the documentation blueprint lists, in its order,
-// each linking to the shared pages the blueprint requires. See
+// language-specific code outside a language tab or box, and each language
+// section has exactly the pages the documentation blueprint lists, in its
+// order, each linking to the shared pages the blueprint requires. See
 // docs/project/blueprint.md.
 
 import (
@@ -21,13 +21,42 @@ const (
 	mkdocsFile    = "../../../mkdocs.yml"
 )
 
-// languages are the implementations whose code may appear on the site, each
-// with its section (docs/<dir>/), its tab label (=== "Go") and its
-// admonition type (!!! go "In Go"). A language whose documentation has not
-// been written yet (Rust) is not listed: its section is a single page that
-// holds no code.
-var languages = []struct{ name, dir, tab, admonition, fence string }{
-	{name: "Go", dir: "go/", tab: "Go", admonition: "go", fence: "go"},
+// language is an implementation whose code may appear on the site: its
+// section (docs/<dir>/), its tab label (=== "Go"), its admonition type
+// (!!! go "In Go"), the fence of its code blocks (```go), and where its
+// samples live. Every block of its fence must appear in a source file
+// (ext) under samples, every block titled Output shown for it in a file
+// under outputs, and every block titled <name>.hollow in that file under
+// samples. API links whose label starts with linkPrefix are its own; the
+// language with an empty prefix owns the others. Paths are relative to
+// this package.
+type language struct {
+	name, dir, tab, admonition, fence string
+	samples, ext, outputs, linkPrefix string
+}
+
+// languages are the implementations documented on the site, in the order
+// of their sections. Go's samples are this package and the quickstart
+// program; Rust's are the crate rust/hollow-docsite, which cargo test
+// compiles and runs.
+var languages = []language{
+	{name: "Go", dir: "go/", tab: "Go", admonition: "go", fence: "go",
+		samples: ".", ext: ".go", outputs: "testdata/output"},
+	{name: "Rust", dir: "rust/", tab: "Rust", admonition: "rust", fence: "rust",
+		samples: rustSamples, ext: ".rs", outputs: rustSamples + "/output", linkPrefix: rustLinkPrefix},
+}
+
+// rustSamples is the crate that holds the Rust samples.
+const rustSamples = "../../../rust/hollow-docsite"
+
+// linkLanguage returns the language an API link label belongs to.
+func linkLanguage(label string) language {
+	for _, l := range languages {
+		if l.linkPrefix != "" && strings.HasPrefix(label, l.linkPrefix) {
+			return l
+		}
+	}
+	return languages[0]
 }
 
 var (
@@ -116,10 +145,10 @@ func sectionOf(page string) string {
 }
 
 // TestDocsSharedPagesAreLanguageNeutral checks that code blocks of a
-// language, and API links, appear only in that language's section or, on a
-// shared page, inside a tab or an admonition of that language; that the
-// pages of a planned language's section (docs/rust/) hold no code; and that
-// every shared page with language tabs has as many tabs for each language.
+// language, and its API links, appear only in that language's section or,
+// on a shared page, inside a tab or an admonition of that language, and
+// that every shared page with language tabs has as many tabs for each
+// language.
 func TestDocsSharedPagesAreLanguageNeutral(t *testing.T) {
 	for page, text := range docPages(t) {
 		section := sectionOf(page)
@@ -134,18 +163,15 @@ func TestDocsSharedPagesAreLanguageNeutral(t *testing.T) {
 				t.Errorf("%s:%d: a %s block outside the %s section must be in a %q tab or a %q admonition",
 					page, line+1, lang, l.name, l.tab, l.admonition)
 			}
-			if strings.HasPrefix(page, "rust/") && lang != "" && lang != "text" && lang != "bash" {
-				t.Errorf("%s:%d: the Rust section is planned and must hold no %s code yet", page, line+1, lang)
-			}
 		}
-		if section != "Go" {
-			body := blankFences(text)
-			for _, m := range linkUse.FindAllStringSubmatchIndex(body, -1) {
-				line := lineOf(body, m[0])
-				if langs[line] != "Go" {
-					t.Errorf("%s:%d: Go API link [%s] on a shared page must be in a \"Go\" tab or a \"go\" admonition",
-						page, line+1, body[m[2]:m[3]])
-				}
+		body := blankFences(text)
+		for _, m := range linkUse.FindAllStringSubmatchIndex(body, -1) {
+			label := body[m[2]:m[3]]
+			l := linkLanguage(label)
+			line := lineOf(body, m[0])
+			if section != l.name && langs[line] != l.name {
+				t.Errorf("%s:%d: %s API link [%s] outside the %s section must be in a %q tab or a %q admonition",
+					page, line+1, l.name, label, l.name, l.tab, l.admonition)
 			}
 		}
 		if section == "" {

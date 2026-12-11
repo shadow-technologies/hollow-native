@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "hollow-docsite"
+description = "The Rust code samples of the hollow-native documentation site (docs/rust/), compiled and run by cargo test"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+# The samples are tested, never published.
+publish = false
+
+# The pages quote this crate; go/internal/docsite checks that every Rust
+# block of the site is code of this crate. No other dependency: the samples
+# use what an application of the library would.
+[dependencies]
+hollow-native = { path = "../hollow-native", features = ["derive"] }
+
+[lints]
+workspace = true
