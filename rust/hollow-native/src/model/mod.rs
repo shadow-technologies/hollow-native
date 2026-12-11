@@ -3,7 +3,8 @@
 //! The typed layer: Rust types mapped to Hollow types, written through the
 //! object mapper and read through zero-copy typed handles.
 //!
-//! `#[derive(Hollow)]` (crate `hollow-native-derive`) on a struct or a
+//! `#[derive(Hollow)]` (the `derive` feature, which re-exports the macro of
+//! the crate `hollow-native-derive` as [`crate::Hollow`]) on a struct or a
 //! fieldless enum implements the traits of this module, and that single
 //! implementation gives three things:
 //!
@@ -25,10 +26,8 @@
 //! the derive, at build time; the derive is then the only implementation of
 //! the mapping, and the generated structs map back to the same schemas.
 //!
-//! The derive crate is specified below and comes with the next release;
-//! until then the examples `derive_movie.rs` and `derive_mapped.rs` show,
-//! written out by hand (`examples/models/`), exactly what it expands to, and
-//! work end to end.
+//! The examples `derive_movie.rs` and `derive_mapped.rs` use it end to
+//! end (`cargo run --example derive_movie --features derive -- DIR`).
 //!
 //! # What an application uses, and what the derive calls
 //!
@@ -58,7 +57,9 @@
 //! # A first example
 //!
 //! ```ignore
-//! use hollow_native_derive::Hollow;
+//! use std::collections::HashSet;
+//!
+//! use hollow_native::Hollow;
 //!
 //! #[derive(Hollow)]
 //! struct Movie {
@@ -90,7 +91,9 @@
 //! and generates a handle `MovieRef<'a>` with one getter per field
 //! (`id() -> Option<i64>`, `title() -> Option<HollowStr<'a>>`,
 //! `release_year() -> Option<i32>`, `actors() -> Option<SetRef<'a, Actor>>`)
-//! and a typed primary key (`PrimaryKey::Key<'k> = i64`).
+//! and a typed primary key (`PrimaryKey::Key<'k> = i64`). With the `derive`
+//! feature, the section [Examples](#examples) below runs this model end to
+//! end.
 //!
 //! # The mapping
 //!
@@ -149,8 +152,8 @@
 //!
 //! ## Type names
 //!
-//! A struct or enum is named by its Rust identifier, or by its `name`
-//! option (Java's `@HollowTypeName` on a class). A scalar is named after its
+//! A struct or enum is named by its Rust identifier (without `r#`), or by
+//! its `name` option (Java's `@HollowTypeName` on a class). A scalar is named after its
 //! boxed type (`Integer`, `Long`, `Short`, `Byte`, `Character`, `Boolean`,
 //! `Float`, `Double`), `String` and `SystemTime` (`Date`) after theirs. A
 //! collection is named after the names of its element types by default:
@@ -159,7 +162,14 @@
 //! as Java names them. A field's `type_name` names the type it references
 //! (Java's `@HollowTypeName` on a field), `element_type_name` the elements of
 //! a list or set (`@HollowCollectionTypeName`), `key_type_name` and
-//! `value_type_name` those of a map (`@HollowMapTypeName`).
+//! `value_type_name` those of a map (`@HollowMapTypeName`). A collection
+//! nested in a collection is named, and hashed, by the part options:
+//! `Vec<SetOf<Tag>>` with `#[hollow(element(type_name = "TagSet",
+//! hash_key = ""))]` is a list of sets named `TagSet`, hashed by ordinal
+//! (`element_type_name = "X"` is `element(type_name = "X")` written
+//! short; giving both is refused when the model is described). Java's
+//! annotations cannot shape a nested collection; schemas can, and
+//! [`crate::codegen`] uses these options to express any of them.
 //!
 //! Two different schemas must not share a name: describing a model whose
 //! types map two schemas to one name is an [`Error::NameConflict`]. Two Rust
@@ -246,7 +256,11 @@
 //! parameters or lifetimes, and to an enum whose variants have no fields.
 //! Options are given in `#[hollow(...)]` attributes, separated by commas,
 //! in any number of attributes; values are string literals except `shards`,
-//! an integer literal.
+//! an integer literal, and the part options `element(...)`, `map_key(...)`
+//! and `map_value(...)`, whose options are in parentheses. Field paths
+//! (`primary_key`, `hash_key`) are one string with commas (`"a, b.c"`, each
+//! path trimmed) or a list of strings (`["a", "b.c"]`, each taken as
+//! written, for field names with commas or spaces).
 //!
 //! ## On a struct
 //!
@@ -271,6 +285,8 @@
 //! | `value_type_name = "Name"` | `@HollowMapTypeName(valueTypeName)` | maps | Names the value type. |
 //! | `hash_key = "a, b.c"` | `@HollowHashKey(fields)` | sets, maps | The hash key; `""` for none. |
 //! | `shards = N` | `@HollowShardLargeType` on a field | lists, sets, maps | Pins the collection type's shard count. |
+//! | `element(...)` | | lists and sets of collections | The options of the element type: `type_name`, `hash_key`, `shards`, and its own `element_type_name`, `element(...)`, ... ([`FieldOptions::with_element`]). |
+//! | `map_key(...)`, `map_value(...)` | | maps | The same, for a map's key and value types. |
 //! | `skip` | `transient`, `@HollowTransient` | any field | Not mapped; [`read_owned`](HollowType::read_owned) fills it with `Default::default()`. |
 //!
 //! ## On an enum and its variants
@@ -282,48 +298,24 @@
 //!
 //! ## Errors
 //!
-//! The derive refuses, at compile time: an unknown option, an option given
-//! twice, an option on an item it does not apply to (`key` on an enum,
-//! `primary_key` on a field), a value of the wrong form, `inline` together
-//! with `type_name` or the collection options, `skip` with any other
-//! option, `key` with the struct's `primary_key`, an empty name, `shards`
-//! that is not a power of two, two fields with one name, generic
-//! parameters, lifetimes, tuple and unit structs, unions, and enum variants
-//! with fields.
+//! The derive refuses, at compile time, with a message on the offending
+//! option or field that says what to write instead: an unknown option, an
+//! option given twice, an option on an item it does not apply to (`key` on
+//! an enum, `primary_key` on a field), a value of the wrong form, `inline`
+//! together with `type_name` or the collection options, `skip` with any
+//! other option, `key` with the struct's `primary_key`, an empty name,
+//! `shards` that is not a power of two, two fields (or variants) with one
+//! name, a field named `ordinal` or `read_owned` (the handle's methods), a
+//! struct that names itself in a field's type (`Self`, or its identifier,
+//! at any depth), generic parameters, lifetimes, tuple and unit structs,
+//! unions, and enum variants with fields.
 //!
 //! The trait system refuses, at compile time, a field type that does not
 //! implement [`Field`] in the mode its options select (`inline` on a
 //! `Vec<T>`, an unsupported type), and `key` on a type without a key form
-//! ([`KeyField`]), with a message that names the option:
-//!
-//! ```compile_fail,E0277
-//! # use hollow_native::model::{Field, Inline, Mode};
-//! # fn describe<F: Field<M>, M: Mode>() {}
-//! // `#[hollow(inline)] scores: Vec<i32>`:
-//! // error[E0277]: `Vec<i32>` cannot be a Hollow field in mode `Inline`
-//! //   = note: `inline` applies to strings and `Option`s of scalars; ...
-//! describe::<Vec<i32>, Inline>();
-//! ```
-//!
-//! ```compile_fail,E0277
-//! # use hollow_native::model::KeyField;
-//! # fn key<K: KeyField>() {}
-//! // `#[hollow(key)] tags: Vec<String>`:
-//! // error[E0277]: `Vec<String>` cannot be a `#[hollow(key)]` field
-//! //   = note: a key through a reference is declared with
-//! //     `#[hollow(primary_key = "field.path")]` on the struct
-//! key::<Vec<String>>();
-//! ```
-//!
-//! ```compile_fail,E0277
-//! # use hollow_native::model::{Field, Standard};
-//! # fn describe<F: Field<Standard>>() {}
-//! // `scores: Vec<Option<i32>>`, a list with null elements:
-//! // error[E0277]: `Option<i32>` does not map to a Hollow type
-//! //   = note: ... elements of lists and sets, and keys and values of
-//! //     maps, cannot be `Option`s or `u8`
-//! describe::<Vec<Option<i32>>>();
-//! ```
+//! ([`KeyField`]), with a message that names the option (with the `derive`
+//! feature, the section [Examples](#examples) pins each message with real
+//! derive input).
 //!
 //! Describing the model ([`Model::new`], the first add of the type)
 //! refuses, with an [`Error`]: `type_name` on an inline field,
@@ -345,6 +337,9 @@
 //! - key paths are checked against the described schemas;
 //! - the handle type of a referenced field is `<F as Field<M>>::Value<'a>`,
 //!   an associated type of the field's type;
+//! - a handle built from a reference keeps its ordinal even when the state
+//!   does not hold the referenced type (filtered out): its getters read
+//!   `None`, as Java's generated API reads a missing type;
 //! - the key type of a primary key is built from `<F as KeyField>::Key<'k>`
 //!   of the key fields.
 //!
@@ -355,8 +350,7 @@
 //! [`RecordAt`]) with one `#[inline(always)]` getter per field and
 //! `read_owned`; for an enum, `impl HollowType`, `impl Field`,
 //! `impl HollowEnum` and `impl KeyField`. Generated code calls only the
-//! items of this module; the examples `derive_movie.rs` and
-//! `derive_mapped.rs` are the expansion, written out by hand.
+//! items of this module (`cargo expand` shows the expansion of a model).
 //!
 //! The expansion is hygienic: inside the `const _: () = { ... };` block
 //! that holds the implementations, it imports nothing but this module as
@@ -429,6 +423,7 @@
 //! | `movie.getTitle()` returning null | `movie.Title()` returning `(v, ok)` | `movie.title()` returning `Option` |
 //! | `HollowList`, `HollowSet`, `HollowMap` | generated list, set and map types | [`ListRef`], [`SetRef`], [`MapRef`] |
 //! | `MoviePrimaryKeyIndex`, `UniqueKeyIndex`, `HashIndex` | `NewMoviePrimaryKeyIndex`, ... | [`PrimaryKeyIndex`], [`UniqueIndex`], [`HashIndex`] |
+#![cfg_attr(feature = "derive", doc = include_str!("examples.md"))]
 
 use std::borrow::Cow;
 
