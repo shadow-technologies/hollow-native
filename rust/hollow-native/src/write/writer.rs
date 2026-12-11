@@ -6,6 +6,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use super::flat::{FlatBuilder, FlatRecord};
 use super::ordinal_map::{Full, MAX_ORDINAL};
 use super::record::{self, Kind};
 use super::state::StateInner;
@@ -47,10 +48,20 @@ pub struct Writer<'a> {
     inner: WriterInner<'a>,
 }
 
+/// Where a writer's records go.
+enum Target<'a> {
+    /// Into the write state.
+    State(&'a StateInner),
+    /// Into a flat record, for a mutation of the state of id `state_id`.
+    Flat(FlatBuilder),
+}
+
 /// The state records go to, the encoding buffers per nesting depth of open
 /// object records, and the scratch buffers of collections.
 struct WriterInner<'a> {
-    state: &'a StateInner,
+    target: Target<'a>,
+    /// The identity of the state the writer's handles must be of.
+    state_id: u64,
     /// Whether the state accepts records: no blob of the cycle was written.
     /// Writing takes `&mut WriteState`, so it cannot change while a writer
     /// borrows the state.
@@ -121,16 +132,38 @@ impl Level {
 
 impl<'a> Writer<'a> {
     pub(super) fn new(state: &'a StateInner) -> Writer<'a> {
+        Writer::with_target(Target::State(state), state.id, !state.closed)
+    }
+
+    fn with_target(target: Target<'a>, state_id: u64, accepting: bool) -> Writer<'a> {
         Writer {
             inner: WriterInner {
-                state,
-                accepting: !state.closed,
+                target,
+                state_id,
+                accepting,
                 levels: Vec::new(),
                 depth: 0,
                 record: Vec::new(),
                 elements: Vec::new(),
                 entries: Vec::new(),
             },
+        }
+    }
+}
+
+impl Writer<'static> {
+    /// A writer that builds a flat record for a mutation of the state of id
+    /// `state_id`, rather than adding to a state.
+    pub(super) fn for_mutation(state_id: u64) -> Writer<'static> {
+        Writer::with_target(Target::Flat(FlatBuilder::default()), state_id, true)
+    }
+
+    /// The flat record a writer [for a mutation](Writer::for_mutation)
+    /// built, whose changed record is at `top`.
+    pub(super) fn into_flat(self, top: Ordinal) -> Result<FlatRecord, Error> {
+        match self.inner.target {
+            Target::Flat(builder) => builder.finish(top),
+            Target::State(_) => Err(Error::ForeignHandle),
         }
     }
 }
@@ -147,7 +180,7 @@ impl WriterInner<'_> {
     /// Checks that a type handle is of this state and the state accepts
     /// records.
     fn check(&self, info: &TypeInfo) -> Result<(), Error> {
-        if info.state_id != self.state.id {
+        if info.state_id != self.state_id {
             return Err(Error::ForeignHandle);
         }
         if !self.accepting {
@@ -157,8 +190,12 @@ impl WriterInner<'_> {
     }
 
     /// Adds the serialized record in `self.record` to the type of `info`.
-    fn add_record(&self, info: &TypeInfo) -> Result<Ordinal, Error> {
-        let Some(ts) = self.state.types.get(info.index) else {
+    fn add_record(&mut self, info: &Arc<TypeInfo>) -> Result<Ordinal, Error> {
+        let state = match &mut self.target {
+            Target::State(state) => *state,
+            Target::Flat(flat) => return flat.add(info, &self.record),
+        };
+        let Some(ts) = state.types.get(info.index) else {
             return Err(Error::ForeignHandle);
         };
         match ts.map.assign(&self.record, &ts.current) {
@@ -303,7 +340,8 @@ impl fmt::Debug for Writer<'_> {
     /// open records.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Writer")
-            .field("state", &self.inner.state.id)
+            .field("state", &self.inner.state_id)
+            .field("mutation", &matches!(self.inner.target, Target::Flat(_)))
             .field("accepting", &self.inner.accepting)
             .field("depth", &self.inner.depth)
             .finish()

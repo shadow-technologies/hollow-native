@@ -173,6 +173,7 @@
 
 mod blob;
 mod error;
+mod flat;
 mod hash_key;
 mod mutations;
 mod ordinal_map;
@@ -181,6 +182,7 @@ mod populated;
 mod record;
 mod restore;
 mod state;
+mod traverse;
 mod types;
 mod writer;
 

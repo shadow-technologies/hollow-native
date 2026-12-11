@@ -667,6 +667,94 @@ impl OrdinalMap {
     }
 }
 
+/// The records of a map in its adding form, indexed by ordinal, with every
+/// stripe locked: what the cycle-level operations that read the previous
+/// cycle's records (applying mutations, compacting) read them through,
+/// without freezing the map. They hold the write state exclusively, so the
+/// locks are never contended.
+pub(super) struct RecordsView<'a> {
+    stripes: Vec<MutexGuard<'a, Stripe>>,
+    /// `(stripe << 32 | slot) + 1` by ordinal; 0 for no record.
+    locs: Vec<u64>,
+}
+
+impl RecordsView<'_> {
+    /// The record stored under `ordinal`, if any.
+    #[inline]
+    pub(super) fn record(&self, ordinal: u32) -> Option<&[u8]> {
+        let loc = *self.locs.get(ordinal as usize)?;
+        if loc == 0 {
+            return None;
+        }
+        let loc = loc - 1;
+        let stripe = &self.stripes[(loc >> 32) as usize];
+        Some(stripe.arena.get(&stripe.slots[loc as u32 as usize]).1)
+    }
+}
+
+impl OrdinalMap {
+    /// The map's records by ordinal (see [`RecordsView`]). Of two slots
+    /// with one ordinal, which a relocation leaves, the one stored last
+    /// wins.
+    pub(super) fn view(&self) -> RecordsView<'_> {
+        let mut stripes = vec![lock(&self.s0)];
+        if self.striped.load(Ordering::Acquire) {
+            if let Some(rest) = self.rest.get() {
+                stripes.extend(rest.iter().map(|p| lock(&p.0)));
+            }
+        }
+        let len = stripes
+            .iter()
+            .flat_map(|s| &s.slots)
+            .map(|s| s.ordinal as usize + 1)
+            .max()
+            .unwrap_or(0);
+        let mut locs = vec![0u64; len];
+        for (i, stripe) in stripes.iter().enumerate() {
+            for (j, slot) in stripe.slots.iter().enumerate() {
+                locs[slot.ordinal as usize] = ((i as u64) << 32 | j as u64) + 1;
+            }
+        }
+        RecordsView { stripes, locs }
+    }
+
+    /// Moves each record stored under `from` to the ordinal `to`, which
+    /// holds none, for every `(from, to)` of `moves` (Java's compaction):
+    /// lookups find it under `to` from now on, and `from` keeps its bytes,
+    /// unindexed, for the reverse delta. The free ordinals are recomputed.
+    pub(super) fn relocate(&mut self, moves: &[(u32, u32)]) {
+        let mut by_ordinal: std::collections::HashMap<u32, u32> = moves.iter().copied().collect();
+        for stripe in self.stripes_mut() {
+            let len = stripe.slots.len();
+            for old in 0..len {
+                let Some(to) = by_ordinal.remove(&stripe.slots[old].ordinal) else {
+                    continue;
+                };
+                let slot = Slot {
+                    ordinal: to,
+                    ..stripe.slots[old]
+                };
+                stripe.slots.push(slot);
+                let new = stripe.slots.len() as u64;
+                let (tag, _) = stripe.arena.get(&slot);
+                let mask = stripe.buckets.len().wrapping_sub(1);
+                let mut i = tag as usize & mask;
+                while let Some(&e) = stripe.buckets.get(i) {
+                    if e == 0 {
+                        break;
+                    }
+                    if (e >> 32) as u32 == tag && e as u32 == old as u32 + 1 {
+                        stripe.buckets[i] = u64::from(tag) << 32 | new;
+                        break;
+                    }
+                    i = (i + 1) & mask;
+                }
+            }
+        }
+        self.finish_puts();
+    }
+}
+
 /// A frozen ordinal map: records by ordinal, read-only (see the module
 /// documentation).
 #[derive(Default)]

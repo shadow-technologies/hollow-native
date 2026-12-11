@@ -4,9 +4,11 @@
 
 use std::error;
 use std::fmt;
+use std::time::Instant;
 
 use super::validation::Validator;
-use super::{Error, Listener, ListenerId, Metrics, Producer};
+use super::run::PopulateArgs;
+use super::{Error, Listener, ListenerId, Metrics, Producer, Status};
 use crate::consumer::BlobRetriever;
 use crate::model::HollowType;
 use crate::read::ReadState;
@@ -106,7 +108,41 @@ impl IncrementalProducer {
         F: FnOnce(&IncrementalCycle<'_>) -> Result<(), E>,
         E: Into<Box<dyn error::Error + Send + Sync>>,
     {
-        todo!()
+        let mut populate = Some(populate);
+        self.producer
+            .inner_mut()
+            .run_cycle(&mut |args: PopulateArgs<'_>| {
+                let populate = populate
+                    .take()
+                    .ok_or(Error::Config("a cycle populated twice"))?;
+                let version = args.version;
+                args.listeners
+                    .each(|l| l.incremental_populate_started(version));
+                let start = Instant::now();
+                let changes = args.state.mutations();
+                let cycle = IncrementalCycle {
+                    state: args.state,
+                    changes: &changes,
+                    version,
+                    prior: args.prior,
+                };
+                let result = populate(&cycle).map_err(|err| Error::Populate(err.into()));
+                let (removed, added_or_modified) = changes.counts();
+                let status = Status {
+                    version,
+                    elapsed: start.elapsed(),
+                    error: result.as_ref().err(),
+                };
+                args.listeners.each(|l| {
+                    l.incremental_populate_completed(&status, removed, added_or_modified);
+                });
+                result?;
+                // Nothing was applied if the closure failed; a failure while
+                // applying rolls the whole cycle back.
+                args.state
+                    .apply_mutations(changes, args.prior.map(|(_, s)| s))?;
+                Ok(())
+            })
     }
 
     /// As [`Producer::version`].
