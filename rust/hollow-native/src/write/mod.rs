@@ -148,11 +148,17 @@
     clippy::new_without_default
 )]
 
+mod blob;
 mod error;
+mod hash_key;
 mod mutations;
 mod ordinal_map;
+mod plan;
 mod populated;
+mod record;
+mod restore;
 mod state;
+mod types;
 mod writer;
 
 pub use error::Error;
@@ -165,7 +171,10 @@ pub use writer::{ListType, MapType, ObjectRecord, ObjectType, SetType, Writer};
 pub use crate::read::Ordinal;
 
 #[cfg(test)]
-mod tests {
+mod tests;
+
+#[cfg(test)]
+mod send_sync {
     use super::*;
 
     /// The state is shared between adding threads; writers move between

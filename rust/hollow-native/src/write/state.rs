@@ -3,14 +3,29 @@
 //! The write state: types, records of this cycle and the previous one,
 //! header tags, configuration and the cycle-level operations.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::hash::{BuildHasher, Hasher};
 use std::io::Write;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::thread;
 
-use super::{Error, ListType, MapType, Mutations, ObjectType, Ordinal, SetType, Writer};
+use super::blob::{self, BlobKind, TypeJob};
+use super::hash_key::KeyHasher;
+use super::plan::{Plan, TypeKind, shards_for};
+use super::types::{TypeInfo, TypeState, TypeTable};
+use super::{Error, ListType, MapType, Mutations, ObjectType, Ordinal, SetType, Writer, restore};
+use crate::blob::BlobHeader;
 use crate::model::HollowType;
+use crate::packed::bitset::BitSet;
 use crate::read::ReadState;
-use crate::schema::Schema;
+use crate::schema::{Schema, SchemaKind};
+
+/// The header tag of a state in which types were resharded (Java's
+/// `HollowStateEngine.HEADER_TAG_TYPE_RESHARDING_INVOKED`): each such type
+/// with its shard count before and after, `Movie:(2,4) Actor:(8,4)`.
+pub(super) const TAG_TYPE_RESHARDING_INVOKED: &str = "hollow.type.resharding.invoked";
 
 /// The data state a producer builds, cycle after cycle: Java's
 /// `HollowWriteStateEngine` together with its `HollowBlobWriter`.
@@ -68,11 +83,224 @@ pub struct WriteState {
     inner: StateInner,
 }
 
-/// The type registry (shared with writers and mutations through an `Arc`),
-/// the type states with their concurrent ordinal maps, the header tags, the
-/// randomized tags, the configuration and the cycle's phase. Designed by
-/// the implementation.
-struct StateInner {}
+/// The types and their records, the header tags, the randomized tags, the
+/// configuration and the cycle's phase. Writers borrow it; see
+/// [`types`](super::types) for how they reach a type without a lock.
+pub(super) struct StateInner {
+    /// The state's identity, which type handles carry.
+    pub(super) id: u64,
+    pub(super) types: TypeTable,
+    /// The index of each type by name, and the registration lock.
+    registry: Mutex<HashMap<String, usize>>,
+    tags: Mutex<BTreeMap<String, String>>,
+    previous_tags: BTreeMap<String, String>,
+    /// The randomized tag of the previous state (-1 when there is none) and
+    /// of the state being produced.
+    previous_tag: i64,
+    next_tag: i64,
+    target_shard_size: Option<u64>,
+    resharding: bool,
+    /// Set once a blob of the cycle was written (or the cycle prepared for
+    /// writing): records are refused until the next cycle.
+    pub(super) closed: bool,
+    /// The most threads writing a blob uses; 0 for the available
+    /// parallelism.
+    threads: usize,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A random `u64` from the standard library's per-process random keys.
+fn random_u64() -> u64 {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u64(COUNTER.fetch_add(1, Ordering::Relaxed));
+    if let Ok(t) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        h.write_u128(t.as_nanos());
+    }
+    h.finish()
+}
+
+/// A new randomized state tag whose high 32 bits are neither all zeros, all
+/// ones, nor those of `previous` (Java's `mintNewRandomizedStateTag`).
+fn mint_tag(previous: i64) -> i64 {
+    const MASK: i64 = -1 << 32;
+    loop {
+        let tag = random_u64() as i64;
+        let high = tag & MASK;
+        if high != 0 && high != MASK && high != previous & MASK {
+            return tag;
+        }
+    }
+}
+
+impl StateInner {
+    /// The number of registered types.
+    fn len(&self) -> usize {
+        lock(&self.registry).len()
+    }
+
+    /// The type named `name`.
+    fn type_named(&self, name: &str) -> Option<&TypeState> {
+        let index = *lock(&self.registry).get(name)?;
+        self.types.get(index)
+    }
+
+    fn type_named_or_err(&self, name: &str) -> Result<&TypeState, Error> {
+        self.type_named(name).ok_or_else(|| Error::UnknownType {
+            type_name: name.to_owned(),
+        })
+    }
+
+    /// The type named `name` as a handle of kind `kind`.
+    fn handle(&self, name: &str, kind: SchemaKind) -> Result<std::sync::Arc<TypeInfo>, Error> {
+        let ts = self.type_named_or_err(name)?;
+        let found = ts.info.schema.kind();
+        if found != kind {
+            return Err(Error::WrongKind {
+                type_name: name.to_owned(),
+                expected: kind,
+                found,
+            });
+        }
+        Ok(ts.info.clone())
+    }
+
+    fn register(&self, schema: Schema, shards: u32) -> Result<(), Error> {
+        let mut registry = lock(&self.registry);
+        if let Some(&index) = registry.get(schema.name()) {
+            let Some(existing) = self.types.get(index) else {
+                return Ok(());
+            };
+            if existing.info.schema != schema {
+                return Err(Error::SchemaConflict {
+                    type_name: schema.name().to_owned(),
+                    registered: Box::new(existing.info.schema.clone()),
+                    given: Box::new(schema),
+                });
+            }
+            if shards == 0 {
+                return Ok(());
+            }
+            let current = existing.shards();
+            if current != 0 && current != shards {
+                return Err(Error::ShardCount {
+                    type_name: schema.name().to_owned(),
+                    shards,
+                    registered: Some(current),
+                });
+            }
+            // A type registered without a count, not written yet, is pinned.
+            existing.num_shards.store(shards, Ordering::Relaxed);
+            existing.reset_num_shards.store(shards, Ordering::Relaxed);
+            existing.pinned.store(true, Ordering::Relaxed);
+            return Ok(());
+        }
+        let index = registry.len();
+        let name = schema.name().to_owned();
+        self.types.insert(
+            index,
+            TypeState::new(TypeInfo::new(self.id, index, schema), shards),
+        );
+        registry.insert(name, index);
+        Ok(())
+    }
+
+    fn threads(&self) -> usize {
+        if self.threads > 0 {
+            self.threads
+        } else {
+            thread::available_parallelism().map_or(1, usize::from)
+        }
+    }
+
+    fn append_tag(&self, name: &str, value: &str) {
+        let mut tags = lock(&self.tags);
+        match tags.get_mut(name) {
+            Some(existing) => {
+                existing.push(' ');
+                existing.push_str(value);
+            }
+            None => {
+                tags.insert(name.to_owned(), value.to_owned());
+            }
+        }
+    }
+}
+
+/// The types a type refers to.
+fn references(schema: &Schema) -> Vec<&str> {
+    match schema {
+        Schema::Object(o) => o
+            .fields()
+            .iter()
+            .filter_map(|f| f.field_type().referenced_type())
+            .collect(),
+        Schema::List(l) => vec![l.element_type()],
+        Schema::Set(s) => vec![s.element_type()],
+        Schema::Map(m) => vec![m.key_type(), m.value_type()],
+    }
+}
+
+fn type_kind(schema: &Schema) -> TypeKind {
+    match schema {
+        Schema::Object(_) => TypeKind::Object,
+        Schema::List(_) => TypeKind::List,
+        Schema::Set(_) => TypeKind::Set,
+        Schema::Map(_) => TypeKind::Map,
+    }
+}
+
+/// Freezes a type and computes its write plans, choosing or changing its
+/// shard count (Java's `HollowTypeWriteState.prepareForWrite`); returns the
+/// resharding header tag value when it reshards.
+fn prepare_type(ts: &mut TypeState, target: Option<u64>, resharding: bool) -> Option<String> {
+    ts.freeze();
+    let records = ts.frozen.as_ref()?;
+    let mut both = ts.current_set.clone();
+    both.union_with(&ts.previous);
+    let max_ordinal = records.max_ordinal();
+    let (plan, projected) = Plan::gather(
+        &ts.info.kinds,
+        type_kind(&ts.info.schema),
+        records,
+        &both,
+        max_ordinal,
+    );
+    let mut tag = None;
+    let shards = ts.num_shards.get_mut();
+    if *shards == 0 {
+        *shards = shards_for(target, projected);
+        ts.rev_num_shards = *shards;
+    } else {
+        ts.rev_num_shards = *shards;
+        if resharding {
+            let want = shards_for(target, projected);
+            if want != *shards {
+                // A cycle at most doubles or halves the shard count.
+                if want > *shards {
+                    *shards *= 2;
+                } else {
+                    *shards /= 2;
+                }
+                tag = Some(format!(
+                    "{}:({},{})",
+                    ts.info.name(),
+                    ts.rev_num_shards,
+                    *shards
+                ));
+            }
+        }
+    }
+    let shards = *shards;
+    let plan_now = plan.with_shards(records, &both, shards);
+    ts.rev_plan =
+        (ts.rev_num_shards != shards).then(|| plan.with_shards(records, &both, ts.rev_num_shards));
+    ts.plan = Some(plan_now);
+    tag
+}
 
 impl WriteState {
     /// An empty write state: no types, no records, no previous state, every
@@ -80,7 +308,22 @@ impl WriteState {
     /// HollowWriteStateEngine()`). A [`Producer`](crate::producer::Producer)
     /// creates its own, with Java's 16 MiB target.
     pub fn new() -> WriteState {
-        todo!()
+        static IDS: AtomicU64 = AtomicU64::new(1);
+        WriteState {
+            inner: StateInner {
+                id: IDS.fetch_add(1, Ordering::Relaxed),
+                types: TypeTable::default(),
+                registry: Mutex::new(HashMap::new()),
+                tags: Mutex::new(BTreeMap::new()),
+                previous_tags: BTreeMap::new(),
+                previous_tag: -1,
+                next_tag: mint_tag(-1),
+                target_shard_size: None,
+                resharding: false,
+                closed: false,
+                threads: 0,
+            },
+        }
     }
 
     /// A write state holding `state` as its previous state, with every type
@@ -92,7 +335,15 @@ impl WriteState {
     ///
     /// As [`restore_from`](WriteState::restore_from).
     pub fn restored_from(state: &ReadState) -> Result<WriteState, Error> {
-        todo!()
+        let mut write = WriteState::new();
+        for t in state.types() {
+            match t.shard_count() {
+                0 => write.add_type(t.schema().clone())?,
+                n => write.add_type_with_shards(t.schema().clone(), n)?,
+            }
+        }
+        write.restore_from(state)?;
+        Ok(write)
     }
 
     // ---------------------------------------------------------------- //
@@ -106,13 +357,15 @@ impl WriteState {
     /// is allowed). The default is no target: one shard per type. `0` is
     /// ignored.
     pub fn set_target_max_type_shard_size(&mut self, bytes: u64) {
-        todo!()
+        if bytes > 0 {
+            self.inner.target_shard_size = Some(bytes);
+        }
     }
 
     /// The target shard size, `None` when none is set (see
     /// [`set_target_max_type_shard_size`](WriteState::set_target_max_type_shard_size)).
     pub fn target_max_type_shard_size(&self) -> Option<u64> {
-        todo!()
+        self.inner.target_shard_size
     }
 
     /// Allows each cycle to double or halve a type's shard count, one step
@@ -124,12 +377,12 @@ impl WriteState {
     /// change. Consumers must support resharded deltas; a producer requires
     /// its integrity check with resharding.
     pub fn set_type_resharding(&mut self, allow: bool) {
-        todo!()
+        self.inner.resharding = allow;
     }
 
     /// Whether resharding is allowed.
     pub fn type_resharding(&self) -> bool {
-        todo!()
+        self.inner.resharding
     }
 
     // ---------------------------------------------------------------- //
@@ -146,7 +399,7 @@ impl WriteState {
     /// [`Error::SchemaConflict`] when a type of that name is registered with
     /// another schema.
     pub fn add_type(&self, schema: Schema) -> Result<(), Error> {
-        todo!()
+        self.inner.register(schema, 0)
     }
 
     /// Registers a type with a pinned shard count (Java's
@@ -160,7 +413,14 @@ impl WriteState {
     /// a count that is not a power of two or differs from the registered
     /// type's.
     pub fn add_type_with_shards(&self, schema: Schema, shards: u32) -> Result<(), Error> {
-        todo!()
+        if !shards.is_power_of_two() {
+            return Err(Error::ShardCount {
+                type_name: schema.name().to_owned(),
+                shards,
+                registered: None,
+            });
+        }
+        self.inner.register(schema, shards)
     }
 
     /// Registers the types a Rust type maps to, with the shard counts its
@@ -179,20 +439,30 @@ impl WriteState {
     /// The registered schemas, in registration order (Java's
     /// `getSchemas`).
     pub fn schemas(&self) -> Vec<Schema> {
-        todo!()
+        let len = self.inner.len();
+        self.inner
+            .types
+            .iter(len)
+            .map(|t| t.info.schema.clone())
+            .collect()
     }
 
     /// The schema registered under `type_name`, if any (Java's
     /// `getSchema`).
     pub fn schema(&self, type_name: &str) -> Option<Schema> {
-        todo!()
+        self.inner
+            .type_named(type_name)
+            .map(|t| t.info.schema.clone())
     }
 
     /// The shard count of a type: its pinned count, or the count chosen when
     /// it was first written; `None` for an unknown type or one not chosen
     /// yet.
     pub fn shard_count(&self, type_name: &str) -> Option<u32> {
-        todo!()
+        self.inner
+            .type_named(type_name)
+            .map(TypeState::shards)
+            .filter(|&n| n > 0)
     }
 
     /// The handle of the object type `type_name`, through which a
@@ -205,7 +475,9 @@ impl WriteState {
     /// [`Error::UnknownType`], or [`Error::WrongKind`] for a type of another
     /// kind.
     pub fn object_type(&self, type_name: &str) -> Result<ObjectType, Error> {
-        todo!()
+        self.inner
+            .handle(type_name, SchemaKind::Object)
+            .map(ObjectType::new)
     }
 
     /// The handle of the list type `type_name`, as
@@ -215,7 +487,9 @@ impl WriteState {
     ///
     /// As [`object_type`](WriteState::object_type).
     pub fn list_type(&self, type_name: &str) -> Result<ListType, Error> {
-        todo!()
+        self.inner
+            .handle(type_name, SchemaKind::List)
+            .map(ListType::new)
     }
 
     /// The handle of the set type `type_name`, as
@@ -225,7 +499,9 @@ impl WriteState {
     ///
     /// As [`object_type`](WriteState::object_type).
     pub fn set_type(&self, type_name: &str) -> Result<SetType, Error> {
-        todo!()
+        self.inner
+            .handle(type_name, SchemaKind::Set)
+            .map(SetType::new)
     }
 
     /// The handle of the map type `type_name`, as
@@ -235,7 +511,9 @@ impl WriteState {
     ///
     /// As [`object_type`](WriteState::object_type).
     pub fn map_type(&self, type_name: &str) -> Result<MapType, Error> {
-        todo!()
+        self.inner
+            .handle(type_name, SchemaKind::Map)
+            .map(MapType::new)
     }
 
     // ---------------------------------------------------------------- //
@@ -247,7 +525,7 @@ impl WriteState {
     /// adds share nothing but the state's concurrent ordinal maps. Creating
     /// one is cheap; keep it for many records.
     pub fn writer(&self) -> Writer<'_> {
-        todo!()
+        Writer::new(&self.inner)
     }
 
     /// Empty mutations of this state's previous state, which
@@ -261,7 +539,12 @@ impl WriteState {
     /// for an unknown type. Adds on other threads may change it as it is
     /// read.
     pub fn populated_count(&self, type_name: &str) -> Option<usize> {
-        todo!()
+        let ts = self.inner.type_named(type_name)?;
+        Some(if ts.frozen.is_some() {
+            ts.current_set.count()
+        } else {
+            ts.current.count()
+        })
     }
 
     /// Adds every record of the previous cycle to this one, each keeping
@@ -273,7 +556,13 @@ impl WriteState {
     ///
     /// [`Error::CycleWritten`] after the cycle's first blob was written.
     pub fn add_all_objects_from_previous_cycle(&self) -> Result<(), Error> {
-        todo!()
+        if self.inner.closed {
+            return Err(Error::CycleWritten);
+        }
+        for ts in self.inner.types.iter(self.inner.len()) {
+            ts.current.insert_all(&ts.previous);
+        }
+        Ok(())
     }
 
     /// Adds the record a type held at `ordinal` in the previous cycle to
@@ -289,7 +578,14 @@ impl WriteState {
         type_name: &str,
         ordinal: Ordinal,
     ) -> Result<(), Error> {
-        todo!()
+        let ts = self.inner.type_named_or_err(type_name)?;
+        if self.inner.closed {
+            return Err(Error::CycleWritten);
+        }
+        if ts.previous.get(ordinal as usize) {
+            ts.current.insert(ordinal);
+        }
+        Ok(())
     }
 
     /// Removes the record at `ordinal` from this cycle (Java's
@@ -304,7 +600,12 @@ impl WriteState {
         type_name: &str,
         ordinal: Ordinal,
     ) -> Result<(), Error> {
-        todo!()
+        let ts = self.inner.type_named_or_err(type_name)?;
+        if self.inner.closed {
+            return Err(Error::CycleWritten);
+        }
+        ts.current.remove(ordinal);
+        Ok(())
     }
 
     // ---------------------------------------------------------------- //
@@ -315,18 +616,18 @@ impl WriteState {
     /// consumers with [`ReadState::header_tags`]. Tags are kept from cycle
     /// to cycle until removed.
     pub fn set_header_tag(&self, name: impl Into<String>, value: impl Into<String>) {
-        todo!()
+        lock(&self.inner.tags).insert(name.into(), value.into());
     }
 
     /// Removes a header tag, returning its value.
     pub fn remove_header_tag(&self, name: &str) -> Option<String> {
-        todo!()
+        lock(&self.inner.tags).remove(name)
     }
 
     /// The header tags of this cycle's state, by name (Java's
     /// `getHeaderTags`).
     pub fn header_tags(&self) -> BTreeMap<String, String> {
-        todo!()
+        lock(&self.inner.tags).clone()
     }
 
     // ---------------------------------------------------------------- //
@@ -336,7 +637,7 @@ impl WriteState {
     /// one, in any type (Java's `hasChangedSinceLastCycle`). A producer
     /// publishes nothing for a cycle that did not change.
     pub fn has_changed_since_last_cycle(&mut self) -> bool {
-        todo!()
+        self.inner.types.iter_mut().any(|ts| ts.has_changed())
     }
 
     /// Writes this cycle's state as a snapshot blob (Java's
@@ -353,7 +654,7 @@ impl WriteState {
     /// is not registered, and [`Error::Io`] when `out` fails; either way the
     /// state is unchanged and the write can be retried.
     pub fn write_snapshot<W: Write>(&mut self, out: W) -> Result<(), Error> {
-        todo!()
+        self.write(out, BlobKind::Snapshot)
     }
 
     /// Writes the delta from the previous cycle's state to this one (Java's
@@ -364,7 +665,7 @@ impl WriteState {
     ///
     /// As [`write_snapshot`](WriteState::write_snapshot).
     pub fn write_delta<W: Write>(&mut self, out: W) -> Result<(), Error> {
-        todo!()
+        self.write(out, BlobKind::Delta)
     }
 
     /// Writes the reverse delta, from this cycle's state back to the
@@ -374,7 +675,7 @@ impl WriteState {
     ///
     /// As [`write_snapshot`](WriteState::write_snapshot).
     pub fn write_reverse_delta<W: Write>(&mut self, out: W) -> Result<(), Error> {
-        todo!()
+        self.write(out, BlobKind::ReverseDelta)
     }
 
     /// Writes the header of this cycle's state alone: its tags and schemas,
@@ -384,7 +685,19 @@ impl WriteState {
     ///
     /// As [`write_snapshot`](WriteState::write_snapshot).
     pub fn write_header<W: Write>(&mut self, out: W) -> Result<(), Error> {
-        todo!()
+        self.prepare_for_write()?;
+        let inner = &self.inner;
+        let header = BlobHeader {
+            origin_randomized_tag: inner.previous_tag,
+            destination_randomized_tag: inner.next_tag,
+            schemas: inner
+                .types
+                .iter(inner.len())
+                .map(|t| t.info.schema.clone())
+                .collect(),
+            tags: lock(&inner.tags).clone(),
+        };
+        blob::write_header(out, &header).map_err(Error::Io)
     }
 
     /// Ends a cycle whose blobs were written: this cycle's state becomes the
@@ -393,7 +706,16 @@ impl WriteState {
     /// next cycle's records (Java's `prepareForNextCycle`). Does nothing
     /// when no blob was written since the last call.
     pub fn prepare_for_next_cycle(&mut self) {
-        todo!()
+        let inner = &mut self.inner;
+        if !inner.closed {
+            return;
+        }
+        inner.previous_tag = inner.next_tag;
+        inner.next_tag = mint_tag(inner.previous_tag);
+        inner.previous_tags = lock(&inner.tags).clone();
+        let threads = inner.threads();
+        for_each_type(&mut inner.types, threads, TypeState::prepare_for_next_cycle);
+        inner.closed = false;
     }
 
     /// Discards everything added since the last
@@ -402,7 +724,16 @@ impl WriteState {
     /// `resetToLastPrepareForNextCycle`): how a producer rolls back a cycle
     /// that failed or did not change anything.
     pub fn reset_to_last_prepare_for_next_cycle(&mut self) {
-        todo!()
+        let inner = &mut self.inner;
+        let threads = inner.threads();
+        for_each_type(
+            &mut inner.types,
+            threads,
+            TypeState::reset_to_last_prepare_for_next_cycle,
+        );
+        // A new tag, so that no blob of the discarded cycle applies.
+        inner.next_tag = mint_tag(inner.previous_tag);
+        inner.closed = false;
     }
 
     /// Seeds a state that holds no records with `state` as its previous
@@ -420,7 +751,53 @@ impl WriteState {
     /// [`Error::PriorState`] when this state holds records or wrote a blob,
     /// [`Error::ShardCount`] for a pinned count that differs from `state`'s.
     pub fn restore_from(&mut self, state: &ReadState) -> Result<(), Error> {
-        todo!()
+        let inner = &mut self.inner;
+        if inner.closed {
+            return Err(Error::PriorState {
+                reason: "the write state has written a blob".to_owned(),
+            });
+        }
+        let names = lock(&inner.registry).clone();
+        for t in state.types() {
+            let Some(ts) = names.get(t.name()).and_then(|&i| inner.types.get(i)) else {
+                continue;
+            };
+            if ts.current.count() != 0 || ts.previous.count() != 0 {
+                return Err(Error::PriorState {
+                    reason: format!("the write state holds records of {}", t.name()),
+                });
+            }
+            if ts.info.schema.kind() != t.kind() {
+                return Err(Error::PriorState {
+                    reason: format!(
+                        "{} is a {} type in the write state and a {} type in the read state",
+                        t.name(),
+                        ts.info.schema.kind(),
+                        t.kind()
+                    ),
+                });
+            }
+            let (shards, read) = (ts.shards(), t.shard_count());
+            if ts.is_pinned() && read != 0 && shards != read {
+                return Err(Error::ShardCount {
+                    type_name: t.name().to_owned(),
+                    shards: read,
+                    registered: Some(shards),
+                });
+            }
+        }
+        for t in state.types() {
+            let Some(&index) = names.get(t.name()) else {
+                continue;
+            };
+            if let Some(ts) = inner.types.get_mut(index) {
+                restore::restore_type(ts, t);
+            }
+        }
+        inner.previous_tag = state.randomized_tag();
+        inner.next_tag = mint_tag(inner.previous_tag);
+        inner.previous_tags = state.header_tags().clone();
+        Ok(())
     }
 
     /// Populates this cycle incrementally (Java's
@@ -479,6 +856,145 @@ impl WriteState {
     }
 }
 
+impl WriteState {
+    /// Sets the most threads writing a blob uses (0: the available
+    /// parallelism). The bytes written do not depend on it.
+    #[cfg_attr(not(test), allow(dead_code, reason = "tests compare thread counts"))]
+    pub(crate) fn set_write_threads(&mut self, threads: usize) {
+        self.inner.threads = threads;
+    }
+
+    /// Ends the adding phase of the cycle, once: freezes every type and
+    /// computes its write plans (Java's `prepareForWrite`).
+    fn prepare_for_write(&mut self) -> Result<(), Error> {
+        let inner = &mut self.inner;
+        if inner.closed {
+            return Ok(());
+        }
+        let names = lock(&inner.registry).clone();
+        for ts in inner.types.iter_mut() {
+            if let Some(missing) = references(&ts.info.schema)
+                .into_iter()
+                .find(|r| !names.contains_key(*r))
+            {
+                return Err(Error::UnknownType {
+                    type_name: missing.to_owned(),
+                });
+            }
+        }
+        inner.closed = true;
+        let (target, resharding, threads) =
+            (inner.target_shard_size, inner.resharding, inner.threads());
+        let tags = for_each_type(&mut inner.types, threads, |ts| {
+            prepare_type(ts, target, resharding)
+        });
+        for tag in tags.into_iter().flatten() {
+            inner.append_tag(TAG_TYPE_RESHARDING_INVOKED, &tag);
+        }
+        Ok(())
+    }
+
+    fn write<W: Write>(&mut self, out: W, kind: BlobKind) -> Result<(), Error> {
+        self.prepare_for_write()?;
+        let inner = &self.inner;
+        let types: Vec<&TypeState> = inner.types.iter(inner.len()).collect();
+        let mut jobs = Vec::new();
+        for &ts in &types {
+            let (Some(records), Some(plan)) = (ts.frozen.as_ref(), ts.plan.as_ref()) else {
+                continue;
+            };
+            if kind != BlobKind::Snapshot && !ts.has_changed() {
+                continue;
+            }
+            let hasher = match &ts.info.schema {
+                Schema::Set(s) => s.hash_key().map(|k| (s.element_type(), k)),
+                Schema::Map(m) => m.hash_key().map(|k| (m.key_type(), k)),
+                _ => None,
+            };
+            let hasher = match hasher {
+                Some((element, key)) => KeyHasher::new(&types, element, key).map_err(|reason| {
+                    Error::InvalidHashKey {
+                        type_name: ts.name().to_owned(),
+                        reason,
+                    }
+                })?,
+                None => None,
+            };
+            let (from, to, plan) = match kind {
+                BlobKind::Snapshot => (&ts.previous, &ts.current_set, plan),
+                BlobKind::Delta => (&ts.previous, &ts.current_set, plan),
+                BlobKind::ReverseDelta => (
+                    &ts.current_set,
+                    &ts.previous,
+                    ts.rev_plan.as_ref().unwrap_or(plan),
+                ),
+            };
+            let (mut added, mut removed) = (BitSet::new(), BitSet::new());
+            if kind != BlobKind::Snapshot {
+                added = to.clone();
+                added.and_not(from);
+                removed = from.clone();
+                removed.and_not(to);
+            }
+            jobs.push(TypeJob {
+                ts,
+                records,
+                plan,
+                from,
+                to,
+                kind,
+                hasher,
+                added,
+                removed,
+            });
+        }
+        let (origin, destination, tags) = match kind {
+            BlobKind::ReverseDelta => (
+                inner.next_tag,
+                inner.previous_tag,
+                inner.previous_tags.clone(),
+            ),
+            _ => (
+                inner.previous_tag,
+                inner.next_tag,
+                lock(&inner.tags).clone(),
+            ),
+        };
+        let header = BlobHeader {
+            origin_randomized_tag: origin,
+            destination_randomized_tag: destination,
+            schemas: jobs.iter().map(|j| j.ts.info.schema.clone()).collect(),
+            tags,
+        };
+        blob::write_blob(out, &header, &jobs, inner.threads())
+    }
+}
+
+/// Runs `f` on every type, spread over up to `threads` threads, and returns
+/// its results in registration order.
+fn for_each_type<R: Send>(
+    types: &mut TypeTable,
+    threads: usize,
+    f: impl Fn(&mut TypeState) -> R + Sync,
+) -> Vec<R> {
+    let mut types: Vec<&mut TypeState> = types.iter_mut().collect();
+    let threads = threads.min(types.len());
+    if threads <= 1 {
+        return types.into_iter().map(f).collect();
+    }
+    let per = types.len().div_ceil(threads);
+    thread::scope(|s| {
+        let workers: Vec<_> = types
+            .chunks_mut(per)
+            .map(|chunk| s.spawn(|| chunk.iter_mut().map(|ts| f(ts)).collect::<Vec<R>>()))
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    })
+}
+
 impl Default for WriteState {
     /// [`WriteState::new`].
     fn default() -> WriteState {
@@ -490,7 +1006,28 @@ impl fmt::Debug for WriteState {
     /// A summary: each type's name, kind, record count and shard count, and
     /// the cycle's phase. Records are not printed.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        struct Types<'a>(&'a WriteState);
+        impl fmt::Debug for Types<'_> {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                let inner = &self.0.inner;
+                let mut list = f.debug_list();
+                for ts in inner.types.iter(inner.len()) {
+                    let records = self.0.populated_count(ts.name()).unwrap_or(0);
+                    list.entry(&format_args!(
+                        "{} {} records={} shards={}",
+                        ts.info.schema.kind(),
+                        ts.name(),
+                        records,
+                        ts.shards()
+                    ));
+                }
+                list.finish()
+            }
+        }
+        f.debug_struct("WriteState")
+            .field("types", &Types(self))
+            .field("written", &self.inner.closed)
+            .finish()
     }
 }
 

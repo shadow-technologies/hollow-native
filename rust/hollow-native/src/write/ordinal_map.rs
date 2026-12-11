@@ -591,6 +591,7 @@ impl OrdinalMap {
     /// split stays split unless it keeps fewer than [`UNSPLIT_BELOW`]
     /// records.
     pub(super) fn thaw(&mut self, frozen: &Frozen, keep: &BitSet) {
+        self.rest.take();
         let mut records = [0usize; STRIPES];
         let mut bytes = [0usize; STRIPES];
         let mut kept = BitSet::new();
@@ -696,7 +697,15 @@ impl Frozen {
     /// One more than the highest ordinal that holds a record.
     #[cfg(test)]
     pub(super) fn len(&self) -> usize {
-        self.locs.iter().rposition(|&l| l != 0).map_or(0, |i| i + 1)
+        (self.max_ordinal() + 1) as usize
+    }
+
+    /// The highest ordinal that holds a record, or -1.
+    pub(super) fn max_ordinal(&self) -> i64 {
+        self.locs
+            .iter()
+            .rposition(|&l| l != 0)
+            .map_or(-1, |i| i as i64)
     }
 
     /// The heap the map holds, in bytes.

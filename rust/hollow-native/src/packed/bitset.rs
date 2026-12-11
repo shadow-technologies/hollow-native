@@ -80,6 +80,16 @@ impl BitSet {
             .map_or(0, |i| i * 64 + 64 - self.words[i].leading_zeros() as usize)
     }
 
+    /// Adds the ordinals of `other`.
+    pub(crate) fn union_with(&mut self, other: &BitSet) {
+        if other.words.len() > self.words.len() {
+            self.words.resize(other.words.len(), 0);
+        }
+        for (w, o) in self.words.iter_mut().zip(&other.words) {
+            *w |= o;
+        }
+    }
+
     /// Removes the ordinals that are in `other`.
     pub(crate) fn and_not(&mut self, other: &BitSet) {
         for (w, o) in self.words.iter_mut().zip(&other.words) {
