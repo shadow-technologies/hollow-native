@@ -38,7 +38,7 @@ fn attach_indexes(consumer: &Consumer) -> Result<MovieIndexes, model::Error> {
             move |state| UniqueIndex::new(&movies, state, ["title", "releaseYear"])
         }),
         by_actor_name: consumer.attach_index(move |state| {
-            model::HashIndex::new(&movies, &movies, state, "", ["actors.element.actorName"])
+            model::HashIndex::new(&movies, state, ["actors.element.actorName"])
         }),
     })
 }
@@ -77,7 +77,7 @@ fn lookups(
 fn actors_of(out: &mut impl Write, state: &ReadState, title: &str) -> Result<(), Box<dyn Error>> {
     let (movies, actors) = (Model::<Movie>::new()?, Model::<Actor>::new()?);
     let actors_by_title =
-        model::HashIndex::new(&movies, &actors, state, "actors.element", ["title"])?;
+        model::HashIndex::with_select(&movies, &actors, state, "actors.element", ["title"])?;
     for actor in actors_by_title.find_matches(title) {
         if let Some(name) = actor.actor_name() {
             writeln!(out, "{title} stars {name}")?;
