@@ -155,7 +155,7 @@ A [`View<Movie>`][hollow_native::model::View] covers the type's records:
 [`ReadState`][hollow_native::read::ReadState] it reads.
 
 ```rust
-fn count_movies_from(view: &View<Movie>, year: i32) -> usize {
+pub(crate) fn count_movies_from(view: &View<Movie>, year: i32) -> usize {
     view.all()
         .filter(|movie| movie.release_year() == Some(year))
         .count()

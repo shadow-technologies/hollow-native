@@ -25,7 +25,7 @@ fn print_cast(out: &mut impl Write, movie: MovieRef<'_>) -> std::io::Result<()> 
     Ok(())
 }
 
-fn count_movies_from(view: &View<Movie>, year: i32) -> usize {
+pub(crate) fn count_movies_from(view: &View<Movie>, year: i32) -> usize {
     view.all()
         .filter(|movie| movie.release_year() == Some(year))
         .count()
