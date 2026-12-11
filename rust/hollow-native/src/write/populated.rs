@@ -91,6 +91,7 @@ impl Populated {
     }
 
     /// Whether `ordinal` is in the set.
+    #[cfg(test)]
     pub(super) fn contains(&self, ordinal: u32) -> bool {
         self.word(ordinal, false)
             .is_some_and(|w| w.load(Ordering::Relaxed) & (1 << (ordinal & 63)) != 0)
@@ -144,6 +145,7 @@ impl Populated {
     }
 
     /// The set holding exactly the ordinals of `set`.
+    #[cfg(test)]
     pub(super) fn from_bitset(set: &BitSet) -> Populated {
         let populated = Populated::default();
         populated.insert_all(set);

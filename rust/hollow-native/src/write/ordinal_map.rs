@@ -224,6 +224,7 @@ impl Arena {
         entry(&self.pages[slot.page as usize], slot.offset as usize)
     }
 
+    #[cfg(test)]
     fn heap_size(&self) -> usize {
         self.pages.iter().map(Vec::capacity).sum::<usize>()
             + self.pages.capacity() * mem::size_of::<Vec<u8>>()
@@ -349,6 +350,7 @@ impl Stripe {
         }
     }
 
+    #[cfg(test)]
     fn heap_size(&self) -> usize {
         self.buckets.capacity() * 8 + self.slots.capacity() * 12 + self.arena.heap_size()
     }
@@ -436,6 +438,7 @@ impl OrdinalMap {
     }
 
     /// Whether the map has split.
+    #[cfg(test)]
     pub(super) fn is_split(&self) -> bool {
         self.striped.load(Ordering::Acquire)
     }
@@ -653,6 +656,7 @@ impl OrdinalMap {
     }
 
     /// The heap the map holds, in bytes.
+    #[cfg(test)]
     pub(super) fn heap_size(&self) -> usize {
         let mut n = lock(&self.s0).heap_size() + lock(&self.free).capacity() * 4;
         if let Some(rest) = self.rest.get() {
@@ -709,6 +713,7 @@ impl Frozen {
     }
 
     /// The heap the map holds, in bytes.
+    #[cfg(test)]
     pub(super) fn heap_size(&self) -> usize {
         self.pages.iter().map(Vec::capacity).sum::<usize>() + self.locs.capacity() * 8
     }

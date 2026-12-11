@@ -19,12 +19,15 @@ use crate::ingest::{Ingest, Scratch};
 use crate::produce::register;
 use crate::scenario::{Record, Scenario};
 
-/// The scenario, its data model and the records of its first `cycles`
-/// cycles, parsed.
-fn load(
-    args: &Args,
-    cycles: usize,
-) -> Result<(Scenario, Vec<Schema>, Vec<Vec<Record>>), Box<dyn Error>> {
+/// A scenario, its data model and the records of its first cycles, parsed.
+struct Input {
+    scenario: Scenario,
+    schemas: Vec<Schema>,
+    cycles: Vec<Vec<Record>>,
+}
+
+/// Loads the scenario and parses the records of its first `cycles` cycles.
+fn load(args: &Args, cycles: usize) -> Result<Input, Box<dyn Error>> {
     let scenario = Scenario::load(Path::new(args.require("scenario")?))?;
     let schemas = schema::parse_all(&scenario.schema)?;
     let mut records = Vec::new();
@@ -35,7 +38,11 @@ fn load(
         }
         records.push(rs);
     }
-    Ok((scenario, schemas, records))
+    Ok(Input {
+        scenario,
+        schemas,
+        cycles: records,
+    })
 }
 
 /// A fresh write state with the data model registered, as the Go driver's
@@ -68,7 +75,11 @@ pub(super) fn produce(
     iterations: usize,
     r: &mut BenchResult,
 ) -> Result<(), Box<dyn Error>> {
-    let (scenario, schemas, cycles) = load(args, 2)?;
+    let Input {
+        scenario,
+        schemas,
+        cycles,
+    } = load(args, 2)?;
     let mut snapshot = Phase {
         name: "snapshot-cycle",
         ops: cycles[0].len() as u64,
@@ -134,7 +145,11 @@ pub(super) fn populate_concurrent(
         .ok()
         .filter(|&w| w > 0)
         .ok_or("--workers must be positive")?;
-    let (scenario, schemas, cycles) = load(args, 1)?;
+    let Input {
+        scenario,
+        schemas,
+        cycles,
+    } = load(args, 1)?;
     let records = &cycles[0];
     let run = |n: usize| -> Result<(u128, u64), Box<dyn Error>> {
         let state = new_state(&scenario, &schemas)?;

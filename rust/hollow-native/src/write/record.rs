@@ -116,7 +116,7 @@ pub(super) fn kinds(schema: &ObjectSchema) -> Box<[Kind]> {
 /// The number of bytes of the varint of `v`.
 #[inline]
 pub(super) fn var_len(v: u64) -> usize {
-    ((64 - (v | 1).leading_zeros() as usize) + 6) / 7
+    (64 - (v | 1).leading_zeros() as usize).div_ceil(7)
 }
 
 /// Appends Hollow's varint of `v`.

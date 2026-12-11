@@ -138,16 +138,6 @@
 //! are no ghost records, no partitioned ordinal map, and no hash code
 //! finder (deprecated in Java).
 
-// The bodies of this module are `todo!()` until the write engine is built:
-// parameters and private fields are unused until then. This allowance goes
-// away when the bodies arrive.
-#![allow(
-    unused_variables,
-    dead_code,
-    clippy::needless_pass_by_value,
-    clippy::new_without_default
-)]
-
 mod blob;
 mod error;
 mod hash_key;

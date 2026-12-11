@@ -432,6 +432,7 @@ impl WriteState {
     /// [`Error::Mapping`] when the type's mapping is not valid, and the
     /// errors of [`add_type_with_shards`](WriteState::add_type_with_shards)
     /// when it conflicts with registered types.
+    #[allow(unused_variables, reason = "implemented with the typed layer")]
     pub fn register<T: HollowType>(&self) -> Result<(), Error> {
         todo!()
     }
@@ -531,6 +532,7 @@ impl WriteState {
     /// Empty mutations of this state's previous state, which
     /// [`apply_mutations`](WriteState::apply_mutations) applies: the
     /// changes of an incremental cycle, keyed by primary key.
+    #[allow(unused_variables, reason = "implemented with the incremental producer")]
     pub fn mutations(&self) -> Mutations {
         todo!()
     }
@@ -821,6 +823,7 @@ impl WriteState {
     /// [`Error::ForeignHandle`] for mutations of another state,
     /// [`Error::PriorState`] for a `prior` that does not hold the previous
     /// state, [`Error::CycleWritten`].
+    #[allow(unused_variables, reason = "implemented with the incremental producer")]
     pub fn apply_mutations(
         &mut self,
         mutations: Mutations,
@@ -832,6 +835,7 @@ impl WriteState {
     /// Whether a type of the previous state is a compaction candidate a
     /// cycle can make progress on (Java's `HollowCompactor.needsCompaction`);
     /// `prior` is the previous state's read state.
+    #[allow(unused_variables, reason = "implemented with compaction")]
     pub fn needs_compaction(&self, prior: &ReadState, config: &CompactionConfig) -> bool {
         todo!()
     }
@@ -851,6 +855,7 @@ impl WriteState {
     ///
     /// [`Error::PriorState`] when `prior` does not hold the previous state
     /// or records were added in this cycle, [`Error::CycleWritten`].
+    #[allow(unused_variables, reason = "implemented with compaction")]
     pub fn compact(&mut self, prior: &ReadState, config: &CompactionConfig) -> Result<bool, Error> {
         todo!()
     }
@@ -952,7 +957,6 @@ impl WriteState {
                 ts,
                 records,
                 plan,
-                from,
                 to,
                 kind,
                 hasher,

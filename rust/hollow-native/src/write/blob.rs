@@ -141,8 +141,6 @@ pub(super) struct TypeJob<'a> {
     pub(super) ts: &'a TypeState,
     pub(super) records: &'a Frozen,
     pub(super) plan: &'a Plan,
-    /// The populated ordinals of the snapshot, or of the delta's origin.
-    pub(super) from: &'a BitSet,
     /// The populated ordinals of the delta's destination.
     pub(super) to: &'a BitSet,
     pub(super) kind: BlobKind,

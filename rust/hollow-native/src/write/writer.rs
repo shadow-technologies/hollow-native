@@ -191,6 +191,7 @@ impl<'a> Writer<'a> {
     /// - [`Error::TooManyRecords`], [`Error::CycleWritten`].
     ///
     /// Records added before the failure stay added.
+    #[allow(unused_variables, reason = "implemented with the typed layer")]
     pub fn add<T: HollowType>(&mut self, value: &T) -> Result<Ordinal, Error> {
         todo!()
     }

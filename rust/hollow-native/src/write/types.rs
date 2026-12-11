@@ -180,11 +180,14 @@ impl TypeState {
 /// Segments of the table: slot `i` is in segment `log2(i + 1)`.
 const SEGMENTS: usize = 32;
 
+/// A segment of the table: slots set once.
+type Segment = Box<[OnceLock<Box<TypeState>>]>;
+
 /// The append-only table of a write state's types (see the module
 /// documentation).
 #[derive(Default)]
 pub(super) struct TypeTable {
-    segments: [OnceLock<Box<[OnceLock<Box<TypeState>>]>>; SEGMENTS],
+    segments: [OnceLock<Segment>; SEGMENTS],
 }
 
 fn locate(index: usize) -> (usize, usize) {
