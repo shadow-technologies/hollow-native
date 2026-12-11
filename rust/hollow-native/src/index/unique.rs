@@ -44,8 +44,8 @@ use crate::schema::FieldType;
 /// field paths, key conversions and nulls.
 ///
 /// ```
-/// use hollow_native::index::UniqueKeyIndex;
-/// use hollow_native::read::ReadState;
+/// use hollow_native::index::{Error, UniqueKeyIndex};
+/// use hollow_native::read::{KeyValue, ReadState};
 ///
 /// # let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/edge-dedup-snapshot-1.blob");
 /// let state = ReadState::read_snapshot(std::fs::File::open(path)?)?;
@@ -56,10 +56,17 @@ use crate::schema::FieldType;
 /// assert_eq!(movies.read_long(movie, 0), Some(3));
 /// assert_eq!(by_id.find(99i64), None);
 ///
-/// // A key path follows references, and `title` expands into the only
-/// // field of String: two movies are titled "same".
-/// let by_title = UniqueKeyIndex::new(&state, "Movie", ["title"])?;
-/// assert!(by_title.find("other").is_some());
+/// // `title` expands into the only field of String. Movie 4 has no title,
+/// // so the movies cannot be indexed by it, as in Java.
+/// assert!(matches!(
+///     UniqueKeyIndex::new(&state, "Movie", ["title"]),
+///     Err(Error::NullKeyField { ordinal: 3, .. })
+/// ));
+/// // `title!` stops at the reference: the key is the String's ordinal, and
+/// // -1 for none. Two movies share the title "same".
+/// let by_title = UniqueKeyIndex::new(&state, "Movie", ["title!"])?;
+/// assert!(by_title.find(KeyValue::Int(-1)).is_some());
+/// assert!(by_title.contains_duplicates());
 /// assert_eq!(by_title.duplicate_keys().map(|d| d.count).collect::<Vec<_>>(), [2]);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
