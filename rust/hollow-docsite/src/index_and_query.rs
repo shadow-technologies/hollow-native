@@ -49,27 +49,24 @@ fn lookups(
     indexes: &MovieIndexes,
 ) -> Result<(), Box<dyn Error>> {
     let bundle = consumer.current();
-    if let Some(title) = bundle.get(&indexes.by_id)?.find(6).and_then(|m| m.title()) {
+    let by_id = bundle.get(&indexes.by_id)?;
+    let by_title = bundle.get(&indexes.by_title)?;
+    let by_title_and_year = bundle.get(&indexes.by_title_and_year)?;
+    let by_actor_name = bundle.get(&indexes.by_actor_name)?;
+
+    if let Some(title) = by_id.find(6).and_then(|m| m.title()) {
         writeln!(out, "id 6: {title}")?;
     }
-    if let Some(id) = bundle
-        .get(&indexes.by_title)?
-        .find("John Wick")
-        .and_then(|m| m.id())
-    {
+    if let Some(id) = by_title.find("John Wick").and_then(|m| m.id()) {
         writeln!(out, "John Wick: id {id}")?;
     }
-    let by_title_and_year = bundle.get(&indexes.by_title_and_year)?;
     if let Some(id) = by_title_and_year
         .find(("The Matrix", 1999))
         .and_then(|m| m.id())
     {
         writeln!(out, "The Matrix (1999): id {id}")?;
     }
-    for movie in bundle
-        .get(&indexes.by_actor_name)?
-        .find_matches("Keanu Reeves")
-    {
+    for movie in by_actor_name.find_matches("Keanu Reeves") {
         if let Some(title) = movie.title() {
             writeln!(out, "Keanu Reeves starred in {title}")?;
         }

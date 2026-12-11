@@ -39,14 +39,24 @@
 //! - [`hollow_native::consumer::RefreshListener`]
 //! - [`hollow_native::consumer::VersionInfo`]
 //! - [`hollow_native::index`]
+//! - [`hollow_native::index::Error`]
+//! - [`hollow_native::index::HashIndex::new`]
+//! - [`hollow_native::index::HashIndex::with_select`]
+//! - [`hollow_native::index::UniqueKeyIndex::check_key`]
+//! - [`hollow_native::index::UniqueKeyIndex::new`]
+//! - [`hollow_native::index::UniqueKeyIndex::primary_key`]
 //! - [`hollow_native::model`]
 //! - [`hollow_native::model::Error`]
+//! - [`hollow_native::model::HashIndex`]
 //! - [`hollow_native::model::HollowType::read_owned`]
 //! - [`hollow_native::model::MapOf`]
+//! - [`hollow_native::model::MapRef`]
 //! - [`hollow_native::model::Model`]
 //! - [`hollow_native::model::PrimaryKeyIndex`]
 //! - [`hollow_native::model::PrimaryKeyIndex::find`]
 //! - [`hollow_native::model::SetOf`]
+//! - [`hollow_native::model::SetRef`]
+//! - [`hollow_native::model::UniqueIndex`]
 //! - [`hollow_native::model::View`]
 //! - [`hollow_native::producer`]
 //! - [`hollow_native::producer::Announcer`]
@@ -71,6 +81,9 @@
 //! - [`hollow_native::read::Column`]
 //! - [`hollow_native::read::FieldValue`]
 //! - [`hollow_native::read::HollowStr`]
+//! - [`hollow_native::read::Key`]
+//! - [`hollow_native::read::KeyValue`]
+//! - [`hollow_native::read::MapRecord::find`]
 //! - [`hollow_native::read::ObjectRecord`]
 //! - [`hollow_native::read::ObjectState`]
 //! - [`hollow_native::read::OrdinalSet`]
@@ -78,6 +91,7 @@
 //! - [`hollow_native::read::ReadState`]
 //! - [`hollow_native::read::ReadState::changes_since`]
 //! - [`hollow_native::read::ReadState::object_type`]
+//! - [`hollow_native::read::SetRecord::find`]
 //! - [`hollow_native::read::TypeFilter`]
 //! - [`hollow_native::schema`]
 //! - [`hollow_native::schema::Schema::parse`]
@@ -116,13 +130,20 @@ use hollow_native::consumer::MetricsCollector as _;
 use hollow_native::consumer::RefreshListener as _;
 use hollow_native::consumer::VersionInfo as _;
 use hollow_native::index as _;
+use hollow_native::index::Error as _;
+use hollow_native::index::HashIndex as _;
+use hollow_native::index::UniqueKeyIndex as _;
 use hollow_native::model as _;
 use hollow_native::model::Error as _;
+use hollow_native::model::HashIndex as _;
 use hollow_native::model::HollowType as _;
 use hollow_native::model::MapOf as _;
+use hollow_native::model::MapRef as _;
 use hollow_native::model::Model as _;
 use hollow_native::model::PrimaryKeyIndex as _;
 use hollow_native::model::SetOf as _;
+use hollow_native::model::SetRef as _;
+use hollow_native::model::UniqueIndex as _;
 use hollow_native::model::View as _;
 use hollow_native::producer as _;
 use hollow_native::producer::Announcer as _;
@@ -140,11 +161,15 @@ use hollow_native::read as _;
 use hollow_native::read::Column as _;
 use hollow_native::read::FieldValue as _;
 use hollow_native::read::HollowStr as _;
+use hollow_native::read::Key as _;
+use hollow_native::read::KeyValue as _;
+use hollow_native::read::MapRecord as _;
 use hollow_native::read::ObjectRecord as _;
 use hollow_native::read::ObjectState as _;
 use hollow_native::read::OrdinalSet as _;
 use hollow_native::read::ReadOptions as _;
 use hollow_native::read::ReadState as _;
+use hollow_native::read::SetRecord as _;
 use hollow_native::read::TypeFilter as _;
 use hollow_native::schema as _;
 use hollow_native::schema::Schema as _;
