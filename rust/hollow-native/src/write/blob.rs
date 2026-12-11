@@ -491,28 +491,34 @@ struct Queue {
     /// An encoder panicked: the writer stops waiting, and the panic is
     /// resumed.
     panicked: bool,
+    /// Buffers written and emptied, for the encoders to reuse (at most one
+    /// per thread): allocating each shard's buffer afresh made the kernel
+    /// map and zero its pages again for every shard.
+    spare: Vec<Vec<u8>>,
 }
 
-/// Encodes `jobs` with `encode` on up to `threads` threads and hands each
-/// output to `emit` in job order, on the calling thread, as soon as its
-/// turn comes, so that an output is freed once written and the encoders
-/// run ahead by a bounded amount ([`LOOK_AHEAD_PER_THREAD`],
-/// [`LOOK_AHEAD_BYTES`]): what is held at once is the shards in flight,
-/// not the blob. The job the writer waits for can always be taken, so the
-/// bound never stalls it. Returns the first error of `emit`; an encoder's
-/// panic is resumed.
+/// Encodes `jobs` with `encode` (into an empty buffer) on up to `threads`
+/// threads and hands each output to `emit` in job order, on the calling
+/// thread, as soon as its turn comes, so that an output's buffer is reused
+/// once written and the encoders run ahead by a bounded amount
+/// ([`LOOK_AHEAD_PER_THREAD`], [`LOOK_AHEAD_BYTES`]): what is held at once
+/// is the shards in flight, not the blob. The job the writer waits for can
+/// always be taken, so the bound never stalls it. Returns the first error
+/// of `emit`; an encoder's panic is resumed.
 fn stream<J: Sync, E>(
     jobs: &[J],
     threads: usize,
-    encode: impl Fn(&J) -> Vec<u8> + Sync,
-    mut emit: impl FnMut(usize, Vec<u8>) -> Result<(), E>,
+    encode: impl Fn(&J, &mut Vec<u8>) + Sync,
+    mut emit: impl FnMut(usize, &[u8]) -> Result<(), E>,
 ) -> Result<(), E> {
     let threads = threads.min(jobs.len());
     if threads <= 1 {
-        return jobs
-            .iter()
-            .enumerate()
-            .try_for_each(|(i, job)| emit(i, encode(job)));
+        let mut bytes = Vec::new();
+        return jobs.iter().enumerate().try_for_each(|(i, job)| {
+            bytes.clear();
+            encode(job, &mut bytes);
+            emit(i, &bytes)
+        });
     }
     let max_ahead = threads * LOOK_AHEAD_PER_THREAD;
     let queue = Mutex::new(Queue {
@@ -522,12 +528,13 @@ fn stream<J: Sync, E>(
         written: 0,
         stop: false,
         panicked: false,
+        spare: Vec::new(),
     });
     let changed = Condvar::new();
     let lock = || queue.lock().unwrap_or_else(PoisonError::into_inner);
     let wait = |q| changed.wait(q).unwrap_or_else(PoisonError::into_inner);
     let encoder = || loop {
-        let i = {
+        let (i, mut bytes) = {
             let mut q = lock();
             loop {
                 if q.stop || q.next >= jobs.len() {
@@ -540,10 +547,11 @@ fn stream<J: Sync, E>(
                 q = wait(q);
             }
             q.next += 1;
-            q.next - 1
+            (q.next - 1, q.spare.pop().unwrap_or_default())
         };
-        let bytes = match panic::catch_unwind(AssertUnwindSafe(|| encode(&jobs[i]))) {
-            Ok(bytes) => bytes,
+        let encoded = panic::catch_unwind(AssertUnwindSafe(|| encode(&jobs[i], &mut bytes)));
+        match encoded {
+            Ok(()) => {}
             Err(payload) => {
                 let mut q = lock();
                 q.stop = true;
@@ -577,12 +585,17 @@ fn stream<J: Sync, E>(
                     q = wait(q);
                 }
             };
-            let Some(bytes) = bytes else { break };
-            if let Err(err) = emit(i, bytes) {
+            let Some(mut bytes) = bytes else { break };
+            if let Err(err) = emit(i, &bytes) {
                 lock().stop = true;
                 changed.notify_all();
                 result = Err(err);
                 break;
+            }
+            bytes.clear();
+            let mut q = lock();
+            if q.spare.len() < threads {
+                q.spare.push(bytes);
             }
         }
         for worker in workers {
@@ -613,11 +626,7 @@ pub(super) fn write_blob<W: Write>(
     header.encode(&mut out)?;
     out.write_vint(count(jobs.len()))?;
     let mut prefix = Vec::new();
-    let encode = |s: &Shard<'_, '_>| {
-        let mut bytes = Vec::new();
-        s.job.shard(s.shard, &mut bytes);
-        bytes
-    };
+    let encode = |s: &Shard<'_, '_>, bytes: &mut Vec<u8>| s.job.shard(s.shard, bytes);
     stream(&shards, threads, encode, |i, bytes| -> io::Result<()> {
         let Shard { job, shard } = shards[i];
         if shard == 0 {
@@ -626,7 +635,7 @@ pub(super) fn write_blob<W: Write>(
             job.prefix(&mut prefix);
             out.write_bytes(&prefix)?;
         }
-        out.write_bytes(&bytes)?;
+        out.write_bytes(bytes)?;
         if shard + 1 == job.plan.num_shards && job.kind == BlobKind::Snapshot {
             let words = job.to.words();
             let n = words.iter().rposition(|&w| w != 0).map_or(0, |i| i + 1);
@@ -698,7 +707,8 @@ mod tests {
         let jobs: Vec<usize> = (0..50).collect();
         let collect = |threads: usize| {
             let mut out = Vec::new();
-            stream(&jobs, threads, |&j| vec![j as u8; j], |i, bytes| {
+            let encode = |&j: &usize, out: &mut Vec<u8>| out.extend(vec![j as u8; j]);
+            stream(&jobs, threads, encode, |i, bytes| {
                 assert_eq!(bytes, vec![i as u8; i]);
                 out.push(i);
                 Ok::<(), ()>(())
@@ -716,10 +726,10 @@ mod tests {
         stream(
             &jobs,
             threads,
-            |&j| {
+            |&j, out| {
                 let now = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
                 most.fetch_max(now, Ordering::SeqCst);
-                vec![j as u8]
+                out.push(j as u8);
             },
             |_, _| {
                 in_flight.fetch_sub(1, Ordering::SeqCst);
@@ -735,9 +745,9 @@ mod tests {
         let result = stream(
             &jobs,
             4,
-            |&j| {
+            |&j, out| {
                 encoded.fetch_add(1, Ordering::SeqCst);
-                vec![j as u8]
+                out.push(j as u8);
             },
             |i, _| if i == 5 { Err(i) } else { Ok(()) },
         );
@@ -754,9 +764,9 @@ mod tests {
             stream(
                 &jobs,
                 4,
-                |&j| {
+                |&j, out| {
                     assert!(j != 7, "job 7 fails");
-                    vec![j as u8]
+                    out.push(j as u8);
                 },
                 |_, _| Ok::<(), ()>(()),
             )
