@@ -337,11 +337,18 @@ impl BlobRetriever for FilesystemRetriever {
 
     /// Opens the blob in the directory. A blob missing from it is opened
     /// from the fallback, and the reader returned saves what it reads into
-    /// the directory: under a temporary name, renamed to the blob's once
-    /// the fallback's stream has been read to its end. A blob read only
-    /// part way (a failed or cancelled refresh) leaves nothing behind, and
-    /// a failure to save it does not fail the read: the blob is retrieved
-    /// again next time.
+    /// the directory: under a temporary name, synced and renamed to the
+    /// blob's once the fallback's stream has been read to its end. A blob
+    /// read only part way (a failed or cancelled refresh) leaves nothing
+    /// behind, and a failure to save it does not fail the read: the blob is
+    /// retrieved again next time.
+    ///
+    /// So a file under a blob's name is always a complete copy of what the
+    /// fallback's stream returned: a crash while saving leaves at most a
+    /// temporary file (`.<blob>.*.tmp`, never read as a blob), and the
+    /// blob is retrieved again. The fallback's stream must therefore fail,
+    /// rather than end, when it cannot deliver the whole blob: its end is
+    /// taken as the blob's.
     fn open(&self, blob: &Blob) -> io::Result<Box<dyn Read + Send>> {
         let path = blob.local_path(&self.root);
         match File::open(&path) {
@@ -421,11 +428,21 @@ impl Read for SavingReader {
             }
         };
         if n == 0 {
-            // The end of the blob: publish the copy under the blob's name.
+            // The end of the blob: the copy, synced, takes the blob's name,
+            // so that a file under a blob's name is always complete, after
+            // a crash too.
             if let Some((file, tmp)) = self.cache.take() {
+                let saved = file.sync_all().and_then(|()| fs::rename(&tmp, &self.path));
                 drop(file);
-                if fs::rename(&tmp, &self.path).is_err() {
-                    let _ = fs::remove_file(tmp);
+                match saved {
+                    Ok(()) => {
+                        if let Some(dir) = self.path.parent() {
+                            let _ = crate::blob::sync_dir(dir);
+                        }
+                    }
+                    Err(_) => {
+                        let _ = fs::remove_file(tmp);
+                    }
                 }
             }
         } else if let Some((file, _)) = &mut self.cache {

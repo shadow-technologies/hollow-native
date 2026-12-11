@@ -271,3 +271,10 @@ Defects found by an independent review of the library:
   map produces them) with `Error::PriorState`: the write state allocated
   gigabytes for it, and a record added again at such an ordinal vanished
   from the next version.
+- Durability: `blob::write_announcement` writes a temporary file of a
+  unique name and syncs it before renaming it (two announcers raced on one
+  fixed name, and a crash could leave an empty announcement), then syncs
+  the directory; `FilesystemPublisher` syncs a hard-linked blob and the
+  directory; `FilesystemRetriever`'s cache syncs a blob saved from its
+  fallback before giving it the blob's name, so a file under a blob's
+  name is always complete.

@@ -31,6 +31,7 @@ use std::fmt;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 mod error;
 mod header;
@@ -277,9 +278,19 @@ pub fn read_announcement(dir: &Path) -> io::Result<Option<i64>> {
 
 /// Announces `version` in the directory `dir`, which must exist, as Java's
 /// `HollowFilesystemAnnouncer` does: the decimal version is written to a
-/// temporary file which is then renamed over [`ANNOUNCEMENT_FILE`], so that
-/// a reader sees the previous announcement or the new one, never part of a
-/// file.
+/// temporary file of a name no other call uses, synced, and renamed over
+/// [`ANNOUNCEMENT_FILE`], so that a reader sees the previous announcement
+/// or the new one, never part of a file, and announcers racing on one
+/// directory each replace it whole. The directory is then synced (where
+/// the platform syncs directories), so that the announcement survives a
+/// crash.
+///
+/// A crash before the rename leaves the previous announcement (and,
+/// possibly, a temporary file named `.announced.version.*.tmp`); after it,
+/// the new announcement, complete, or, if the crash came before the
+/// directory reached the disk, the previous one. Announce only blobs that
+/// are durable themselves:
+/// [`FilesystemPublisher`](crate::producer::FilesystemPublisher)'s are.
 ///
 /// ```
 /// use hollow_native::blob::{read_announcement, write_announcement};
@@ -293,10 +304,44 @@ pub fn read_announcement(dir: &Path) -> io::Result<Option<i64>> {
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub fn write_announcement(dir: &Path, version: i64) -> io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let path = dir.join(ANNOUNCEMENT_FILE);
-    let tmp = dir.join(format!("{ANNOUNCEMENT_FILE}.tmp"));
-    fs::write(&tmp, version.to_string())?;
-    fs::rename(&tmp, &path)
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let tmp = dir.join(format!(
+        ".{ANNOUNCEMENT_FILE}.{}.{n}.tmp",
+        std::process::id()
+    ));
+    let result = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut file| {
+            file.write_all(version.to_string().as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&tmp, &path));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result?;
+    // The announcement is visible: a failure to make it durable is not a
+    // failure to announce.
+    let _ = sync_dir(dir);
+    Ok(())
+}
+
+/// Syncs the directory `dir`, so that the names renamed into it survive a
+/// crash. Directories are synced on Unix; elsewhere this does nothing.
+pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        fs::File::open(dir)?.sync_all()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        Ok(())
+    }
 }
 
 /// Compresses the blobs a producer publishes and decompresses them for a
@@ -457,6 +502,38 @@ impl CompressWriter for Uncompressed<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Announcers racing on one directory (two producers, or a producer
+    /// and a tool) each replace the announcement whole: every write
+    /// succeeds and the file always holds one of the versions. With one
+    /// fixed temporary name, one announcer's rename took the other's
+    /// half-written file, and the other's rename failed.
+    #[test]
+    fn racing_announcers_each_replace_the_announcement_whole() {
+        let dir = std::env::temp_dir().join(format!("hollow-announce-race-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let versions = |t: i64| (0..200).map(move |i| 1_000_000_000_000 * (t + 1) + i);
+        std::thread::scope(|s| {
+            for t in 0..4 {
+                let dir = &dir;
+                s.spawn(move || {
+                    for v in versions(t) {
+                        write_announcement(dir, v).unwrap();
+                        let read = read_announcement(dir).unwrap().unwrap();
+                        assert!((0..4).any(|t| versions(t).any(|v| v == read)), "{read}");
+                    }
+                });
+            }
+        });
+        // Nothing but the announcement is left behind.
+        let names: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, [ANNOUNCEMENT_FILE]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn no_compression_passes_data_through() {

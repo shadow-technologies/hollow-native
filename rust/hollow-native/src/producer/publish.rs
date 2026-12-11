@@ -237,10 +237,17 @@ fn write_atomically(
     result
 }
 
+/// Syncs the directory a blob was renamed into: a blob is announced after
+/// it is published, and must survive a crash that the announcement does.
+fn sync_published(dir: &Path) -> io::Result<()> {
+    crate::blob::sync_dir(dir)
+}
+
 /// Publishes blobs into a directory, in Hollow's filesystem layout: Java's
-/// `HollowFilesystemPublisher`. A blob is written under a temporary name
-/// and renamed into place, so that a reader never sees part of one; a blob
-/// staged in a file on the same filesystem is hard-linked rather than
+/// `HollowFilesystemPublisher`. A blob is written under a temporary name,
+/// synced and renamed into place, and the directory is synced, so that a
+/// reader never sees part of one and a published blob survives a crash; a
+/// blob staged in a file on the same filesystem is hard-linked rather than
 /// copied. It withdraws a failed cycle's blobs by deleting them.
 ///
 /// Consumers read the directory with a
@@ -272,16 +279,24 @@ impl Publisher for FilesystemPublisher {
         if let Some(staged) = blob.path() {
             let tmp = self.dir.join(unique_name(&format!(".{}.tmp", blob.blob())));
             if fs::hard_link(staged, &tmp).is_ok() {
-                return fs::rename(&tmp, &path).inspect_err(|_| {
+                // The staged file's data, now the blob's, is synced before
+                // the blob gets its name.
+                let linked = fs::File::open(&tmp)
+                    .and_then(|file| file.sync_all())
+                    .and_then(|()| fs::rename(&tmp, &path));
+                if linked.is_err() {
                     let _ = fs::remove_file(&tmp);
-                });
+                }
+                linked?;
+                return sync_published(&self.dir);
             }
         }
         write_atomically(&path, |file| {
             let mut out = io::BufWriter::with_capacity(1 << 16, file);
             io::copy(&mut blob.open()?, &mut out)?;
             out.flush()
-        })
+        })?;
+        sync_published(&self.dir)
     }
 
     fn withdraw(&self, blob: &Blob) -> io::Result<()> {
