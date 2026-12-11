@@ -4,7 +4,7 @@
 //! object mapper and read through zero-copy typed handles.
 //!
 //! `#[derive(Hollow)]` (the `derive` feature, which re-exports the macro of
-//! the crate `hollow-native-derive` as [`crate::Hollow`]) on a struct or a
+//! the crate `hollow-native-derive` as `hollow_native::Hollow`) on a struct or a
 //! fieldless enum implements the traits of this module, and that single
 //! implementation gives three things:
 //!

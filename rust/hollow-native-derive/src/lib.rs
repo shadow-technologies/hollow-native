@@ -146,7 +146,7 @@ mod item;
 mod tests;
 
 /// Derives the Hollow mapping of a struct with named fields or a fieldless
-/// enum: see the [crate](crate) documentation for the options and what is
+/// enum: see the [crate] documentation for the options and what is
 /// generated, and `hollow_native::model` for the mapping.
 #[proc_macro_derive(Hollow, attributes(hollow))]
 pub fn derive_hollow(input: TokenStream) -> TokenStream {
