@@ -42,6 +42,8 @@ pub mod quickstart;
 #[cfg(test)]
 mod model_data;
 #[cfg(test)]
+mod produce;
+#[cfg(test)]
 mod testing;
 #[cfg(test)]
 mod walkthrough;
