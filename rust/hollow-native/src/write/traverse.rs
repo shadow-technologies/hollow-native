@@ -9,6 +9,8 @@
 //! [`remove_referenced_outside_closure`]); compaction rewrites every record
 //! that refers to a moved one ([`add_referencing_outside_closure`]).
 
+use std::collections::HashMap;
+
 use crate::packed::bitset::BitSet;
 use crate::read::{self, ReadState};
 use crate::schema::Schema;
@@ -36,12 +38,16 @@ pub(super) trait Graph {
 
 /// Resolves each type's reference slots to type indexes.
 fn resolve_slots<'s>(schemas: impl Iterator<Item = &'s Schema> + Clone) -> Vec<Vec<Option<usize>>> {
-    let names: Vec<&str> = schemas.clone().map(Schema::name).collect();
+    let names: HashMap<&str, usize> = schemas
+        .clone()
+        .enumerate()
+        .map(|(i, s)| (s.name(), i))
+        .collect();
     schemas
         .map(|s| {
             reference_slots(s)
                 .into_iter()
-                .map(|target| names.iter().position(|n| *n == target))
+                .map(|target| names.get(target).copied())
                 .collect()
         })
         .collect()
@@ -51,17 +57,27 @@ fn resolve_slots<'s>(schemas: impl Iterator<Item = &'s Schema> + Clone) -> Vec<V
 pub(super) struct WriteGraph<'a> {
     pub(super) types: Vec<(&'a TypeState, RecordsView<'a>)>,
     slots: Vec<Vec<Option<usize>>>,
+    by_name: HashMap<&'a str, usize>,
 }
 
 impl<'a> WriteGraph<'a> {
     pub(super) fn new(types: Vec<(&'a TypeState, RecordsView<'a>)>) -> WriteGraph<'a> {
         let slots = resolve_slots(types.iter().map(|(t, _)| &t.info.schema));
-        WriteGraph { types, slots }
+        let by_name = types
+            .iter()
+            .enumerate()
+            .map(|(i, (t, _))| (t.name(), i))
+            .collect();
+        WriteGraph {
+            types,
+            slots,
+            by_name,
+        }
     }
 
     /// The index of the type named `name`.
     pub(super) fn index(&self, name: &str) -> Option<usize> {
-        self.types.iter().position(|(t, _)| t.name() == name)
+        self.by_name.get(name).copied()
     }
 }
 
@@ -180,18 +196,33 @@ pub(super) fn dependency_order(g: &impl Graph) -> Vec<usize> {
     by_name.sort_by(|&a, &b| g.name(a).cmp(g.name(b)));
     let mut visited = vec![false; g.len()];
     let mut out = Vec::with_capacity(g.len());
-    fn visit(g: &impl Graph, t: usize, visited: &mut [bool], out: &mut Vec<usize>) {
-        if visited[t] {
-            return;
+    // A depth-first walk with an explicit stack of (type, next slot): the
+    // types may come from a blob, and a chain of them as long as it may
+    // declare must not grow the call stack.
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+    for root in by_name {
+        if visited[root] {
+            continue;
         }
-        visited[t] = true;
-        for dep in g.slots(t).iter().flatten() {
-            visit(g, *dep, visited, out);
+        visited[root] = true;
+        stack.push((root, 0));
+        while let Some((t, next)) = stack.last_mut() {
+            match g.slots(*t).get(*next) {
+                Some(dep) => {
+                    *next += 1;
+                    if let Some(dep) = *dep {
+                        if !visited[dep] {
+                            visited[dep] = true;
+                            stack.push((dep, 0));
+                        }
+                    }
+                }
+                None => {
+                    out.push(*t);
+                    stack.pop();
+                }
+            }
         }
-        out.push(t);
-    }
-    for t in by_name {
-        visit(g, t, &mut visited, &mut out);
     }
     out
 }
@@ -284,5 +315,61 @@ pub(super) fn add_referencing_outside_closure(g: &impl Graph, sets: &mut [BitSet
         for ordinal in add {
             sets[t].set(ordinal as usize);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A chain of types: `T{i}` refers to `T{i+1}`, and the last one to
+    /// the first, so that every type is a root of the walk in name order.
+    struct Chain(Vec<(String, Vec<Option<usize>>)>);
+
+    impl Chain {
+        fn new(n: usize) -> Chain {
+            Chain(
+                (0..n)
+                    .map(|i| (format!("T{i:06}"), vec![Some((i + 1) % n)]))
+                    .collect(),
+            )
+        }
+    }
+
+    impl Graph for Chain {
+        fn len(&self) -> usize {
+            self.0.len()
+        }
+        fn name(&self, t: usize) -> &str {
+            &self.0[t].0
+        }
+        fn slots(&self, t: usize) -> &[Option<usize>] {
+            &self.0[t].1
+        }
+        fn populated(&self, _: usize) -> Vec<u32> {
+            Vec::new()
+        }
+        fn for_each_ref(&self, _: usize, _: u32, _: &mut dyn FnMut(usize, u32)) {}
+    }
+
+    #[test]
+    fn dependencies_come_first_and_cycles_are_broken() {
+        // T0 -> T1 -> T2 -> T0: the walk starts at T0, breaks the cycle
+        // there, and puts each type after the one it references.
+        assert_eq!(dependency_order(&Chain::new(3)), [2, 1, 0]);
+    }
+
+    /// The types come from a blob: a chain as long as one may declare is
+    /// walked without recursion, on a small stack.
+    #[test]
+    fn long_chains_are_ordered_on_a_small_stack() {
+        const N: usize = 100_000;
+        let order = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(|| dependency_order(&Chain::new(N)))
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(order, (0..N).rev().collect::<Vec<_>>());
     }
 }

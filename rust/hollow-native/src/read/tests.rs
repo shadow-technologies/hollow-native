@@ -675,3 +675,40 @@ fn a_populated_ordinal_needs_a_record_in_its_shard() {
         other => panic!("{other:?}"),
     }
 }
+
+/// A snapshot may declare a chain of single-field primary keys as long as
+/// it likes; binding a hash key that expands through all of them is
+/// iterative (it recursed once per key: 100,000 types overflowed the
+/// stack, aborting the process). The deep input loads on a small stack.
+#[test]
+fn hash_keys_through_long_key_chains_bind_on_a_small_stack() {
+    const N: usize = 100_001;
+    let mut write = crate::write::WriteState::new();
+    for i in 0..=N {
+        let text = if i < N {
+            format!("T{i} @PrimaryKey(r) {{ T{} r; int x; }}", i + 1)
+        } else {
+            format!("T{i} @PrimaryKey(v) {{ int v; int x; }}")
+        };
+        write.add_type(Schema::parse(&text).unwrap()).unwrap();
+    }
+    write
+        .add_type(Schema::parse("S Set<T0> @HashKey(r);").unwrap())
+        .unwrap();
+    let mut blob = Vec::new();
+    write.write_snapshot(&mut blob).unwrap();
+    let key_types = std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            let state = ReadState::read_snapshot(&blob[..]).unwrap();
+            state
+                .set_type("S")
+                .unwrap()
+                .hash_key_types()
+                .map(<[FieldType]>::to_vec)
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(key_types, Some(vec![FieldType::Int]));
+}

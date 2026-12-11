@@ -224,15 +224,8 @@ impl TypeFilter {
         };
         for rule in std::iter::once(&keep_all).chain(&self.rules) {
             for schema in schemas {
-                let mut visited = HashSet::new();
                 let action = rule.apply(schema.name(), None);
-                resolved.visit(
-                    Matcher::Rule(rule),
-                    action,
-                    schema.name(),
-                    &by_name,
-                    &mut visited,
-                );
+                resolved.visit(Matcher::Rule(rule), action, schema.name(), &by_name);
             }
         }
         Some(resolved)
@@ -289,65 +282,68 @@ impl Resolved {
 
     /// Applies `action` (the matcher's action on the type, if any) to the
     /// type named `type_name` and its fields, and follows the references of
-    /// a recursive action.
+    /// a recursive action, through a worklist: the schemas come from a blob,
+    /// and a chain of references as long as it may declare must not grow
+    /// the stack.
+    ///
+    /// Below a recursive action everything reached gets that same action,
+    /// so the order in which types are visited does not change the result.
     fn visit<'s>(
         &mut self,
         matcher: Matcher<'_>,
         action: Option<Action>,
         type_name: &'s str,
         by_name: &HashMap<&str, &'s Schema>,
-        visited: &mut HashSet<(&'s str, Option<Action>)>,
     ) {
-        if !visited.insert((type_name, action)) {
-            return;
-        }
-        if let Some(action) = action {
-            self.types.insert(type_name.to_owned(), action);
-        }
-        let Some(&schema) = by_name.get(type_name) else {
-            return;
-        };
-        let recursive = action.filter(|a| a.recursive());
-        let mut descend = |this: &mut Resolved, target: &'s str, action: Action| {
-            this.visit(
-                Matcher::Recursive(action),
-                Some(action),
-                target,
-                by_name,
-                visited,
-            );
-        };
-        match schema {
-            Schema::Object(object) => {
-                for field in object.fields() {
-                    let field_action = matcher.apply(type_name, field.name());
-                    if let Some(a) = field_action {
-                        self.fields
-                            .entry(type_name.to_owned())
-                            .or_default()
-                            .insert(field.name().to_owned(), a);
+        let mut visited: HashSet<(&'s str, Option<Action>)> = HashSet::new();
+        let mut pending = vec![(matcher, action, type_name)];
+        while let Some((matcher, action, type_name)) = pending.pop() {
+            if !visited.insert((type_name, action)) {
+                continue;
+            }
+            if let Some(action) = action {
+                self.types.insert(type_name.to_owned(), action);
+            }
+            let Some(&schema) = by_name.get(type_name) else {
+                continue;
+            };
+            let recursive = action.filter(|a| a.recursive());
+            let mut descend = |target: &'s str, action: Action| {
+                pending.push((Matcher::Recursive(action), Some(action), target))
+            };
+            match schema {
+                Schema::Object(object) => {
+                    for field in object.fields() {
+                        let field_action = matcher.apply(type_name, field.name());
+                        if let Some(a) = field_action {
+                            self.fields
+                                .entry(type_name.to_owned())
+                                .or_default()
+                                .insert(field.name().to_owned(), a);
+                        }
+                        let below = field_action.filter(|a| a.recursive()).or(recursive);
+                        if let (Some(below), FieldType::Reference(target)) =
+                            (below, field.field_type())
+                        {
+                            descend(target, below);
+                        }
                     }
-                    let below = field_action.filter(|a| a.recursive()).or(recursive);
-                    if let (Some(below), FieldType::Reference(target)) = (below, field.field_type())
-                    {
-                        descend(self, target, below);
+                }
+                Schema::List(list) => {
+                    if let Some(a) = recursive {
+                        descend(list.element_type(), a);
                     }
                 }
-            }
-            Schema::List(list) => {
-                if let Some(a) = recursive {
-                    descend(self, list.element_type(), a);
+                Schema::Set(set) => {
+                    if let Some(a) = recursive {
+                        descend(set.element_type(), a);
+                    }
                 }
-            }
-            Schema::Set(set) => {
-                if let Some(a) = recursive {
-                    descend(self, set.element_type(), a);
-                }
-            }
-            Schema::Map(map) => {
-                if let Some(a) = recursive {
-                    descend(self, map.key_type(), a);
-                    descend(self, map.value_type(), a);
+                Schema::Map(map) => {
+                    if let Some(a) = recursive {
+                        descend(map.key_type(), a);
+                        descend(map.value_type(), a);
+                    }
                 }
             }
         }
@@ -467,6 +463,38 @@ mod tests {
             ),
             ["String(value)", "MapOfStringToAward", "Award(year)"]
         );
+    }
+
+    /// A chain of references as long as a hostile header may declare is
+    /// followed without recursion: on a small stack.
+    #[test]
+    fn long_reference_chains_resolve_on_a_small_stack() {
+        const N: usize = 100_000;
+        let schemas: Vec<Schema> = (0..N)
+            .map(|i| {
+                let field = schema::Field::new("r", FieldType::Reference(format!("T{}", i + 1)));
+                schema::ObjectSchema::new(format!("T{i}"), vec![field], &[])
+                    .unwrap()
+                    .into()
+            })
+            .collect();
+        let kept = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                let resolved = TypeFilter::new()
+                    .exclude_all()
+                    .include_recursive("T0")
+                    .resolve(&schemas)
+                    .unwrap();
+                schemas
+                    .iter()
+                    .filter(|s| resolved.includes_type(s.name()))
+                    .count()
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(kept, N);
     }
 
     /// Excluding a field of a type a type-level rule includes does nothing
