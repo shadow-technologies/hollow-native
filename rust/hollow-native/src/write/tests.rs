@@ -844,7 +844,6 @@ fn errors_name_what_is_wrong() {
     let mut rec = w.object(&t);
     assert!(rec.set_int(9, 1).set_str(0, "x").add().is_err());
     assert_eq!(rec.set_int(0, 1).add().unwrap(), 0);
-    drop(rec);
     let other_state = state_with("T { int v; string s; }");
     let foreign = other_state.object_type("T").unwrap();
     assert!(matches!(
