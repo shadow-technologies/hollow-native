@@ -267,6 +267,13 @@ impl<'a> Writer<'a> {
     /// maps are added in a deterministic order (see [`crate::model`]), so
     /// that the same values give the same blobs.
     ///
+    /// `T` is mapped as [`Model::new`](crate::model::Model::new) maps it,
+    /// with its default name and options: a root a reader describes with
+    /// [`Model::with_options`](crate::model::Model::with_options) (a
+    /// `Vec<Actor>` named `CastList`) is written by making it a field of a
+    /// struct, whose field options name it, or through the low-level
+    /// writer ([`add_list`](Writer::add_list), ...).
+    ///
     /// # Errors
     ///
     /// - [`Error::Mapping`] when `T`'s mapping is not valid, and

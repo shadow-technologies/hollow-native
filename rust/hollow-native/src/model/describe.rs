@@ -697,11 +697,20 @@ impl Describe<'_> {
     ///
     /// # Errors
     ///
-    /// [`Error::NameConflict`] when the name is taken by another schema, and
+    /// [`Error::NameConflict`] when the name is taken by another schema,
     /// [`Error::InvalidOption`] for collection options on the referencing
-    /// field.
+    /// field, and for a [`FieldType::Reference`]: a reference names a type
+    /// the model must describe too, which an object type's
+    /// [`ObjectDescribe::field`] does.
     pub fn one_field(&mut self, field: &str, field_type: FieldType) -> Result<(), Error> {
         self.check_not_collection()?;
+        if matches!(field_type, FieldType::Reference(_)) {
+            return Err(Error::InvalidOption {
+                type_name: self.type_name().to_owned(),
+                field: field.to_owned(),
+                reason: "one_field describes a value stored in the record; describe a reference with Describe::object and ObjectDescribe::field, which describe the referenced type too",
+            });
+        }
         let name = self.type_name().to_owned();
         let schema = ObjectSchema::new(
             name,

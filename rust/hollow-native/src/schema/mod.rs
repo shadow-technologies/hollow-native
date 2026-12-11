@@ -226,7 +226,9 @@ impl Field {
 /// The schema of a Hollow type, of any kind.
 ///
 /// Its [`Display`](fmt::Display) implementation writes it in the schema
-/// language, exactly as Java's `HollowSchema.toString` does.
+/// language, exactly as Java's `HollowSchema.toString` does: names are
+/// written as they are, so a schema whose names hold spaces or punctuation
+/// does not parse back ([`parse_all`]), as Java's does not.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Schema {
     /// An object type.

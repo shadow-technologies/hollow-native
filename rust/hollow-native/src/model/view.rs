@@ -65,6 +65,13 @@ impl<T: HollowType> Model<T> {
     /// for a `Vec<Actor>` the schemas name `CastList`), or a collection with
     /// a declared hash key.
     ///
+    /// Such a model reads (it binds and hands out records of the type the
+    /// options name); the write side maps a root with its default name and
+    /// options ([`Writer::add`](crate::write::Writer::add),
+    /// [`WriteState::register`](crate::write::WriteState::register)). A
+    /// root that needs options is written as a field of a struct, whose
+    /// field options are these, or through the low-level writer.
+    ///
     /// # Errors
     ///
     /// As [`new`](Model::new).

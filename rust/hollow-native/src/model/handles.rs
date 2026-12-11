@@ -10,6 +10,15 @@
 //! costs (Java's generated `HollowList`, `HollowSet` and `HollowMap` are
 //! lazy the same way), and iterating a type's collections locates each
 //! once. A handle of an ordinal that holds no record reads as empty.
+//!
+//! An element (key, value) is read as its type's value at the ordinal the
+//! collection stores. An ordinal that holds no record (a dangling element,
+//! which no producer writes, but a corrupt or filtered state may hold) is
+//! skipped by the iterators and `None` from [`ListRef::get`] for a
+//! one-field type (`String`, the boxed scalars); for a struct or a
+//! collection, whose handles keep their ordinal however the state reads,
+//! it is a handle that reads as absent (getters `None`, collections empty),
+//! as Java's generated API reads one.
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -25,12 +34,18 @@ enum At<R> {
     Ordinal(Ordinal),
 }
 
-/// Reads the element record at `ordinal` into an owned value.
-fn read_element<T: HollowType>(view: &T::TypeView, ordinal: Ordinal) -> Result<T, super::Error> {
+/// Reads the element record at `ordinal` into an owned value; the type is
+/// named `type_name` in the state (the model's name for it, which a field
+/// option may make another than `T`'s default).
+fn read_element<T: HollowType>(
+    view: &T::TypeView,
+    ordinal: Ordinal,
+    type_name: impl FnOnce() -> String,
+) -> Result<T, super::Error> {
     match T::get(view, ordinal) {
         Some(value) => T::read_owned(value),
         None => Err(super::Error::MissingRecord {
-            type_name: T::type_name().into_owned(),
+            type_name: type_name(),
             ordinal,
         }),
     }
@@ -122,7 +137,7 @@ impl<'a, T: HollowType> ListRef<'a, T> {
     pub fn read_owned(self) -> Result<Vec<T>, super::Error> {
         let element = self.view.element();
         maybe(self.record().map(|r| r.iter()))
-            .map(|ordinal| read_element::<T>(element, ordinal))
+            .map(|ordinal| read_element::<T>(element, ordinal, || self.view.element_type()))
             .collect()
     }
 }
@@ -227,7 +242,7 @@ impl<'a, T: HollowType> SetRef<'a, T> {
     pub fn read_owned(self) -> Result<Vec<T>, super::Error> {
         let element = self.view.element();
         maybe(self.record().map(|r| r.iter()))
-            .map(|ordinal| read_element::<T>(element, ordinal))
+            .map(|ordinal| read_element::<T>(element, ordinal, || self.view.element_type()))
             .collect()
     }
 }
@@ -338,8 +353,8 @@ impl<'a, K: HollowType, V: HollowType> MapRef<'a, K, V> {
         maybe(self.record().map(|r| r.iter()))
             .map(|(k, v)| {
                 Ok((
-                    read_element::<K>(self.view.key(), k)?,
-                    read_element::<V>(self.view.value(), v)?,
+                    read_element::<K>(self.view.key(), k, || self.view.key_type())?,
+                    read_element::<V>(self.view.value(), v, || self.view.value_type())?,
                 ))
             })
             .collect()

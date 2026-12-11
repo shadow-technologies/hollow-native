@@ -1632,3 +1632,87 @@ fn collections_of_other_element_types_read_as_absent() {
     let (cast, crew, roles) = ids(&write("Person", "Person", "Person"));
     assert_eq!((cast, crew, roles), (vec![], vec![], vec![]));
 }
+
+/// A hand-written type whose single field is a reference is refused by
+/// `Describe::one_field`, which cannot describe the referenced type.
+#[test]
+fn one_field_refuses_a_reference() {
+    use hollow_native::model::{AddContext, BindContext, BoxedView, Describe, HollowType};
+    use hollow_native::read::{Ordinal, OrdinalSet};
+    use hollow_native::schema::FieldType;
+
+    struct Pointer;
+    impl HollowType for Pointer {
+        type TypeView = BoxedView<Ordinal>;
+        type Value<'a> = Ordinal;
+        fn type_name() -> std::borrow::Cow<'static, str> {
+            "Pointer".into()
+        }
+        fn describe(cx: &mut Describe<'_>) -> Result<(), model::Error> {
+            cx.one_field("to", FieldType::Reference("Elsewhere".to_owned()))
+        }
+        fn add(&self, _: &mut AddContext<'_, '_>) -> Result<Ordinal, write::Error> {
+            unreachable!("never described")
+        }
+        fn bind(cx: &mut BindContext<'_>) -> BoxedView<Ordinal> {
+            cx.one_field()
+        }
+        fn populated_ordinals(view: &BoxedView<Ordinal>) -> Option<&OrdinalSet> {
+            view.populated_ordinals()
+        }
+        fn get(view: &BoxedView<Ordinal>, ordinal: Ordinal) -> Option<Ordinal> {
+            view.get(ordinal)
+        }
+        fn read_owned(_: Ordinal) -> Result<Pointer, model::Error> {
+            Ok(Pointer)
+        }
+    }
+    let err = Model::<Pointer>::new().unwrap_err();
+    assert!(
+        matches!(&err, model::Error::InvalidOption { type_name, field, .. } if type_name == "Pointer" && field == "to"),
+        "{err}"
+    );
+}
+
+/// An element that cannot be read is named by its type's name in the
+/// data: a list's elements named `Cast` by a field option, not `String`,
+/// the element's Rust type's default name.
+#[test]
+fn a_missing_element_is_named_by_its_type_in_the_data() {
+    use hollow_native::read::{ReadOptions, TypeFilter};
+    let mut state = WriteState::new();
+    let text = "Movie { ListOfCast cast; } ListOfCast List<Cast>; Cast { string value; }";
+    for s in schema::parse_all(text).unwrap() {
+        state.add_type(s).unwrap();
+    }
+    {
+        let movie = state.object_type("Movie").unwrap();
+        let (list, cast) = (state.list_type("ListOfCast").unwrap(), state.object_type("Cast").unwrap());
+        let mut w = state.writer();
+        let name = w.object(&cast).set_str(0, "Keanu").add().unwrap();
+        let list = w.add_list(&list, &[name]).unwrap();
+        w.object(&movie).set_ref(0, list).add().unwrap();
+    }
+    let mut blob = Vec::new();
+    state.write_snapshot(&mut blob).unwrap();
+    // A consumer that filters the element type out: the list's element
+    // has no record to read.
+    let filtered = ReadOptions::new()
+        .filter(TypeFilter::new().exclude("Cast"))
+        .read_snapshot(&blob[..])
+        .unwrap();
+    const OPTIONS: model::FieldOptions = model::FieldOptions::new()
+        .with_type_name("ListOfCast")
+        .with_element_type_name("Cast");
+    let lists = Model::<Vec<String>>::with_options(OPTIONS).unwrap();
+    let view = lists.bind(&filtered);
+    let list = view.all().next().unwrap();
+    assert_eq!((list.len(), list.iter().count()), (1, 0), "skipped, not read");
+    assert_eq!(
+        list.read_owned(),
+        Err(model::Error::MissingRecord {
+            type_name: "Cast".to_owned(),
+            ordinal: 0
+        })
+    );
+}

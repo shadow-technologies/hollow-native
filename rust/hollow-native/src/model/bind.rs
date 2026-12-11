@@ -785,6 +785,16 @@ impl<T: HollowType> ListView<T> {
         &self.element
     }
 
+    /// The element type's name in the state, for an error (`T`'s default
+    /// name when the state does not hold the list type, and so no
+    /// element).
+    pub(crate) fn element_type(&self) -> String {
+        self.state.as_deref().map_or_else(
+            || T::type_name().into_owned(),
+            |s| s.schema().element_type().to_owned(),
+        )
+    }
+
     /// The ordinals of the type's records, `None` when the state does not
     /// hold the type.
     pub fn populated_ordinals(&self) -> Option<&OrdinalSet> {
@@ -835,6 +845,15 @@ impl<T: HollowType> SetView<T> {
     #[inline]
     pub(crate) fn element(&self) -> &T::TypeView {
         &self.element
+    }
+
+    /// The element type's name in the state, as
+    /// [`ListView::element_type`] gives it.
+    pub(crate) fn element_type(&self) -> String {
+        self.state.as_deref().map_or_else(
+            || T::type_name().into_owned(),
+            |s| s.schema().element_type().to_owned(),
+        )
     }
 
     /// The ordinals of the type's records, `None` when the state does not
@@ -895,6 +914,23 @@ impl<K: HollowType, V: HollowType> MapView<K, V> {
     #[inline]
     pub(crate) fn value(&self) -> &V::TypeView {
         &self.value
+    }
+
+    /// The key type's name in the state, as [`ListView::element_type`]
+    /// gives an element's.
+    pub(crate) fn key_type(&self) -> String {
+        self.state.as_deref().map_or_else(
+            || K::type_name().into_owned(),
+            |s| s.schema().key_type().to_owned(),
+        )
+    }
+
+    /// The value type's name in the state.
+    pub(crate) fn value_type(&self) -> String {
+        self.state.as_deref().map_or_else(
+            || V::type_name().into_owned(),
+            |s| s.schema().value_type().to_owned(),
+        )
     }
 
     /// The ordinals of the type's records, `None` when the state does not
