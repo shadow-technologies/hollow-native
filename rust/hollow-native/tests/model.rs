@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use hollow_native::model::{self, HashIndex, Model, PrimaryKeyIndex, UniqueIndex, View};
+use hollow_native::index;
 use hollow_native::read::ReadState;
 use hollow_native::schema::{self, Schema};
 use hollow_native::write::{self, WriteState};
@@ -1062,11 +1063,11 @@ fn typed_indexes_find_handles() {
     );
 
     let people = Model::<mapped::Person>::new().unwrap();
-    let crew = HashIndex::new(&movies, &people, &read, "crew.element", ["id"]).unwrap();
+    let crew = HashIndex::with_select(&movies, &people, &read, "crew.element", ["id"]).unwrap();
     for p in crew.find_matches(2i64) {
         assert_eq!(p.id(), Some(2));
     }
-    let with_person = HashIndex::new(&movies, &movies, &read, "", ["crew.element.id"]).unwrap();
+    let with_person = HashIndex::new(&movies, &read, ["crew.element.id"]).unwrap();
     let ids: Vec<i64> = with_person
         .find_matches(0i64)
         .filter_map(|m| m.id())
@@ -1074,7 +1075,7 @@ fn typed_indexes_find_handles() {
     assert!(!ids.is_empty() && ids.iter().all(|i| i % 4 == 0 || i % 4 == 2));
     // A select path to another type than the one selected is refused.
     assert!(matches!(
-        HashIndex::new(&movies, &movies, &read, "crew.element", ["id"]),
+        HashIndex::with_select(&movies, &movies, &read, "crew.element", ["id"]),
         Err(hollow_native::index::Error::InvalidFieldPath { .. })
     ));
     // A primary key index on a type without a declared key is refused.
@@ -1395,4 +1396,152 @@ fn typed_keys_have_up_to_twelve_fields() {
         .find((0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 8i64))
         .unwrap();
     assert_eq!(found.value(), Some(204));
+}
+
+/// The typed primary key index indexes the key the MODEL declares, which
+/// the data's schema may declare otherwise: a producer whose `Pair` is
+/// keyed `b, a` and a consumer whose `Pair` is keyed `a, b` (`find((1, 2))`
+/// returned the record with `a = 2, b = 1`). A state whose key fields
+/// differ from the model's (missing, or of another type) cannot be indexed
+/// by the model's key.
+mod key_order {
+    use hollow_native::Hollow;
+
+    /// The producer's model.
+    #[derive(Hollow)]
+    #[hollow(name = "Pair", primary_key = "b, a")]
+    pub(crate) struct Written {
+        pub(crate) a: i64,
+        pub(crate) b: i64,
+        #[hollow(inline)]
+        pub(crate) label: String,
+    }
+
+    /// The consumer's.
+    #[derive(Hollow)]
+    pub(crate) struct Pair {
+        #[hollow(key)]
+        pub(crate) a: i64,
+        #[hollow(key)]
+        pub(crate) b: i64,
+        #[hollow(inline)]
+        pub(crate) label: String,
+    }
+
+    /// A consumer that reads `a` as an `int`.
+    #[derive(Hollow)]
+    #[hollow(name = "Pair")]
+    pub(crate) struct NarrowPair {
+        #[hollow(key)]
+        pub(crate) a: i32,
+        #[hollow(key)]
+        pub(crate) b: i64,
+    }
+
+    /// A consumer keyed by a field the data lacks.
+    #[derive(Hollow)]
+    #[hollow(name = "Pair")]
+    pub(crate) struct OtherPair {
+        #[hollow(key)]
+        pub(crate) a: i64,
+        #[hollow(key)]
+        pub(crate) c: i64,
+    }
+}
+
+#[test]
+fn the_typed_primary_key_is_the_models() {
+    use key_order::{NarrowPair, OtherPair, Pair, Written};
+    let mut state = WriteState::new();
+    {
+        let mut writer = state.writer();
+        for (a, b) in [(1, 2), (2, 1), (5, 7)] {
+            let label = format!("a{a} b{b}");
+            writer.add(&Written { a, b, label }).unwrap();
+        }
+    }
+    let read = snapshot(&mut state);
+    let model = Model::<Pair>::new().unwrap();
+    let index = PrimaryKeyIndex::new(&model, &read).unwrap();
+    let label = |found: Option<key_order::PairRef<'_>>| found.and_then(|p| p.label()).map(String::from);
+    assert_eq!(label(index.find((1, 2))).as_deref(), Some("a1 b2"));
+    assert_eq!(label(index.find((2, 1))).as_deref(), Some("a2 b1"));
+    assert_eq!(label(index.find((7, 5))), None);
+    assert_eq!(index.index().field_paths(), ["a", "b"]);
+    // The dynamically typed index of the state's key is the producer's.
+    let by_state_key = UniqueIndex::primary_key(&model, &read).unwrap();
+    assert_eq!(by_state_key.find((7i64, 5i64)).and_then(|p| p.a()), Some(5));
+    // Updated for the next version, it keeps the model's key.
+    state.prepare_for_next_cycle();
+    {
+        let mut writer = state.writer();
+        writer.add(&Written { a: 1, b: 2, label: "again".to_owned() }).unwrap();
+    }
+    let next = delta(&mut state, &read);
+    let updated = index::Updatable::updated(&index, &next).unwrap();
+    assert_eq!(label(updated.find((1, 2))).as_deref(), Some("again"));
+    assert!(updated.find((2, 1)).is_none());
+
+    for err in [
+        PrimaryKeyIndex::new(&Model::<NarrowPair>::new().unwrap(), &read).map(drop),
+        PrimaryKeyIndex::new(&Model::<OtherPair>::new().unwrap(), &read).map(drop),
+    ] {
+        assert!(
+            matches!(&err, Err(index::Error::InvalidFieldPath { type_name, .. }) if type_name == "Pair"),
+            "{err:?}"
+        );
+    }
+}
+
+/// A nested primary key ending in `!` (`A`'s key `b` expands into `B`'s
+/// key `c!`, which stops at the reference to `C`) is resolved as Java's
+/// `FieldPaths` resolves it, by the model and by the indexes alike: the
+/// shared resolver walked `c!` as a field name, and the index over the
+/// state's key failed ("no field c! in B") where the model succeeded.
+mod nested_key {
+    use hollow_native::Hollow;
+
+    #[derive(Hollow)]
+    pub(crate) struct C {
+        pub(crate) v: i32,
+        pub(crate) w: i32,
+    }
+
+    #[derive(Hollow)]
+    #[hollow(primary_key = "c!")]
+    pub(crate) struct B {
+        pub(crate) c: C,
+        pub(crate) y: i32,
+    }
+
+    #[derive(Hollow)]
+    #[hollow(primary_key = "b")]
+    pub(crate) struct A {
+        pub(crate) b: B,
+        pub(crate) x: i32,
+    }
+}
+
+#[test]
+fn a_nested_primary_key_ending_in_bang_resolves_everywhere() {
+    use hollow_native::read::KeyValue;
+    use nested_key::{A, B, C};
+    let model = Model::<A>::new().unwrap();
+    let mut state = WriteState::new();
+    {
+        let mut writer = state.writer();
+        for i in 0..3 {
+            let c = C { v: i, w: 10 * i };
+            writer.add(&A { b: B { c, y: i }, x: i }).unwrap();
+        }
+    }
+    let read = snapshot(&mut state);
+    let index = index::UniqueKeyIndex::primary_key(&read, "A").unwrap();
+    assert_eq!(index.field_types(), [schema::FieldType::Reference("C".to_owned())]);
+    let c_of = |i: u32| KeyValue::Ref(i);
+    let a = UniqueIndex::primary_key(&model, &read).unwrap();
+    for i in 0..3 {
+        let found = a.find(c_of(i)).expect("the record keyed by its C");
+        assert_eq!(found.b().and_then(|b| b.c()).map(|c| c.ordinal()), Some(i));
+    }
 }

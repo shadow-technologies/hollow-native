@@ -95,6 +95,15 @@ impl<T: HollowType> Model<T> {
             .map(|(name, shards)| (name.as_str(), *shards))
     }
 
+    /// The primary key the model declares for `T`'s type: its key paths,
+    /// empty for none.
+    pub(crate) fn primary_key(&self) -> &[String] {
+        match &self.inner.nodes[self.inner.root].schema {
+            Some(Schema::Object(o)) => o.primary_key().unwrap_or_default(),
+            _ => &[],
+        }
+    }
+
     /// The described model, for the write side.
     pub(crate) fn described(&self) -> &Arc<Described> {
         &self.inner

@@ -44,13 +44,9 @@ impl Catalog {
             // The model is an attachment: every bundle carries a view bound
             // to its state, updated from the previous one.
             view: consumer.attach(movies.clone()),
-            by_id: consumer.attach_index({
-                let movies = movies.clone();
-                move |state| PrimaryKeyIndex::new(&movies, state)
-            }),
-            by_actor: consumer.attach_index(move |state| {
-                model::HashIndex::new(&movies, &movies, state, "", ["actors.element.actorId"])
-            }),
+            // Typed indexes are attachments too, updated across deltas.
+            by_id: consumer.attach(movies.primary_key_index()),
+            by_actor: consumer.attach(movies.hash_index(["actors.element.actorId"])),
             consumer,
         })
     }

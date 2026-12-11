@@ -462,7 +462,7 @@ pub use describe::{Describe, FieldDescribe, FieldOptions, ObjectDescribe, Object
 pub(crate) use describe::{Described, Shape};
 pub use error::Error;
 pub use handles::{EnumRef, ListRef, MapRef, SetRef};
-pub use index::{HashIndex, PrimaryKeyIndex, UniqueIndex};
+pub use index::{AttachIndex, HashIndex, PrimaryKeyIndex, UniqueIndex};
 pub use mode::{Inline, Mode, Standard};
 pub use view::{Model, View};
 
