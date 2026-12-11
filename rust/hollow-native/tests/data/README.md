@@ -63,6 +63,49 @@ java -jar "$jar" produce --scenario rust/hollow-native/tests/data/collections.js
 
 and copied from `$dir/snapshot-1`.
 
+## Delta chains
+
+The unit tests of delta application (`src/read/delta/tests.rs`) walk three
+chains that the Java parity driver publishes for the scenarios
+`delta-collections.json`, `delta-reshard.json` and `delta-model.json` in this
+directory, which `go/parity/scenario` generated:
+
+| Chain | What its deltas exercise | Versions |
+| --- | --- | --- |
+| `delta-collections` | lists, sets and maps (with and without hash keys) over 1 to 8 shards; records added, removed and replaced, ordinals reused, widths growing | 1 to 4 |
+| `delta-reshard` | the producer reshards types as they grow and shrink (`typeResharding`): `String` goes from 4 to 8 to 16 shards and back to 4 | 1 to 6 |
+| `delta-model` | the data model grows at version 3: `Movie` gains the field `released` | 1 to 4 |
+
+For each, `<chain>-delta-<v>-<v+1>.blob` and `<chain>-reversedelta-<v+1>-<v>.blob`
+are every delta and reverse delta, and `<chain>-snapshot-1.blob` the first
+snapshot (and `delta-model-snapshot-4.blob` the last one of the grown model).
+The other snapshots are left out: Java writes 2 KB of populated-ordinal bits
+per type into each, which would make the directory ten times larger; the
+tests check instead that every state the chain reaches has Java's checksum of
+that version's snapshot, as the Java driver's checksum dump reports it:
+
+| Chain | Java checksums of versions 1, 2, ... |
+| --- | --- |
+| `delta-collections` | -276998546, -1624315415, -229555310, 1185284743 |
+| `delta-reshard` | 360638574, -898467193, 1701092157, -1215985357, 1372366127, -1090950741 |
+| `delta-model` | -263817159, -863482892, -1338913120, 2010509172 |
+
+They were produced from the repository root with
+
+```sh
+jar="$(parity/java/build.sh)"
+java -jar "$jar" produce --scenario rust/hollow-native/tests/data/delta-collections.json --out "$dir"
+java -jar "$jar" produce --scenario rust/hollow-native/tests/data/delta-reshard.json --out "$dir"
+# A producer has one data model: the chain is produced in two stretches, the
+# second restoring the state the first published.
+java -jar "$jar" produce --scenario rust/hollow-native/tests/data/delta-model.json --out "$dir" --from-cycle 0 --to-cycle 2
+java -jar "$jar" produce --scenario rust/hollow-native/tests/data/delta-model.json --out "$dir" --from-cycle 2 --to-cycle 4 --restore-version 2
+```
+
+(each into its own `$dir`), and the checksums with
+`java -jar "$jar" dump --blobs "$dir" --out OUT snapshot:1 snapshot:2 ...`.
+A new run gives other randomized tags and header tags, and the same records.
+
 ## Checksums
 
 The tests compare `ReadState::checksum` with what Java's `HollowChecksum`
