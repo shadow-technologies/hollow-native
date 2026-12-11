@@ -218,9 +218,13 @@ fn fingerprint(workspace: &Path) -> io::Result<String> {
 }
 
 /// The crate of a dump program: a package of its own (and a workspace of
-/// its own) depending on the library and the driver by path, with the
-/// build profile the measurements chose (see the report of the parity
-/// suite's `consume/generated-api` timing in `rust/hollow-parity`).
+/// its own) depending on the library and the driver by path, built with
+/// the `dev` profile without debug information. Measured on the 19 data
+/// models of the default parity run (the 4-CPU machine loaded): the
+/// library's first build takes about 20 s and each program about 0.9 s
+/// (median), against 41 s and 1.9 s at `opt-level = 1` in the release
+/// profile; the scenarios' data is small enough that reading it
+/// unoptimised costs nothing measurable in the suite's time.
 fn manifest(workspace: &Path, key: &str) -> String {
     let path = |krate: &str| toml_string(&workspace.join(krate).to_string_lossy());
     format!(
@@ -237,11 +241,9 @@ hollow-parity = {{ path = {parity} }}
 
 [workspace]
 
-[profile.release]
-opt-level = 1
+[profile.dev]
+opt-level = 0
 debug = false
-codegen-units = 16
-lto = false
 incremental = false
 "#,
         native = path("hollow-native"),
@@ -284,13 +286,7 @@ fn build(
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let target = root.join("target");
     let output = Command::new(&cargo)
-        .args([
-            "build",
-            "--offline",
-            "--release",
-            "--quiet",
-            "--manifest-path",
-        ])
+        .args(["build", "--offline", "--quiet", "--manifest-path"])
         .arg(dir.join("Cargo.toml"))
         .env("CARGO_TARGET_DIR", &target)
         .env("CARGO_TERM_COLOR", "never")
@@ -306,7 +302,7 @@ fn build(
         .into());
     }
     let exe = target
-        .join("release")
+        .join("debug")
         .join(format!("genapi-{key}{}", std::env::consts::EXE_SUFFIX));
     if !exe.is_file() {
         return Err(format!("cargo built no {}", exe.display()).into());
@@ -318,12 +314,12 @@ fn build(
 /// directory, once the program is in the cache: the libraries stay, each
 /// data model's program does not pile up.
 fn forget_build(target: &Path, key: &str) {
-    let release = target.join("release");
-    let _ = fs::remove_file(release.join(format!("genapi-{key}{}", std::env::consts::EXE_SUFFIX)));
-    let _ = fs::remove_file(release.join(format!("genapi-{key}.d")));
+    let profile = target.join("debug");
+    let _ = fs::remove_file(profile.join(format!("genapi-{key}{}", std::env::consts::EXE_SUFFIX)));
+    let _ = fs::remove_file(profile.join(format!("genapi-{key}.d")));
     let prefixes = [
-        (release.join("deps"), format!("genapi_{key}-")),
-        (release.join(".fingerprint"), format!("genapi-{key}-")),
+        (profile.join("deps"), format!("genapi_{key}-")),
+        (profile.join(".fingerprint"), format!("genapi-{key}-")),
     ];
     for (dir, prefix) in prefixes {
         let Ok(entries) = fs::read_dir(&dir) else {
@@ -479,6 +475,7 @@ fn program_source(names: &[TypeNames]) -> String {
         ));
         p("        let view = m.bind(state);");
         p("        let mut line = String::new();");
+        p("        let _ = t;");
         match t.schema() {
             Schema::Object(o) => object_dump(&mut p, o, t.getters()),
             Schema::List(_) => {
