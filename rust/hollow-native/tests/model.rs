@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use hollow_native::index;
 use hollow_native::model::{self, HashIndex, Model, PrimaryKeyIndex, UniqueIndex, View};
 use hollow_native::read::ReadState;
 use hollow_native::schema::{self, Schema};
@@ -1062,11 +1063,11 @@ fn typed_indexes_find_handles() {
     );
 
     let people = Model::<mapped::Person>::new().unwrap();
-    let crew = HashIndex::new(&movies, &people, &read, "crew.element", ["id"]).unwrap();
+    let crew = HashIndex::with_select(&movies, &people, &read, "crew.element", ["id"]).unwrap();
     for p in crew.find_matches(2i64) {
         assert_eq!(p.id(), Some(2));
     }
-    let with_person = HashIndex::new(&movies, &movies, &read, "", ["crew.element.id"]).unwrap();
+    let with_person = HashIndex::new(&movies, &read, ["crew.element.id"]).unwrap();
     let ids: Vec<i64> = with_person
         .find_matches(0i64)
         .filter_map(|m| m.id())
@@ -1074,10 +1075,780 @@ fn typed_indexes_find_handles() {
     assert!(!ids.is_empty() && ids.iter().all(|i| i % 4 == 0 || i % 4 == 2));
     // A select path to another type than the one selected is refused.
     assert!(matches!(
-        HashIndex::new(&movies, &movies, &read, "crew.element", ["id"]),
+        HashIndex::with_select(&movies, &movies, &read, "crew.element", ["id"]),
         Err(hollow_native::index::Error::InvalidFieldPath { .. })
     ));
     // A primary key index on a type without a declared key is refused.
     let studios_model = Model::<mapped::Studio>::new().unwrap();
     assert!(UniqueIndex::primary_key(&studios_model, &read).is_err());
+}
+
+// -------------------------------------------------------------------- //
+// What a derive input may hold
+
+/// Fields named after the methods of the traits a handle implements, or
+/// that are in the prelude: the generated code calls getters by path, so
+/// none of them calls the trait's method (`Debug` on a handle with a field
+/// `clone` recursed until the stack overflowed; one with `fmt` did not
+/// compile).
+mod method_names {
+    use hollow_native::Hollow;
+
+    #[derive(Hollow, Debug, Default, PartialEq)]
+    pub(crate) struct Awkward {
+        #[hollow(key)]
+        pub(crate) clone: i32,
+        pub(crate) clone_from: i32,
+        pub(crate) clone_into: i32,
+        pub(crate) fmt: i32,
+        pub(crate) to_owned: i32,
+        pub(crate) to_string: i32,
+        pub(crate) into: i32,
+        pub(crate) try_into: i32,
+        pub(crate) from: i32,
+        pub(crate) try_from: i32,
+        pub(crate) eq: i32,
+        pub(crate) ne: i32,
+        pub(crate) lt: i32,
+        pub(crate) le: i32,
+        pub(crate) gt: i32,
+        pub(crate) ge: i32,
+        pub(crate) cmp: i32,
+        pub(crate) partial_cmp: i32,
+        pub(crate) max: i32,
+        pub(crate) min: i32,
+        pub(crate) clamp: i32,
+        pub(crate) hash: i32,
+        pub(crate) default: i32,
+        pub(crate) drop: i32,
+        pub(crate) borrow: i32,
+        pub(crate) borrow_mut: i32,
+        pub(crate) as_ref: i32,
+        pub(crate) as_mut: i32,
+        pub(crate) into_iter: i32,
+        pub(crate) next: i32,
+        pub(crate) extend: i32,
+        pub(crate) type_id: i32,
+        pub(crate) view: Option<String>,
+        pub(crate) at: Option<String>,
+    }
+}
+
+#[test]
+fn fields_may_be_named_after_trait_methods() {
+    let test = concat!(module_path!(), "::fields_may_be_named_after_trait_methods");
+    test_util::on_small_stack(test, || {
+        let value = method_names::Awkward {
+            clone: 1,
+            fmt: 2,
+            drop: 3,
+            type_id: 4,
+            view: Some("v".to_owned()),
+            ..Default::default()
+        };
+        let mut state = WriteState::new();
+        state.writer().add(&value).unwrap();
+        let read = snapshot(&mut state);
+        let view = Model::<method_names::Awkward>::new().unwrap().bind(&read);
+        let handle = view.all().next().unwrap();
+        // Method syntax reaches the getters (inherent methods first).
+        assert_eq!(
+            (
+                handle.clone(),
+                handle.fmt(),
+                handle.drop(),
+                handle.type_id()
+            ),
+            (Some(1), Some(2), Some(3), Some(4))
+        );
+        assert_eq!(handle.view().map(String::from).as_deref(), Some("v"));
+        let debug = format!("{handle:?}");
+        assert!(
+            debug.starts_with("AwkwardRef { ordinal: 0, clone: Some(1), clone_from: Some(0)"),
+            "{debug}"
+        );
+        assert!(debug.contains("type_id: Some(4)"), "{debug}");
+        assert_eq!(handle.read_owned().unwrap(), value);
+    });
+}
+
+/// The expansion calls no method of a prelude trait as a method, so it
+/// compiles in a module without the prelude.
+mod no_prelude {
+    #![no_implicit_prelude]
+
+    #[derive(::hollow_native::Hollow, ::std::fmt::Debug, ::std::cmp::PartialEq)]
+    pub(crate) struct Bare {
+        #[hollow(key)]
+        pub(crate) id: i64,
+        pub(crate) names: ::std::vec::Vec<::std::string::String>,
+        pub(crate) tone: Tone,
+        pub(crate) maybe: ::std::option::Option<::std::boxed::Box<Bare2>>,
+    }
+
+    #[derive(::hollow_native::Hollow, ::std::fmt::Debug, ::std::cmp::PartialEq)]
+    pub(crate) struct Bare2 {
+        #[hollow(inline)]
+        pub(crate) text: ::std::string::String,
+    }
+
+    #[derive(::hollow_native::Hollow, ::std::fmt::Debug, ::std::cmp::PartialEq)]
+    pub(crate) enum Tone {
+        Dark,
+        Light,
+    }
+}
+
+#[test]
+fn the_derive_needs_no_prelude() {
+    let value = no_prelude::Bare {
+        id: 3,
+        names: vec!["a".to_owned(), "b".to_owned()],
+        tone: no_prelude::Tone::Light,
+        maybe: Some(Box::new(no_prelude::Bare2 {
+            text: "t".to_owned(),
+        })),
+    };
+    let mut state = WriteState::new();
+    state.writer().add(&value).unwrap();
+    let read = snapshot(&mut state);
+    let model = Model::<no_prelude::Bare>::new().unwrap();
+    let view = model.bind(&read);
+    assert_eq!(view.all().next().unwrap().read_owned().unwrap(), value);
+    let by_id = PrimaryKeyIndex::new(&model, &read).unwrap();
+    assert_eq!(
+        by_id.find(3).and_then(|b| b.tone()?.get()),
+        Some(no_prelude::Tone::Light)
+    );
+}
+
+/// Deprecated fields, variants and types do not warn from the expansion
+/// (the module denies the lint: a warning would not compile).
+mod deprecations {
+    #![deny(deprecated)]
+    #![allow(dead_code)]
+
+    use hollow_native::Hollow;
+
+    #[derive(Hollow)]
+    pub(crate) struct Old {
+        #[deprecated = "use `b`"]
+        pub(crate) a: i32,
+        pub(crate) b: i32,
+        pub(crate) mood: Mood,
+    }
+
+    #[derive(Hollow)]
+    pub(crate) enum Mood {
+        #[deprecated = "use `New`"]
+        Old,
+        New,
+    }
+
+    #[derive(Hollow)]
+    #[deprecated = "use `Old`"]
+    pub(crate) struct Gone {
+        pub(crate) x: i32,
+    }
+}
+
+#[test]
+#[allow(deprecated, reason = "the test reads the deprecated items")]
+fn deprecated_items_map_without_warnings() {
+    let value = deprecations::Old {
+        a: 1,
+        b: 2,
+        mood: deprecations::Mood::Old,
+    };
+    let mut state = WriteState::new();
+    state.writer().add(&value).unwrap();
+    state.writer().add(&deprecations::Gone { x: 5 }).unwrap();
+    let read = snapshot(&mut state);
+    let old = Model::<deprecations::Old>::new().unwrap().bind(&read);
+    let handle = old.all().next().unwrap();
+    assert_eq!((handle.a(), handle.b()), (Some(1), Some(2)));
+    assert!(matches!(
+        handle.mood().and_then(|m| m.get()),
+        Some(deprecations::Mood::Old)
+    ));
+    let gone = Model::<deprecations::Gone>::new().unwrap().bind(&read);
+    assert_eq!(gone.all().next().and_then(|g| g.x()), Some(5));
+}
+
+/// An enum need not be `Copy` (nor `Clone`) to derive: `HollowEnum::name`
+/// takes `&self`.
+mod plain_enum {
+    use hollow_native::Hollow;
+
+    #[derive(Hollow, Debug, PartialEq)]
+    pub(crate) enum Plain {
+        #[hollow(name = "FIRST")]
+        First,
+        Second,
+    }
+
+    #[derive(Hollow, Debug, PartialEq)]
+    pub(crate) struct Holder {
+        #[hollow(key)]
+        pub(crate) plain: Plain,
+        pub(crate) others: Vec<Plain>,
+    }
+}
+
+#[test]
+fn an_enum_need_not_be_copy() {
+    use plain_enum::{Holder, Plain};
+    let value = Holder {
+        plain: Plain::Second,
+        others: vec![Plain::First, Plain::Second, Plain::First],
+    };
+    let mut state = WriteState::new();
+    state.writer().add(&value).unwrap();
+    let read = snapshot(&mut state);
+    let model = Model::<Holder>::new().unwrap();
+    let view = model.bind(&read);
+    let handle = view.all().next().unwrap();
+    assert_eq!(handle.plain().and_then(|p| p.get()), Some(Plain::Second));
+    let others: Vec<Plain> = handle
+        .others()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e.get())
+        .collect();
+    assert_eq!(others, [Plain::First, Plain::Second, Plain::First]);
+    assert_eq!(handle.read_owned().unwrap(), value);
+    // The key of an enum field is its `_name`.
+    let index = PrimaryKeyIndex::new(&model, &read).unwrap();
+    assert!(index.find("Second").is_some());
+    assert!(index.find("FIRST").is_none());
+}
+
+/// A typed key of seven, and of twelve, `key` fields: the key is a tuple,
+/// implemented up to twelve (it stopped at six, and seven `key` fields did
+/// not compile).
+mod wide_keys {
+    use hollow_native::Hollow;
+
+    #[derive(Hollow, Debug, Default)]
+    pub(crate) struct Seven {
+        #[hollow(key)]
+        pub(crate) a: i32,
+        #[hollow(key)]
+        pub(crate) b: i64,
+        #[hollow(key, inline)]
+        pub(crate) c: String,
+        #[hollow(key)]
+        pub(crate) d: bool,
+        #[hollow(key)]
+        pub(crate) e: i32,
+        #[hollow(key)]
+        pub(crate) f: i32,
+        #[hollow(key)]
+        pub(crate) g: i32,
+        pub(crate) value: i32,
+    }
+
+    #[derive(Hollow, Debug, Default)]
+    pub(crate) struct Twelve {
+        #[hollow(key)]
+        pub(crate) k0: i32,
+        #[hollow(key)]
+        pub(crate) k1: i32,
+        #[hollow(key)]
+        pub(crate) k2: i32,
+        #[hollow(key)]
+        pub(crate) k3: i32,
+        #[hollow(key)]
+        pub(crate) k4: i32,
+        #[hollow(key)]
+        pub(crate) k5: i32,
+        #[hollow(key)]
+        pub(crate) k6: i32,
+        #[hollow(key)]
+        pub(crate) k7: i32,
+        #[hollow(key)]
+        pub(crate) k8: i32,
+        #[hollow(key)]
+        pub(crate) k9: i32,
+        #[hollow(key)]
+        pub(crate) k10: i32,
+        #[hollow(key)]
+        pub(crate) k11: i64,
+        pub(crate) value: i32,
+    }
+}
+
+#[test]
+fn typed_keys_have_up_to_twelve_fields() {
+    use wide_keys::{Seven, Twelve};
+    let mut state = WriteState::new();
+    for i in 0..5 {
+        let seven = Seven {
+            a: i,
+            c: format!("c{i}"),
+            g: 7,
+            value: 100 + i,
+            ..Default::default()
+        };
+        let twelve = Twelve {
+            k3: i,
+            k11: i64::from(i) * 2,
+            value: 200 + i,
+            ..Default::default()
+        };
+        let mut writer = state.writer();
+        writer.add(&seven).unwrap();
+        writer.add(&twelve).unwrap();
+    }
+    let read = snapshot(&mut state);
+    let sevens = PrimaryKeyIndex::new(&Model::<Seven>::new().unwrap(), &read).unwrap();
+    let found = sevens.find((3, 0i64, "c3", false, 0, 0, 7)).unwrap();
+    assert_eq!(found.value(), Some(103));
+    assert!(sevens.find((3, 0i64, "c3", false, 0, 0, 8)).is_none());
+    let twelves = PrimaryKeyIndex::new(&Model::<Twelve>::new().unwrap(), &read).unwrap();
+    let found = twelves
+        .find((0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 8i64))
+        .unwrap();
+    assert_eq!(found.value(), Some(204));
+}
+
+/// The typed primary key index indexes the key the MODEL declares, which
+/// the data's schema may declare otherwise: a producer whose `Pair` is
+/// keyed `b, a` and a consumer whose `Pair` is keyed `a, b` (`find((1, 2))`
+/// returned the record with `a = 2, b = 1`). A state whose key fields
+/// differ from the model's (missing, or of another type) cannot be indexed
+/// by the model's key.
+mod key_order {
+    use hollow_native::Hollow;
+
+    /// The producer's model.
+    #[derive(Hollow)]
+    #[hollow(name = "Pair", primary_key = "b, a")]
+    pub(crate) struct Written {
+        pub(crate) a: i64,
+        pub(crate) b: i64,
+        #[hollow(inline)]
+        pub(crate) label: String,
+    }
+
+    /// The consumer's.
+    #[derive(Hollow)]
+    pub(crate) struct Pair {
+        #[hollow(key)]
+        pub(crate) a: i64,
+        #[hollow(key)]
+        pub(crate) b: i64,
+        #[hollow(inline)]
+        pub(crate) label: String,
+    }
+
+    /// A consumer that reads `a` as an `int`.
+    #[derive(Hollow)]
+    #[hollow(name = "Pair")]
+    pub(crate) struct NarrowPair {
+        #[hollow(key)]
+        pub(crate) a: i32,
+        #[hollow(key)]
+        pub(crate) b: i64,
+    }
+
+    /// A consumer keyed by a field the data lacks.
+    #[derive(Hollow)]
+    #[hollow(name = "Pair")]
+    pub(crate) struct OtherPair {
+        #[hollow(key)]
+        pub(crate) a: i64,
+        #[hollow(key)]
+        pub(crate) c: i64,
+    }
+}
+
+#[test]
+fn the_typed_primary_key_is_the_models() {
+    use key_order::{NarrowPair, OtherPair, Pair, Written};
+    let mut state = WriteState::new();
+    {
+        let mut writer = state.writer();
+        for (a, b) in [(1, 2), (2, 1), (5, 7)] {
+            let label = format!("a{a} b{b}");
+            writer.add(&Written { a, b, label }).unwrap();
+        }
+    }
+    let read = snapshot(&mut state);
+    let model = Model::<Pair>::new().unwrap();
+    let index = PrimaryKeyIndex::new(&model, &read).unwrap();
+    let label =
+        |found: Option<key_order::PairRef<'_>>| found.and_then(|p| p.label()).map(String::from);
+    assert_eq!(label(index.find((1, 2))).as_deref(), Some("a1 b2"));
+    assert_eq!(label(index.find((2, 1))).as_deref(), Some("a2 b1"));
+    assert_eq!(label(index.find((7, 5))), None);
+    assert_eq!(index.index().field_paths(), ["a", "b"]);
+    // The dynamically typed index of the state's key is the producer's.
+    let by_state_key = UniqueIndex::primary_key(&model, &read).unwrap();
+    assert_eq!(by_state_key.find((7i64, 5i64)).and_then(|p| p.a()), Some(5));
+    // Updated for the next version, it keeps the model's key.
+    state.prepare_for_next_cycle();
+    {
+        let mut writer = state.writer();
+        writer
+            .add(&Written {
+                a: 1,
+                b: 2,
+                label: "again".to_owned(),
+            })
+            .unwrap();
+    }
+    let next = delta(&mut state, &read);
+    let updated = index::Updatable::updated(&index, &next).unwrap();
+    assert_eq!(label(updated.find((1, 2))).as_deref(), Some("again"));
+    assert!(updated.find((2, 1)).is_none());
+
+    for err in [
+        PrimaryKeyIndex::new(&Model::<NarrowPair>::new().unwrap(), &read).map(drop),
+        PrimaryKeyIndex::new(&Model::<OtherPair>::new().unwrap(), &read).map(drop),
+    ] {
+        assert!(
+            matches!(&err, Err(index::Error::InvalidFieldPath { type_name, .. }) if type_name == "Pair"),
+            "{err:?}"
+        );
+    }
+}
+
+/// A nested primary key ending in `!` (`A`'s key `b` expands into `B`'s
+/// key `c!`, which stops at the reference to `C`) is resolved as Java's
+/// `FieldPaths` resolves it, by the model and by the indexes alike: the
+/// shared resolver walked `c!` as a field name, and the index over the
+/// state's key failed ("no field c! in B") where the model succeeded.
+mod nested_key {
+    use hollow_native::Hollow;
+
+    #[derive(Hollow)]
+    pub(crate) struct C {
+        pub(crate) v: i32,
+        pub(crate) w: i32,
+    }
+
+    #[derive(Hollow)]
+    #[hollow(primary_key = "c!")]
+    pub(crate) struct B {
+        pub(crate) c: C,
+        pub(crate) y: i32,
+    }
+
+    #[derive(Hollow)]
+    #[hollow(primary_key = "b")]
+    pub(crate) struct A {
+        pub(crate) b: B,
+        pub(crate) x: i32,
+    }
+}
+
+#[test]
+fn a_nested_primary_key_ending_in_bang_resolves_everywhere() {
+    use hollow_native::read::KeyValue;
+    use nested_key::{A, B, C};
+    let model = Model::<A>::new().unwrap();
+    let mut state = WriteState::new();
+    {
+        let mut writer = state.writer();
+        for i in 0..3 {
+            let c = C { v: i, w: 10 * i };
+            writer
+                .add(&A {
+                    b: B { c, y: i },
+                    x: i,
+                })
+                .unwrap();
+        }
+    }
+    let read = snapshot(&mut state);
+    let index = index::UniqueKeyIndex::primary_key(&read, "A").unwrap();
+    assert_eq!(
+        index.field_types(),
+        [schema::FieldType::Reference("C".to_owned())]
+    );
+    let c_of = |i: u32| KeyValue::Ref(i);
+    let a = UniqueIndex::primary_key(&model, &read).unwrap();
+    for i in 0..3 {
+        let found = a.find(c_of(i)).expect("the record keyed by its C");
+        assert_eq!(found.b().and_then(|b| b.c()).map(|c| c.ordinal()), Some(i));
+    }
+}
+
+/// A collection type held with other element, key or value types reads as
+/// absent, as a field of another type does: data whose `ListOfActor` is a
+/// `List<Person>` was read as `Actor` records, at the ordinals of `Person`
+/// records.
+mod element_types {
+    use hollow_native::Hollow;
+    use hollow_native::model::{MapOf, SetOf};
+
+    #[derive(Hollow)]
+    pub(crate) struct Actor {
+        pub(crate) actor_id: i64,
+    }
+
+    #[derive(Hollow)]
+    pub(crate) struct Movie {
+        pub(crate) id: i64,
+        pub(crate) cast: Vec<Actor>,
+        pub(crate) crew: SetOf<Actor>,
+        pub(crate) roles: MapOf<Actor, Actor>,
+    }
+}
+
+#[test]
+fn collections_of_other_element_types_read_as_absent() {
+    let model = Model::<element_types::Movie>::new().unwrap();
+    let described: Vec<String> = model.schemas().iter().map(Schema::to_string).collect();
+    assert!(
+        described.contains(&"ListOfActor List<Actor>;".to_owned()),
+        "{described:?}"
+    );
+    let write = |list: &str, set: &str, map: &str| {
+        let mut state = WriteState::new();
+        let text = format!(
+            "Movie {{ long id; ListOfActor cast; SetOfActor crew; MapOfActorToActor roles; }}
+             ListOfActor List<{list}>; SetOfActor Set<{set}>; MapOfActorToActor Map<Actor, {map}>;
+             Actor {{ long actorId; }} Person {{ long actorId; }}"
+        );
+        for s in schema::parse_all(&text).unwrap() {
+            state.add_type(s).unwrap();
+        }
+        {
+            let (actor, person) = (
+                state.object_type("Actor").unwrap(),
+                state.object_type("Person").unwrap(),
+            );
+            let (list, set, map) = (
+                state.list_type("ListOfActor").unwrap(),
+                state.set_type("SetOfActor").unwrap(),
+                state.map_type("MapOfActorToActor").unwrap(),
+            );
+            let movie = state.object_type("Movie").unwrap();
+            let mut w = state.writer();
+            let a: Vec<_> = (0..2)
+                .map(|i| w.object(&actor).set_long(0, 1 + i).add().unwrap())
+                .collect();
+            let p: Vec<_> = (0..2)
+                .map(|i| w.object(&person).set_long(0, 100 + i).add().unwrap())
+                .collect();
+            let of = |name: &str| if name == "Actor" { &a } else { &p };
+            let cast = w.add_list(&list, of(list_name(&list))).unwrap();
+            let crew = w.add_set(&set, of(set_name(&set))).unwrap();
+            let roles = w.add_map(&map, &[(a[0], of(map_name(&map))[1])]).unwrap();
+            w.object(&movie)
+                .set_long(0, 7)
+                .set_ref(1, cast)
+                .set_ref(2, crew)
+                .set_ref(3, roles)
+                .add()
+                .unwrap();
+        }
+        snapshot(&mut state)
+    };
+    fn list_name(t: &write::ListType) -> &str {
+        t.schema().element_type()
+    }
+    fn set_name(t: &write::SetType) -> &str {
+        t.schema().element_type()
+    }
+    fn map_name(t: &write::MapType) -> &str {
+        t.schema().value_type()
+    }
+    let ids = |read: &ReadState| {
+        let view = model.bind(read);
+        let movie = view.all().next().unwrap();
+        let cast: Vec<Option<i64>> = movie.cast().unwrap().iter().map(|a| a.actor_id()).collect();
+        let crew: Vec<Option<i64>> = movie.crew().unwrap().iter().map(|a| a.actor_id()).collect();
+        let roles: Vec<Option<i64>> = movie
+            .roles()
+            .unwrap()
+            .iter()
+            .map(|(_, v)| v.actor_id())
+            .collect();
+        (cast, crew, roles)
+    };
+    // The model's types: read.
+    let (cast, crew, roles) = ids(&write("Actor", "Actor", "Actor"));
+    assert_eq!((cast.len(), crew.len(), roles), (2, 2, vec![Some(2)]));
+    // Other element types: absent, not `Person` records read as actors.
+    let (cast, crew, roles) = ids(&write("Person", "Person", "Person"));
+    assert_eq!((cast, crew, roles), (vec![], vec![], vec![]));
+}
+
+/// A hand-written type whose single field is a reference is refused by
+/// `Describe::one_field`, which cannot describe the referenced type.
+#[test]
+fn one_field_refuses_a_reference() {
+    use hollow_native::model::{AddContext, BindContext, BoxedView, Describe, HollowType};
+    use hollow_native::read::{Ordinal, OrdinalSet};
+    use hollow_native::schema::FieldType;
+
+    struct Pointer;
+    impl HollowType for Pointer {
+        type TypeView = BoxedView<Ordinal>;
+        type Value<'a> = Ordinal;
+        fn type_name() -> std::borrow::Cow<'static, str> {
+            "Pointer".into()
+        }
+        fn describe(cx: &mut Describe<'_>) -> Result<(), model::Error> {
+            cx.one_field("to", FieldType::Reference("Elsewhere".to_owned()))
+        }
+        fn add(&self, _: &mut AddContext<'_, '_>) -> Result<Ordinal, write::Error> {
+            unreachable!("never described")
+        }
+        fn bind(cx: &mut BindContext<'_>) -> BoxedView<Ordinal> {
+            cx.one_field()
+        }
+        fn populated_ordinals(view: &BoxedView<Ordinal>) -> Option<&OrdinalSet> {
+            view.populated_ordinals()
+        }
+        fn get(view: &BoxedView<Ordinal>, ordinal: Ordinal) -> Option<Ordinal> {
+            view.get(ordinal)
+        }
+        fn read_owned(_: Ordinal) -> Result<Pointer, model::Error> {
+            Ok(Pointer)
+        }
+    }
+    let err = Model::<Pointer>::new().unwrap_err();
+    assert!(
+        matches!(&err, model::Error::InvalidOption { type_name, field, .. } if type_name == "Pointer" && field == "to"),
+        "{err}"
+    );
+}
+
+/// An element that cannot be read is named by its type's name in the
+/// data: a list's elements named `Cast` by a field option, not `String`,
+/// the element's Rust type's default name.
+#[test]
+fn a_missing_element_is_named_by_its_type_in_the_data() {
+    use hollow_native::read::{ReadOptions, TypeFilter};
+    let mut state = WriteState::new();
+    let text = "Movie { ListOfCast cast; } ListOfCast List<Cast>; Cast { string value; }";
+    for s in schema::parse_all(text).unwrap() {
+        state.add_type(s).unwrap();
+    }
+    {
+        let movie = state.object_type("Movie").unwrap();
+        let (list, cast) = (
+            state.list_type("ListOfCast").unwrap(),
+            state.object_type("Cast").unwrap(),
+        );
+        let mut w = state.writer();
+        let name = w.object(&cast).set_str(0, "Keanu").add().unwrap();
+        let list = w.add_list(&list, &[name]).unwrap();
+        w.object(&movie).set_ref(0, list).add().unwrap();
+    }
+    let mut blob = Vec::new();
+    state.write_snapshot(&mut blob).unwrap();
+    // A consumer that filters the element type out: the list's element
+    // has no record to read.
+    let filtered = ReadOptions::new()
+        .filter(TypeFilter::new().exclude("Cast"))
+        .read_snapshot(&blob[..])
+        .unwrap();
+    const OPTIONS: model::FieldOptions = model::FieldOptions::new()
+        .with_type_name("ListOfCast")
+        .with_element_type_name("Cast");
+    let lists = Model::<Vec<String>>::with_options(OPTIONS).unwrap();
+    let view = lists.bind(&filtered);
+    let list = view.all().next().unwrap();
+    assert_eq!(
+        (list.len(), list.iter().count()),
+        (1, 0),
+        "skipped, not read"
+    );
+    assert_eq!(
+        list.read_owned(),
+        Err(model::Error::MissingRecord {
+            type_name: "Cast".to_owned(),
+            ordinal: 0
+        })
+    );
+}
+
+/// Binding finds each field where the state holds it, whatever the order
+/// of the state's schema: by the model's own position when the schemas
+/// agree, by a scan in a small schema, through a map in a wide one.
+mod permuted {
+    use hollow_native::Hollow;
+
+    #[derive(Hollow)]
+    pub(crate) struct Wide {
+        pub(crate) f0: i32,
+        pub(crate) f1: i32,
+        pub(crate) f2: i32,
+        pub(crate) f3: i32,
+        pub(crate) f4: i32,
+        pub(crate) f5: i32,
+        pub(crate) f6: i32,
+        pub(crate) f7: i32,
+        pub(crate) f8: i32,
+        pub(crate) f9: i32,
+        pub(crate) f10: i32,
+        pub(crate) f11: i32,
+        pub(crate) f12: i32,
+        pub(crate) f13: i32,
+        pub(crate) f14: i32,
+        pub(crate) f15: i32,
+        pub(crate) f16: i32,
+        pub(crate) f17: i32,
+        pub(crate) f18: i32,
+        pub(crate) f19: i32,
+    }
+
+    #[derive(Hollow)]
+    pub(crate) struct Narrow {
+        pub(crate) n0: i32,
+        pub(crate) n1: i32,
+        pub(crate) n2: i32,
+        pub(crate) n3: i32,
+        pub(crate) n4: i32,
+    }
+}
+
+#[test]
+fn fields_bind_in_any_order() {
+    let mut state = WriteState::new();
+    let decl = |prefix: &str, n: usize| -> String {
+        (0..n)
+            .rev()
+            .map(|i| format!("int {prefix}{i};"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let text = format!(
+        "Wide {{ {} int extra; }} Narrow {{ {} }}",
+        decl("f", 20),
+        decl("n", 5)
+    );
+    for s in schema::parse_all(&text).unwrap() {
+        state.add_type(s).unwrap();
+    }
+    {
+        let (wide, narrow) = (
+            state.object_type("Wide").unwrap(),
+            state.object_type("Narrow").unwrap(),
+        );
+        let mut w = state.writer();
+        let mut record = w.object(&wide);
+        // The state's field at position p is `f(19 - p)`; store 100 + i.
+        for p in 0..20 {
+            record.set_int(p, 100 + (19 - p) as i32);
+        }
+        record.set_int(20, -1).add().unwrap();
+        let mut record = w.object(&narrow);
+        for p in 0..5 {
+            record.set_int(p, 200 + (4 - p) as i32);
+        }
+        record.add().unwrap();
+    }
+    let read = snapshot(&mut state);
+    let wide = Model::<permuted::Wide>::new().unwrap().bind(&read);
+    let w = wide.all().next().unwrap();
+    assert_eq!((w.f0(), w.f7(), w.f19()), (Some(100), Some(107), Some(119)));
+    let narrow = Model::<permuted::Narrow>::new().unwrap().bind(&read);
+    let n = narrow.all().next().unwrap();
+    assert_eq!((n.n0(), n.n4()), (Some(200), Some(204)));
 }

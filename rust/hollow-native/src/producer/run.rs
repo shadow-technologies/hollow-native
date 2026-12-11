@@ -115,10 +115,12 @@ impl ProducerInner {
         }
         self.listeners.each(|l| l.cycle_started(version));
         let start = Instant::now();
+        self.metrics_pending = true;
         let result = self.cycle(version, populate);
         // The producer's own state, the metrics included, is complete before
-        // a listener hears of it: a listener's panic loses nothing.
-        self.update_metrics(&result);
+        // a listener hears of it: a listener's panic loses nothing. An
+        // announcement recorded the cycle already.
+        self.update_metrics(result.as_ref().ok().copied());
         let status = Status {
             version,
             elapsed: start.elapsed(),
@@ -137,15 +139,20 @@ impl ProducerInner {
         result.map(|_| self.current.as_ref().map(|&(v, _)| v))
     }
 
-    fn update_metrics(&mut self, result: &Result<bool, Error>) {
+    /// Records the running cycle's outcome in the metrics, once: `None` for
+    /// a failed cycle, whether it published a state otherwise.
+    fn update_metrics(&mut self, outcome: Option<bool>) {
+        if !std::mem::replace(&mut self.metrics_pending, false) {
+            return;
+        }
         let metrics = &mut self.metrics;
         metrics.cycles_completed += 1;
-        match result {
-            Err(_) => metrics.cycles_failed += 1,
-            Ok(published) => {
+        match outcome {
+            None => metrics.cycles_failed += 1,
+            Some(published) => {
                 metrics.cycles_succeeded += 1;
                 metrics.last_cycle_success = Some(SystemTime::now());
-                if *published {
+                if published {
                     metrics.last_announced_version = self.current.as_ref().map(|&(v, _)| v);
                 }
                 metrics.total_populated_ordinals = self.current.as_ref().map_or(0, |(_, s)| {
@@ -226,6 +233,9 @@ impl ProducerInner {
                 elapsed,
                 error: Some(&err),
             };
+            // As for a success: the metrics first (the write state is
+            // rolled back by the caller, which touches no metric).
+            self.update_metrics(None);
             self.listeners
                 .each(|l| l.announcement_completed(&status, None));
             return Err(err);
@@ -235,11 +245,13 @@ impl ProducerInner {
             elapsed,
             error: None,
         };
-        // Announced: the producer is on the new version, and its cycle is
-        // over, before any listener hears of it, so that a listener's panic
-        // cannot leave it behind what consumers were told.
+        // Announced: the producer is on the new version, its cycle is over
+        // and its metrics updated, before any listener hears of it, so that
+        // a listener's panic cannot leave it behind what consumers were
+        // told.
         let previous = self.current.replace((version, pending));
         self.in_cycle = false;
+        self.update_metrics(Some(true));
         let Some((_, state)) = &self.current else {
             unreachable!("the state was just set")
         };

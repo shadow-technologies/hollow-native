@@ -59,6 +59,7 @@ const AWKWARD: &[&str] = &[
     "fn",
     "gen",
     "ordinal",
+    "located",
     "read_owned",
     "foo",
     "Foo",
@@ -759,7 +760,11 @@ fn check(source: &str) -> BTreeMap<String, Schema> {
             .cloned()
             .unwrap_or_else(|| format!("{}Ref", s.ident));
         handles.insert(handle);
-        let mut fields = BTreeSet::from(["ordinal".to_owned(), "read_owned".to_owned()]);
+        let mut fields = BTreeSet::from([
+            "ordinal".to_owned(),
+            "located".to_owned(),
+            "read_owned".to_owned(),
+        ]);
         for f in &s.fields {
             assert!(valid_ident(&f.ident), "field {:?}", f.ident);
             let plain = f.ident.strip_prefix("r#").unwrap_or(&f.ident).to_owned();

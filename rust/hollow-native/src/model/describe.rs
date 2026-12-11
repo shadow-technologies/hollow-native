@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 use super::{Error, Field, HollowType, Mode};
+use crate::schema::path::KeyChecker;
 use crate::schema::{FieldType, ListSchema, MapSchema, ObjectSchema, Schema, SetSchema};
 
 /// The options of a field, as its `#[hollow(...)]` attribute gives them:
@@ -535,13 +536,15 @@ impl DescribeInner {
     }
 
     /// Checks that every primary key and hash key path of the model leads to
-    /// a field.
+    /// a field, by the rules of [`crate::schema::path`] (Java's
+    /// `FieldPaths.createFieldPathForPrimaryKey`).
     fn check_keys(&self) -> Result<(), Error> {
         let lookup = |name: &str| {
             self.names
                 .get(name)
                 .and_then(|&n| self.nodes[n].schema.as_ref())
         };
+        let mut checker = KeyChecker::new(lookup);
         // Each name once, in the order the types were met.
         for (node, n) in self.nodes.iter().enumerate() {
             if self.names.get(&n.name) != Some(&node) {
@@ -557,11 +560,13 @@ impl DescribeInner {
                 Schema::List(_) => continue,
             };
             for path in paths.unwrap_or_default() {
-                check_key_path(&lookup, owner, path).map_err(|reason| Error::InvalidKeyPath {
-                    type_name: owner.to_owned(),
-                    path: path.clone(),
-                    reason,
-                })?;
+                checker
+                    .check(owner, path)
+                    .map_err(|err| Error::InvalidKeyPath {
+                        type_name: owner.to_owned(),
+                        path: path.clone(),
+                        reason: err.reason().to_owned(),
+                    })?;
             }
         }
         Ok(())
@@ -601,69 +606,6 @@ impl DescribeInner {
         );
         out.into_boxed_slice()
     }
-}
-
-/// Checks that the key path `path` leads from the type `owner` to a field,
-/// as Java binds key paths (`FieldPaths.createFieldPathForPrimaryKey`): each
-/// segment but the last names a reference field, and a path that ends at a
-/// reference is expanded into the referenced type's only field or its
-/// single-field primary key, unless it ends in `!`. Returns why not.
-fn check_key_path<'s>(
-    lookup: &impl Fn(&str) -> Option<&'s Schema>,
-    owner: &str,
-    path: &str,
-) -> Result<(), String> {
-    let (path, expand) = match path.strip_suffix('!') {
-        Some(path) => (path, false),
-        None => (path, true),
-    };
-    if path.is_empty() {
-        return Err("the path is empty".to_owned());
-    }
-    let object = |name: &str| -> Result<&'s ObjectSchema, String> {
-        match lookup(name) {
-            Some(Schema::Object(o)) => Ok(o),
-            Some(_) => Err(format!("{name} is not an object type")),
-            None => Err(format!("{name} is not a type of the model")),
-        }
-    };
-    let mut current = owner.to_owned();
-    let mut last: Option<&'s FieldType> = None;
-    let segments: Vec<&str> = path.split('.').collect();
-    for (i, segment) in segments.iter().enumerate() {
-        let schema = object(&current)?;
-        let Some(field) = schema.fields().iter().find(|f| f.name() == *segment) else {
-            return Err(format!("no field {segment} in {current}"));
-        };
-        last = Some(field.field_type());
-        match field.field_type().referenced_type() {
-            Some(target) => current = target.to_owned(),
-            None if i + 1 < segments.len() => {
-                return Err(format!("field {segment} of {current} is not a reference"));
-            }
-            None => {}
-        }
-    }
-    // The expansion steps into a new type each time; a model has no
-    // cycles, so it ends within as many steps as there are types.
-    while expand && matches!(last, Some(FieldType::Reference(_))) {
-        let schema = object(&current)?;
-        match (schema.fields(), schema.primary_key()) {
-            ([only], _) => {
-                last = Some(only.field_type());
-                if let Some(target) = only.field_type().referenced_type() {
-                    current = target.to_owned();
-                }
-            }
-            (_, Some([key])) => return check_key_path(lookup, &current, key),
-            _ => {
-                return Err(format!(
-                    "the path ends at a reference to {current}, which has neither a single field nor a single-field primary key; end the path at a field, or with `!`"
-                ));
-            }
-        }
-    }
-    Ok(())
 }
 
 /// The default hash key of a set or map whose elements (keys) are the
@@ -755,11 +697,20 @@ impl Describe<'_> {
     ///
     /// # Errors
     ///
-    /// [`Error::NameConflict`] when the name is taken by another schema, and
+    /// [`Error::NameConflict`] when the name is taken by another schema,
     /// [`Error::InvalidOption`] for collection options on the referencing
-    /// field.
+    /// field, and for a [`FieldType::Reference`]: a reference names a type
+    /// the model must describe too, which an object type's
+    /// [`ObjectDescribe::field`] does.
     pub fn one_field(&mut self, field: &str, field_type: FieldType) -> Result<(), Error> {
         self.check_not_collection()?;
+        if matches!(field_type, FieldType::Reference(_)) {
+            return Err(Error::InvalidOption {
+                type_name: self.type_name().to_owned(),
+                field: field.to_owned(),
+                reason: "one_field describes a value stored in the record; describe a reference with Describe::object and ObjectDescribe::field, which describe the referenced type too",
+            });
+        }
         let name = self.type_name().to_owned();
         let schema = ObjectSchema::new(
             name,

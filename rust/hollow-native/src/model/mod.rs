@@ -51,7 +51,8 @@
 //! [`AddContext`], [`ObjectWriter`] and [`FieldWriter`] (adding);
 //! [`BindContext`], [`ObjectBind`], [`FieldBind`] and the bound views
 //! [`ObjectView`], [`InlineView`], [`RefView`], [`BoxedView`],
-//! [`ListView`], [`SetView`], [`MapView`] with [`RecordAt`] (reading); and
+//! [`EnumView`], [`ListView`], [`SetView`], [`MapView`] with [`RecordAt`]
+//! (reading); and
 //! the modes [`Standard`] and [`Inline`]. An application need not name them.
 //!
 //! # A first example
@@ -250,6 +251,12 @@
 //! itself is refused when it is described, with an
 //! [`Error::CircularReference`] naming the cycle.
 //!
+//! The same recursion bounds how deep a data model compiles: with Rust's
+//! default `recursion_limit` (128), a chain of about 30 references through
+//! structs, or 60 through collections, fails with `error[E0275]`;
+//! `#![recursion_limit = "256"]` at the crate root about doubles both
+//! ([`crate::codegen`] refuses chains longer than 24).
+//!
 //! # The derive's attributes
 //!
 //! `#[derive(Hollow)]` applies to a struct with named fields and no generic
@@ -304,11 +311,12 @@
 //! an enum, `primary_key` on a field), a value of the wrong form, `inline`
 //! together with `type_name` or the collection options, `skip` with any
 //! other option, `key` with the struct's `primary_key`, an empty name,
-//! `shards` that is not a power of two, two fields (or variants) with one
-//! name, a field named `ordinal` or `read_owned` (the handle's methods), a
-//! struct that names itself in a field's type (`Self`, or its identifier,
-//! at any depth), generic parameters, lifetimes, tuple and unit structs,
-//! unions, and enum variants with fields.
+//! `shards` that is not a power of two, more than twelve `key` fields (a
+//! typed key is a tuple of up to twelve), two fields (or variants) with
+//! one name, a field named `ordinal`, `located` or `read_owned` (the
+//! handle's methods), a struct that names itself in a field's type (`Self`, or its
+//! identifier, at any depth), generic parameters, lifetimes, tuple, unit
+//! and `#[repr(packed)]` structs, unions, and enum variants with fields.
 //!
 //! The trait system refuses, at compile time, a field type that does not
 //! implement [`Field`] in the mode its options select (`inline` on a
@@ -354,10 +362,16 @@
 //!
 //! The expansion is hygienic: inside the `const _: () = { ... };` block
 //! that holds the implementations, it imports nothing but this module as
-//! `__model`, and names `Result`, `Option`, `Cow` and `Default` by their
-//! full paths, so that a model module with its own `Result` alias, or types
-//! named `Inline` or `Ordinal`, compiles. The field types are the user's
-//! tokens, resolved where the struct is.
+//! `__model`, names `Result`, `Option`, `Cow` and `Default` by their full
+//! paths, and calls trait methods and getters by path, so that a model
+//! module with its own `Result` alias, types named `Inline` or `Ordinal`,
+//! fields named after trait methods (`clone`, `fmt`, `into`), or
+//! `#![no_implicit_prelude]`, compiles. The field types are the user's
+//! tokens, resolved where the struct is. The handle has the struct's
+//! visibility and each getter its field's; every mapped field's type must
+//! be at least as visible as the struct (the struct's `HollowType`
+//! implementation names its view; a less visible one is
+//! `error[E0446]`: make the type as visible, or `skip` the field).
 //!
 //! # Typed reads
 //!
@@ -372,8 +386,10 @@
 //! getter reads it, so that following a reference to read only its ordinal
 //! costs nothing more. Collections iterate typed values. A type the state
 //! does not hold binds to nothing and reads as having no records; a field
-//! it does not hold, or holds with another type, reads as null: Java's
-//! missing-type behaviour. Binding never fails.
+//! it does not hold, or holds with another type, reads as null, and a
+//! collection type it holds with other element, key or value types reads
+//! as absent (its handles empty): Java's missing-type behaviour. Binding
+//! never fails.
 //!
 //! Measured on the parity suite's performance dataset (40,000 records of
 //! its catalog model), reading every field of every record through
@@ -441,14 +457,14 @@ mod view;
 
 pub use add::{AddContext, FieldWriter, ObjectWriter};
 pub use bind::{
-    BindContext, BoxedView, FieldBind, InlineView, ListView, MapView, ObjectBind, ObjectView,
-    RecordAt, RefView, SetView,
+    BindContext, BoxedView, EnumView, FieldBind, InlineView, ListView, MapView, ObjectBind,
+    ObjectView, RecordAt, RefView, SetView,
 };
 pub use describe::{Describe, FieldDescribe, FieldOptions, ObjectDescribe, ObjectOptions};
 pub(crate) use describe::{Described, Shape};
 pub use error::Error;
 pub use handles::{EnumRef, ListRef, MapRef, SetRef};
-pub use index::{HashIndex, PrimaryKeyIndex, UniqueIndex};
+pub use index::{AttachIndex, HashIndex, PrimaryKeyIndex, UniqueIndex};
 pub use mode::{Inline, Mode, Standard};
 pub use view::{Model, View};
 
@@ -668,14 +684,26 @@ pub trait PrimaryKey: HollowType {
 
 /// A fieldless enum mapped as Java maps an `enum`: to a type with the single
 /// field `string _name`, holding the variant's name. Implemented by
-/// `#[derive(Hollow)]`.
-pub trait HollowEnum: HollowType + Copy {
+/// `#[derive(Hollow)]`; the enum need not be `Copy` or `Clone`.
+pub trait HollowEnum: HollowType {
+    /// The `_name` each variant is written as, in declaration order: the
+    /// variant at index `i` is written as `NAMES[i]`.
+    const NAMES: &'static [&'static str];
+
+    /// The variant at `index` in declaration order, `None` past the last.
+    fn from_index(index: usize) -> Option<Self>;
+
     /// The `_name` the variant is written as.
-    fn name(self) -> &'static str;
+    fn name(&self) -> &'static str;
 
     /// The variant written as `name`, or `None` for a name no variant has
     /// (a newer producer's).
-    fn from_name(name: HollowStr<'_>) -> Option<Self>;
+    fn from_name(name: HollowStr<'_>) -> Option<Self> {
+        Self::NAMES
+            .iter()
+            .position(|n| name == *n)
+            .and_then(Self::from_index)
+    }
 }
 
 /// A set whose elements are added in the order of the `Vec`: Java's

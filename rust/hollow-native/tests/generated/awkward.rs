@@ -218,8 +218,7 @@ pub struct Foo2 {
     pub x: Option<f64>,
 }
 
-#[doc = "The Hollow type `x\"y"]
-#[doc = "*/ z`:"]
+#[doc = "The Hollow type `x\"y\\n*/ z`:"]
 #[doc = ""]
 #[doc = "```text"]
 #[doc = "x\"y"]
@@ -279,8 +278,7 @@ pub struct XYZ {
     #[doc = "`bytes a b`"]
     #[hollow(name = "a b")]
     pub a_b: Option<Vec<u8>>,
-    #[doc = "`string q\"\\"]
-    #[doc = "`"]
+    #[doc = "`string q\"\\\\n`"]
     #[hollow(name = "q\"\\\n", inline)]
     pub q: Option<String>,
     #[doc = "`long ID`"]

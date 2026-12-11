@@ -21,6 +21,8 @@
 //! an expansion that enters the same type twice would never end, and is
 //! refused once it has entered more types than the data model holds.
 
+use std::collections::{HashMap, HashSet};
+
 use super::Schema;
 
 /// What one step of a resolved path reads from its type.
@@ -125,7 +127,7 @@ pub(crate) fn resolve<'s>(
         _ => (path, rules.auto_expand),
     };
     let mut steps = Vec::new();
-    let mut leads_to = walk(&lookup, root, path, rules.traverse, &mut steps)?;
+    let leads_to = walk(&lookup, root, path, rules.traverse, &mut steps)?;
     if !auto_expand {
         return Ok(steps);
     }
@@ -133,37 +135,137 @@ pub(crate) fn resolve<'s>(
     // type alone: entering a type a second time means it never ends, which
     // is certain once it has entered more types than there are.
     let mut budget = type_count;
-    while let Some(type_name) = leads_to {
+    let mut next = leads_to.map(|name| lookup(name).ok_or_else(|| not_bindable(name)));
+    while let Some(schema) = next {
+        let schema = schema?;
         budget = budget
             .checked_sub(1)
-            .ok_or_else(|| PathError::Invalid(format!("expanding into {type_name} never ends")))?;
-        let schema = lookup(type_name).ok_or_else(|| not_bindable(type_name))?;
-        let Schema::Object(object) = schema else {
-            return Err(PathError::Invalid(format!(
-                "the path cannot be expanded into {} type {type_name}",
-                schema.kind()
-            )));
-        };
-        match (object.fields(), object.primary_key()) {
-            ([field], _) => {
-                steps.push(Step {
-                    schema,
-                    kind: StepKind::Field(0),
-                });
-                leads_to = field.field_type().referenced_type();
-            }
-            (_, Some([key])) => {
-                leads_to = walk(&lookup, type_name, key, false, &mut steps)?;
-            }
-            _ => {
-                return Err(PathError::Invalid(format!(
-                    "the path cannot be expanded into {type_name}, which has more than one \
-                     field and no single-field primary key"
-                )));
-            }
-        }
+            .ok_or_else(|| never_ends(schema.name()))?;
+        next = expand_into(&lookup, schema, &mut steps)?
+            .map(|name| lookup(name).ok_or_else(|| not_bindable(name)));
     }
     Ok(steps)
+}
+
+/// One step of an expansion: appends the steps that enter `schema` (its
+/// only field, or the path of its single-field primary key) and returns
+/// the type they lead to, `None` when they reach a value or when the key
+/// ends in `!`.
+fn expand_into<'s>(
+    lookup: &impl Fn(&str) -> Option<&'s Schema>,
+    schema: &'s Schema,
+    steps: &mut Vec<Step<'s>>,
+) -> Result<Option<&'s str>, PathError> {
+    let type_name = schema.name();
+    let Schema::Object(object) = schema else {
+        return Err(PathError::Invalid(format!(
+            "the path cannot be expanded into {} type {type_name}",
+            schema.kind()
+        )));
+    };
+    match (object.fields(), object.primary_key()) {
+        ([field], _) => {
+            steps.push(Step {
+                schema,
+                kind: StepKind::Field(0),
+            });
+            Ok(field.field_type().referenced_type())
+        }
+        (_, Some([key])) => {
+            // Java resolves the key as a primary key path of its own
+            // (`createFieldPathForPrimaryKey`): a trailing `!` is stripped
+            // and ends the expansion there.
+            let (key, expand_key) = match key.strip_suffix('!') {
+                Some(key) => (key, false),
+                None => (key.as_str(), true),
+            };
+            let leads_to = walk(lookup, type_name, key, false, steps)?;
+            Ok(leads_to.filter(|_| expand_key))
+        }
+        _ => Err(PathError::Invalid(format!(
+            "the path cannot be expanded into {type_name}, which has more than one \
+             field and no single-field primary key"
+        ))),
+    }
+}
+
+/// Checks key paths ([`PathRules::KEY`]) over one data model, remembering
+/// what expanding into each type gives: checking every key of a data model
+/// is then linear in its size, however long its chains of single-field
+/// keys (a hostile blob's schemas may chain every type to the next). What
+/// [`resolve`] accepts, it accepts, with the same reasons.
+pub(crate) struct KeyChecker<'s, L> {
+    lookup: L,
+    /// The outcome of expanding into each type met so far.
+    expanded: HashMap<&'s str, Result<(), PathError>>,
+}
+
+impl<'s, L: Fn(&str) -> Option<&'s Schema>> KeyChecker<'s, L> {
+    /// A checker over the schemas `lookup` finds by name.
+    pub(crate) fn new(lookup: L) -> KeyChecker<'s, L> {
+        KeyChecker {
+            lookup,
+            expanded: HashMap::new(),
+        }
+    }
+
+    /// Checks the key path `path` from the type `root`.
+    pub(crate) fn check(&mut self, root: &str, path: &str) -> Result<(), PathError> {
+        let (path, auto_expand) = match path.strip_suffix('!') {
+            Some(path) => (path, false),
+            None => (path, true),
+        };
+        if path.is_empty() {
+            return Err(PathError::Invalid("the path is empty".to_owned()));
+        }
+        let mut steps = Vec::new();
+        let leads_to = walk(&self.lookup, root, path, false, &mut steps)?;
+        match leads_to {
+            Some(name) if auto_expand => self.expand(name),
+            _ => Ok(()),
+        }
+    }
+
+    /// The outcome of expanding into the type `name`: follows the
+    /// expansion until it ends or meets a type whose outcome is known, and
+    /// records the outcome for every type it entered.
+    fn expand(&mut self, name: &str) -> Result<(), PathError> {
+        // In order, and as a set: a chain may be as long as the model.
+        let mut entered: Vec<&'s str> = Vec::new();
+        let mut seen: HashSet<&'s str> = HashSet::new();
+        let mut next = Some((self.lookup)(name).ok_or_else(|| not_bindable(name)));
+        let mut steps = Vec::new();
+        let outcome = loop {
+            let schema = match next {
+                None => break Ok(()),
+                Some(Err(err)) => break Err(err),
+                Some(Ok(schema)) => schema,
+            };
+            let name = schema.name();
+            if let Some(known) = self.expanded.get(name) {
+                break known.clone();
+            }
+            if !seen.insert(name) {
+                break Err(never_ends(name));
+            }
+            entered.push(name);
+            steps.clear();
+            next = match expand_into(&self.lookup, schema, &mut steps) {
+                Ok(leads_to) => {
+                    leads_to.map(|name| (self.lookup)(name).ok_or_else(|| not_bindable(name)))
+                }
+                Err(err) => break Err(err),
+            };
+        };
+        for name in entered {
+            self.expanded.insert(name, outcome.clone());
+        }
+        outcome
+    }
+}
+
+fn never_ends(type_name: &str) -> PathError {
+    PathError::Invalid(format!("expanding into {type_name} never ends"))
 }
 
 fn not_bindable(type_name: &str) -> PathError {
@@ -237,15 +339,33 @@ mod tests {
     use super::*;
     use crate::schema::{Field, FieldType, ObjectSchema, parse_all};
 
+    /// Resolves a key path, and checks that the [`KeyChecker`] agrees.
     fn bind(text: &str, root: &str, path: &str) -> Result<Vec<(String, StepKind)>, PathError> {
         let schemas = parse_all(text).unwrap();
+        bind_over(&schemas, root, path)
+    }
+
+    fn bind_over(
+        schemas: &[Schema],
+        root: &str,
+        path: &str,
+    ) -> Result<Vec<(String, StepKind)>, PathError> {
         let lookup = |name: &str| schemas.iter().find(|s| s.name() == name);
-        resolve(lookup, schemas.len(), root, path, PathRules::KEY).map(|steps| {
+        let resolved = resolve(lookup, schemas.len(), root, path, PathRules::KEY).map(|steps| {
             steps
                 .into_iter()
                 .map(|s| (s.type_name().to_owned(), s.kind))
                 .collect()
-        })
+        });
+        if !path.trim_end_matches('!').is_empty() {
+            let checked = KeyChecker::new(lookup).check(root, path);
+            assert_eq!(
+                checked,
+                resolved.clone().map(drop),
+                "checker and resolver disagree on {root}.{path}"
+            );
+        }
+        resolved
     }
 
     const MODEL: &str = "
@@ -290,6 +410,60 @@ mod tests {
             not_bindable(bind("A { B b; }", "A", "b")),
             "expanding into a type that is not registered"
         );
+    }
+
+    /// A single-field primary key reached by an expansion is resolved as a
+    /// primary key path of its own, as Java's `FieldPaths` does
+    /// (`createFieldPathForPrimaryKey` on the key's path): its `!` is
+    /// stripped, and stops the expansion at the field it names.
+    #[test]
+    fn a_nested_key_ending_in_bang_stops_the_expansion() {
+        // The schema language has no `!` (nor has Java's): built in code.
+        fn object(name: &str, fields: &[(&str, FieldType)], key: &[&str]) -> Schema {
+            let fields = fields
+                .iter()
+                .map(|(n, t)| Field::new(*n, t.clone()))
+                .collect();
+            ObjectSchema::new(name, fields, key).unwrap().into()
+        }
+        let reference = |t: &str| FieldType::Reference(t.to_owned());
+        let schemas = [
+            object("C", &[("v", FieldType::Int), ("w", FieldType::Int)], &[]),
+            object(
+                "B",
+                &[("c", reference("C")), ("y", FieldType::Int)],
+                &["c!"],
+            ),
+            object("A", &[("b", reference("B")), ("x", FieldType::Int)], &["b"]),
+            object(
+                "B2",
+                &[("c", reference("C")), ("y", FieldType::Int)],
+                &["c"],
+            ),
+            object(
+                "A2",
+                &[("b", reference("B2")), ("x", FieldType::Int)],
+                &["b"],
+            ),
+            object("S", &[("value", FieldType::String)], &[]),
+            object(
+                "E",
+                &[("s", reference("S")), ("t", FieldType::Int)],
+                &["s!"],
+            ),
+            object("D", &[("e", reference("E")), ("z", FieldType::Int)], &["e"]),
+        ];
+        let bind = |root: &str, path: &str| bind_over(&schemas, root, path);
+        let s = |t: &str, f| (t.to_owned(), StepKind::Field(f));
+        // `b` expands into B's key `c!`, which ends at the reference to C.
+        assert_eq!(bind("A", "b"), Ok(vec![s("A", 0), s("B", 0)]));
+        assert_eq!(bind("B", "c!"), Ok(vec![s("B", 0)]));
+        // Without the `!`, C (two fields, no key) cannot be expanded.
+        assert!(matches!(bind("A2", "b"), Err(PathError::Invalid(_))));
+        // A nested `!` key stops before the single-field type it would
+        // otherwise enter.
+        assert_eq!(bind("D", "e"), Ok(vec![s("D", 0), s("E", 0)]));
+        assert_eq!(bind("D", "e.s"), Ok(vec![s("D", 0), s("E", 0), s("S", 0)]));
     }
 
     /// A type that refers to itself expands forever; Java overflows its
@@ -342,6 +516,61 @@ mod tests {
             };
             let steps = resolve(lookup, N + 1, "T0", "r", PathRules::KEY).map(|s| s.len());
             assert_eq!(steps, Ok(N + 1));
+        });
+    }
+
+    /// Checking the key of every type of such a chain is linear: each
+    /// type's expansion is followed once (resolving each would follow
+    /// the rest of the chain from every type, 5 * 10^9 steps). A cycle
+    /// met on the way is refused once, for every type that leads to it.
+    #[test]
+    fn checking_every_key_of_a_long_chain_is_linear() {
+        const N: usize = 100_000;
+        let test = concat!(
+            module_path!(),
+            "::checking_every_key_of_a_long_chain_is_linear"
+        );
+        crate::test_util::on_small_stack(test, || {
+            let schema = |i: usize, next: usize| -> Schema {
+                let fields = vec![
+                    Field::new("r", FieldType::Reference(format!("T{next}"))),
+                    Field::new("x", FieldType::Int),
+                ];
+                ObjectSchema::new(format!("T{i}"), fields, &["r"])
+                    .unwrap()
+                    .into()
+            };
+            // T0 -> T1 -> ... -> TN, which ends at a value; then a chain
+            // that ends in a cycle (U0 -> ... -> UN -> UN).
+            let mut schemas: Vec<Schema> = (0..N).map(|i| schema(i, i + 1)).collect();
+            schemas.push(
+                ObjectSchema::new(format!("T{N}"), vec![Field::new("v", FieldType::Int)], &[])
+                    .unwrap()
+                    .into(),
+            );
+            let by_name: HashMap<String, usize> = schemas
+                .iter()
+                .enumerate()
+                .map(|(i, s)| (s.name().to_owned(), i))
+                .collect();
+            let lookup = |name: &str| by_name.get(name).map(|&i| &schemas[i]);
+            let mut checker = KeyChecker::new(lookup);
+            for i in (0..N).rev().step_by(7).chain(0..N) {
+                assert_eq!(checker.check(&format!("T{i}"), "r"), Ok(()));
+            }
+            let mut cyclic: Vec<Schema> = (0..N).map(|i| schema(i, i + 1)).collect();
+            cyclic.push(schema(N, N));
+            let lookup = |name: &str| {
+                let i: usize = name.strip_prefix('T')?.parse().ok()?;
+                cyclic.get(i)
+            };
+            let mut checker = KeyChecker::new(lookup);
+            for i in 0..=N {
+                assert!(matches!(
+                    checker.check(&format!("T{i}"), "r"),
+                    Err(PathError::Invalid(why)) if why.contains("never ends")
+                ));
+            }
         });
     }
 }

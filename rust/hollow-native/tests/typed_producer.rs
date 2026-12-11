@@ -186,3 +186,87 @@ fn a_change_of_an_unregistered_type_is_refused() {
     }
     assert!(text.contains("Movie"), "the error names the type: {text}");
 }
+
+/// A model hands out its typed indexes as consumer attachments: each
+/// version's bundle holds the indexes over its state, updated from the
+/// previous version's across the delta.
+#[test]
+fn typed_indexes_follow_a_consumer_as_attachments() {
+    let store = InMemoryPublisher::new();
+    let mut producer = Producer::builder(store.clone()).build().unwrap();
+    producer.initialize_data_model_for::<Movie>().unwrap();
+    let movies = Model::<Movie>::new().unwrap();
+    let actors = Model::<Actor>::new().unwrap();
+    let consumer = Consumer::builder(store.clone()).build();
+    let by_id = consumer.attach(movies.primary_key_index());
+    let by_title = consumer.attach(movies.unique_index(["title"]));
+    let by_actor = consumer.attach(movies.hash_index(["actors.element.actorId"]));
+    let cast_by_year =
+        consumer.attach(movies.hash_index_with_select(&actors, "actors.element", ["releaseYear"]));
+
+    let mut cycle = |values: Vec<Movie>| {
+        let version = producer
+            .run_cycle(|cycle| {
+                let mut writer = cycle.writer();
+                values.iter().try_for_each(|m| writer.add(m).map(drop))
+            })
+            .unwrap()
+            .expect("a changed cycle publishes a version");
+        consumer.refresh_to(version).unwrap();
+    };
+    let names = |found: Vec<Option<hollow_native::read::HollowStr<'_>>>| -> Vec<String> {
+        let mut names: Vec<String> = found.into_iter().flatten().map(String::from).collect();
+        names.sort();
+        names
+    };
+
+    cycle(vec![
+        movie(1, "The Matrix", 1999, &[(101, "Keanu Reeves")]),
+        movie(
+            2,
+            "Speed",
+            1994,
+            &[(101, "Keanu Reeves"), (103, "Sandra Bullock")],
+        ),
+    ]);
+    let bundle = consumer.current();
+    let by_id_now = bundle.get(&by_id).unwrap();
+    assert_eq!(by_id_now.find(2).and_then(|m| m.release_year()), Some(1994));
+    let found = bundle.get(&by_title).unwrap().find("Speed");
+    assert_eq!(found.and_then(|m| m.id()), Some(2));
+    assert_eq!(
+        bundle.get(&by_actor).unwrap().find_matches(101i64).count(),
+        2
+    );
+    let cast = bundle.get(&cast_by_year).unwrap();
+    let cast: Vec<_> = cast.find_matches(1994).map(|a| a.actor_name()).collect();
+    assert_eq!(names(cast), ["Keanu Reeves", "Sandra Bullock"]);
+
+    cycle(vec![
+        movie(2, "Speed", 1994, &[(103, "Sandra Bullock")]),
+        movie(3, "Point Break", 1991, &[(101, "Keanu Reeves")]),
+    ]);
+    let bundle = consumer.current();
+    assert!(bundle.get(&by_id).unwrap().find(1).is_none());
+    assert_eq!(
+        bundle
+            .get(&by_id)
+            .unwrap()
+            .find(3)
+            .and_then(|m| m.release_year()),
+        Some(1991)
+    );
+    assert!(bundle.get(&by_title).unwrap().find("The Matrix").is_none());
+    let keanu: Vec<i64> = bundle
+        .get(&by_actor)
+        .unwrap()
+        .find_matches(101i64)
+        .filter_map(|m| m.id())
+        .collect();
+    assert_eq!(keanu, [3]);
+    let cast = bundle.get(&cast_by_year).unwrap();
+    let cast: Vec<_> = cast.find_matches(1994).map(|a| a.actor_name()).collect();
+    assert_eq!(names(cast), ["Sandra Bullock"]);
+    // The previous version's bundle still answers for its own state.
+    assert_eq!(by_id_now.find(1).and_then(|m| m.id()), Some(1));
+}

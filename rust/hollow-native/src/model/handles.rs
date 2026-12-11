@@ -10,12 +10,21 @@
 //! costs (Java's generated `HollowList`, `HollowSet` and `HollowMap` are
 //! lazy the same way), and iterating a type's collections locates each
 //! once. A handle of an ordinal that holds no record reads as empty.
+//!
+//! An element (key, value) is read as its type's value at the ordinal the
+//! collection stores. An ordinal that holds no record (a dangling element,
+//! which no producer writes, but a corrupt or filtered state may hold) is
+//! skipped by the iterators and `None` from [`ListRef::get`] for a
+//! one-field type (`String`, the boxed scalars); for a struct or a
+//! collection, whose handles keep their ordinal however the state reads,
+//! it is a handle that reads as absent (getters `None`, collections empty),
+//! as Java's generated API reads one.
 
 use std::fmt;
 use std::marker::PhantomData;
 
 use super::bind::maybe;
-use super::{BoxedView, HollowEnum, HollowType, ListView, MapView, SetView};
+use super::{EnumView, HollowEnum, HollowType, ListView, MapView, SetView};
 use crate::read::{HollowStr, Key, ListRecord, MapRecord, Ordinal, SetRecord};
 
 /// Where a collection handle's record is: located, or an ordinal to locate.
@@ -25,12 +34,18 @@ enum At<R> {
     Ordinal(Ordinal),
 }
 
-/// Reads the element record at `ordinal` into an owned value.
-fn read_element<T: HollowType>(view: &T::TypeView, ordinal: Ordinal) -> Result<T, super::Error> {
+/// Reads the element record at `ordinal` into an owned value; the type is
+/// named `type_name` in the state (the model's name for it, which a field
+/// option may make another than `T`'s default).
+fn read_element<T: HollowType>(
+    view: &T::TypeView,
+    ordinal: Ordinal,
+    type_name: impl FnOnce() -> String,
+) -> Result<T, super::Error> {
     match T::get(view, ordinal) {
         Some(value) => T::read_owned(value),
         None => Err(super::Error::MissingRecord {
-            type_name: T::type_name().into_owned(),
+            type_name: type_name(),
             ordinal,
         }),
     }
@@ -122,7 +137,7 @@ impl<'a, T: HollowType> ListRef<'a, T> {
     pub fn read_owned(self) -> Result<Vec<T>, super::Error> {
         let element = self.view.element();
         maybe(self.record().map(|r| r.iter()))
-            .map(|ordinal| read_element::<T>(element, ordinal))
+            .map(|ordinal| read_element::<T>(element, ordinal, || self.view.element_type()))
             .collect()
     }
 }
@@ -227,7 +242,7 @@ impl<'a, T: HollowType> SetRef<'a, T> {
     pub fn read_owned(self) -> Result<Vec<T>, super::Error> {
         let element = self.view.element();
         maybe(self.record().map(|r| r.iter()))
-            .map(|ordinal| read_element::<T>(element, ordinal))
+            .map(|ordinal| read_element::<T>(element, ordinal, || self.view.element_type()))
             .collect()
     }
 }
@@ -338,8 +353,8 @@ impl<'a, K: HollowType, V: HollowType> MapRef<'a, K, V> {
         maybe(self.record().map(|r| r.iter()))
             .map(|(k, v)| {
                 Ok((
-                    read_element::<K>(self.view.key(), k)?,
-                    read_element::<V>(self.view.value(), v)?,
+                    read_element::<K>(self.view.key(), k, || self.view.key_type())?,
+                    read_element::<V>(self.view.value(), v, || self.view.value_type())?,
                 ))
             })
             .collect()
@@ -367,7 +382,7 @@ impl<K: HollowType, V: HollowType> fmt::Debug for MapRef<'_, K, V> {
 /// A record of an enum type read through a typed view: its `_name`, and the
 /// variant it names. `Copy`, two words.
 pub struct EnumRef<'a, E> {
-    view: &'a BoxedView<str>,
+    view: &'a EnumView,
     ordinal: Ordinal,
     variant: PhantomData<fn() -> E>,
 }
@@ -375,7 +390,7 @@ pub struct EnumRef<'a, E> {
 impl<'a, E: HollowEnum> EnumRef<'a, E> {
     /// The record at `ordinal` of the enum type bound as `view`: what a
     /// derived enum's [`HollowType::get`] returns.
-    pub fn new(view: &'a BoxedView<str>, ordinal: Ordinal) -> EnumRef<'a, E> {
+    pub fn new(view: &'a EnumView, ordinal: Ordinal) -> EnumRef<'a, E> {
         EnumRef {
             view,
             ordinal,
@@ -390,13 +405,15 @@ impl<'a, E: HollowEnum> EnumRef<'a, E> {
 
     /// The `_name` as stored, `None` when it is null.
     pub fn name(self) -> Option<HollowStr<'a>> {
-        self.view.get(self.ordinal)
+        self.view.name(self.ordinal)
     }
 
     /// The variant the record names, `None` when its name is null or names
-    /// no variant (a newer producer's).
+    /// no variant (a newer producer's). A lookup: each record's variant is
+    /// found when the view is bound.
+    #[inline]
     pub fn get(self) -> Option<E> {
-        self.name().and_then(E::from_name)
+        E::from_index(self.view.variant(self.ordinal)?)
     }
 
     /// The variant, for [`HollowType::read_owned`].
@@ -406,8 +423,11 @@ impl<'a, E: HollowEnum> EnumRef<'a, E> {
     /// [`Error::Null`](super::Error::Null) and
     /// [`Error::UnknownEnumName`](super::Error::UnknownEnumName).
     pub fn read_owned(self) -> Result<E, super::Error> {
+        if let Some(variant) = self.get() {
+            return Ok(variant);
+        }
         let name = self.name().ok_or(super::Error::Null)?;
-        E::from_name(name).ok_or_else(|| super::Error::UnknownEnumName {
+        Err(super::Error::UnknownEnumName {
             name: name.to_string(),
         })
     }
@@ -426,7 +446,7 @@ impl<E> fmt::Debug for EnumRef<'_, E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("EnumRef")
             .field("ordinal", &self.ordinal)
-            .field("name", &self.view.get(self.ordinal))
+            .field("name", &self.view.name(self.ordinal))
             .finish()
     }
 }

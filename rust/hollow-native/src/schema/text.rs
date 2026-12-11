@@ -68,7 +68,10 @@ impl FromStr for Schema {
 ///
 /// As in Java, tokens between declarations that cannot start one, such as a
 /// `;` after the closing brace of an object, are skipped. The types that
-/// schemas refer to need not be declared.
+/// schemas refer to need not be declared. Names are words (letters,
+/// digits, `_` and characters from U+00A0 on): a schema whose names hold
+/// spaces or ASCII punctuation (which binary schemas may) is written by
+/// [`Schema`]'s `Display` but does not parse back, as in Java.
 pub fn parse_all(text: &str) -> Result<Vec<Schema>, ParseError> {
     let mut parser = Parser::new(text);
     let mut schemas = Vec::new();

@@ -51,7 +51,8 @@ pub enum Error {
         reason: String,
     },
     /// A name or a schema is not one Hollow can represent (an empty or
-    /// too long name, two fields with one name).
+    /// too long name, two fields with one name). Transparent: it displays
+    /// as the schema error, and its source is the schema error's.
     InvalidSchema(SchemaError),
     /// A type's shard count is pinned twice with different counts, or is
     /// not a positive power of two.
@@ -85,7 +86,9 @@ pub enum Error {
         /// The ordinal.
         ordinal: Ordinal,
     },
-    /// An error reading back one field, with where it was found.
+    /// An error reading back one field, with where it was found. It
+    /// displays the field, and gives the error as its
+    /// [`source`](error::Error::source).
     Field {
         /// The object type.
         type_name: String,
@@ -159,11 +162,10 @@ impl fmt::Display for Error {
             Error::MissingRecord { type_name, ordinal } => {
                 write!(f, "no record of {type_name} at ordinal {ordinal}")
             }
+            // The cause is the source: an error describes its own layer.
             Error::Field {
-                type_name,
-                field,
-                source,
-            } => write!(f, "{type_name}.{field}: {source}"),
+                type_name, field, ..
+            } => write!(f, "reading field {type_name}.{field}"),
         }
     }
 }
@@ -171,7 +173,9 @@ impl fmt::Display for Error {
 impl error::Error for Error {
     fn source(&self) -> Option<&(dyn error::Error + 'static)> {
         match self {
-            Error::InvalidSchema(err) => Some(err),
+            // Transparent: displayed as the schema error, whose source is
+            // this one's.
+            Error::InvalidSchema(err) => err.source(),
             Error::Field { source, .. } => Some(&**source),
             _ => None,
         }
@@ -181,5 +185,49 @@ impl error::Error for Error {
 impl From<SchemaError> for Error {
     fn from(err: SchemaError) -> Error {
         Error::InvalidSchema(err)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::write;
+
+    /// An error and its causes, outermost first, as an application prints
+    /// them.
+    fn chain(err: &dyn error::Error) -> String {
+        let mut text = err.to_string();
+        let mut next = err.source();
+        while let Some(cause) = next {
+            text.push_str(": ");
+            text.push_str(&cause.to_string());
+            next = cause.source();
+        }
+        text
+    }
+
+    /// Each layer displays itself and gives its cause as `source()`, and a
+    /// transparent wrapper delegates both: printed as a chain, every cause
+    /// appears once (a field's error printed its cause twice).
+    #[test]
+    fn a_chain_names_each_cause_once() {
+        let nested = Error::Null
+            .in_field("Inner", "x")
+            .in_field("Outer", "inner");
+        assert_eq!(
+            chain(&nested),
+            "reading field Outer.inner: reading field Inner.x: null where the Rust type has no null"
+        );
+        let written = write::Error::Mapping(nested);
+        assert_eq!(
+            chain(&written),
+            "reading field Outer.inner: reading field Inner.x: null where the Rust type has no null"
+        );
+        let schema = Error::InvalidSchema(SchemaError::EmptyName);
+        assert_eq!(chain(&schema), SchemaError::EmptyName.to_string());
+        assert_eq!(
+            chain(&write::Error::Mapping(schema)),
+            SchemaError::EmptyName.to_string()
+        );
     }
 }

@@ -60,7 +60,7 @@
 //! | Option | Java | Effect |
 //! | --- | --- | --- |
 //! | `name = "field"` | the Java field's name | Names the field (default: the Rust name in lower camel case, `release_year` is `releaseYear`). |
-//! | `key` | `@HollowPrimaryKey` | Part of the primary key, in field order; the struct gets a typed key. |
+//! | `key` | `@HollowPrimaryKey` | Part of the primary key, in field order; the struct gets a typed key (at most twelve `key` fields). |
 //! | `inline` | `@HollowInline` | Stores a string or an `Option` of a scalar in the record. |
 //! | `type_name = "Name"` | `@HollowTypeName` on a field | Names the referenced type. |
 //! | `element_type_name = "Name"` | `@HollowCollectionTypeName` | Names a list's or set's element type. |
@@ -89,10 +89,13 @@
 //! `primary_key` on a field), a value of the wrong form, an empty name,
 //! `shards` that is not a power of two, `inline` with an option of a
 //! referenced type, `skip` with any other option, `key` fields together
-//! with `primary_key`, two fields (or variants) with one Hollow name, a
-//! field named `ordinal` or `read_owned` (the handle's methods), a struct
-//! that refers to itself (`Self`, or its own name, at any depth: Hollow
-//! data models have no cycles), and the refused shapes above.
+//! with `primary_key`, more than twelve `key` fields (the typed key is a
+//! tuple of up to twelve: declare a longer key with `primary_key`), two
+//! fields (or variants) with one Hollow name, a field named `ordinal`,
+//! `located` or `read_owned` (the handle's methods), a struct that refers to itself
+//! (`Self`, or its own name, at any depth: Hollow data models have no
+//! cycles), a `#[repr(packed)]` struct (the expansion borrows its fields),
+//! and the refused shapes above.
 //!
 //! A cycle through other types (`A` references `B`, which references `A`)
 //! is not visible to a derive, which sees one item: it fails to compile with
@@ -121,19 +124,49 @@
 //!   several), so that `PrimaryKeyIndex<Movie>::find` takes a typed key;
 //! - the handle `MovieRef<'a>`: a record read in place, `Copy`, four words
 //!   (the bound view of the type and where its record is), with the struct's
-//!   visibility, the methods `ordinal()` and `read_owned()`, one
-//!   `#[inline(always)]` getter per mapped field, named as the field,
-//!   returning `Option<<F as Field<M>>::Value<'a>>`, and `Debug`.
+//!   visibility, the methods `ordinal()`, `located()` (the same record,
+//!   located once for reads of several fields) and `read_owned()`, one
+//!   `#[inline(always)]` getter per mapped field, named as the field, with
+//!   the field's visibility (a private field's getter is private to the
+//!   module), returning `Option<<F as Field<M>>::Value<'a>>`, and `Debug`.
 //!
-//! For an enum: `impl HollowType` (a type with the single field
-//! `string _name`), `impl HollowEnum` (each variant's `_name`), `impl Field`
-//! and `impl KeyField` (an enum key is its `_name`); its records are read as
-//! `EnumRef<'a, E>`.
+//! For an enum (which need not be `Copy`): `impl HollowType` (a type with
+//! the single field `string _name`), `impl HollowEnum` (each variant's
+//! `_name`), `impl Field` and `impl KeyField` (an enum key is its `_name`);
+//! its records are read as `EnumRef<'a, E>`.
+//!
+//! # Visibility
+//!
+//! The handle has the struct's visibility, each getter its field's. Every
+//! mapped field's type must be at least as visible as the struct: the
+//! struct's implementation of `HollowType`, a public trait, names the
+//! bound view of each field's type (`<Hidden as Field>::View`), and Rust
+//! refuses a less visible type there (`error[E0446]: crate-private type
+//! `Hidden` in public interface`, reported on the derive). Make the field's
+//! type as visible as the struct, or leave the field out of the mapping
+//! with `#[hollow(skip)]`.
+//!
+//! # Deep data models
+//!
+//! The bound views nest as the types reference one another, and the
+//! compiler checks them recursively: with Rust's default recursion limit
+//! (128), a chain of about 30 references through structs, or 60 through
+//! collections, fails with `error[E0275]: overflow evaluating the
+//! requirement`. `#![recursion_limit = "256"]` at the crate root about
+//! doubles both.
 //!
 //! The implementations are in a `const _: () = { ... };` block that imports
 //! only the runtime module, so that a module with its own `Result` alias, or
-//! types named `Inline` or `Ordinal`, compiles. Every generated public item
-//! is documented, so that a crate with `#![deny(missing_docs)]` accepts it.
+//! types named `Inline` or `Ordinal`, compiles; every other item is named by
+//! its full path, and every method of a trait is called by path
+//! (`::core::iter::Iterator::map(...)`, `MovieRef::title(value)`), so that a
+//! module under `#![no_implicit_prelude]` compiles, and a field named after
+//! a trait method (`clone`, `fmt`, `into`, ...) reads the field. Every
+//! generated public item is documented, so that a crate with
+//! `#![deny(missing_docs)]` accepts it; names reach the documentation as
+//! code spans that render any name as text. `deprecated` is allowed in
+//! the expansion: deprecated fields, variants and types do not warn from
+//! it.
 
 #![deny(unsafe_code)]
 

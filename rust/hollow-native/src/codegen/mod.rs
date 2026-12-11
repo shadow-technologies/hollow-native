@@ -124,10 +124,11 @@
 //!   `element(...)`, `map_key(...)`, `map_value(...)` for a nested
 //!   collection with more. A conventional data model gets almost none.
 //! - **Primary keys** are `key` fields when every key path is a field of
-//!   the type itself stored in the record, each once, in field order (so
-//!   that the struct gets a typed [`PrimaryKey`](crate::model::PrimaryKey)),
+//!   the type itself stored in the record, each once, in field order, and
+//!   there are at most twelve (so that the struct gets a typed
+//!   [`PrimaryKey`](crate::model::PrimaryKey), a tuple of up to twelve),
 //!   and the struct's `primary_key` otherwise (a path through a reference,
-//!   or a key not in field order).
+//!   a key not in field order, or more than twelve fields).
 //! - Shard counts are not in schemas and are not generated: a consumer does
 //!   not need them.
 //!
@@ -161,14 +162,39 @@
 //!   takes a number (`Foo2`, `Foo3`, ...), a field trailing underscores
 //!   (`foo_bar_`). Struct identifiers are claimed first, in type name
 //!   order, then the handles (`<Struct>Ref`, given with `handle = "..."`
-//!   when taken), in the same order; within a struct, `ordinal` and
-//!   `read_owned` (the handle's methods) first, then the fields in schema
+//!   when taken), in the same order; within a struct, `ordinal`, `located`
+//!   and `read_owned` (the handle's methods) first, then the fields in schema
 //!   order.
 //!
 //! Names reach the output only inside string literals, escaped (any
 //! character outside printable ASCII as `\u{...}`), never in comments: the
 //! documentation is `#[doc = "..."]` attributes. A schema read from an
-//! untrusted blob cannot inject code.
+//! untrusted blob cannot inject code. In the documentation's text, names
+//! are Markdown code spans and code blocks whose fences no name can close,
+//! with line breaks and control characters written as escapes: a name
+//! holding backticks, Markdown or HTML renders as that text.
+//!
+//! # Limits
+//!
+//! The derive's bound views nest as the types do, and the compiler checks
+//! them recursively: with Rust's default `recursion_limit` (128), a chain
+//! of 30 references through structs compiles and 31 do not
+//! (`error[E0275]: overflow evaluating the requirement`), a chain through
+//! lists 60 (measured with Rust 1.100; `#![recursion_limit = "256"]` about
+//! doubles both). [`generate`] therefore refuses, with
+//! [`Error::TooDeep`], a data model with a chain of references longer than
+//! [`Config::max_depth`], 24 by default: every step counts as one, a field
+//! referencing a type as much as a list's element, which keeps a margin
+//! for the steepest case (structs). A data model that needs more raises
+//! both: `max_depth`, and the `recursion_limit` of the crate the output is
+//! compiled in. It also refuses ([`Error::TooLarge`]) a reference whose
+//! Rust type would nest more than 256 collections (a map of maps doubles
+//! them at each level).
+//!
+//! The work is linear in the size of the schemas: the types are visited in
+//! dependency order, without recursion, and each type's Rust form and key
+//! paths are worked out once, so that schemas read from a blob cannot make
+//! it overflow the stack or take quadratic time.
 //!
 //! # A type the schemas do not hold
 //!
@@ -212,12 +238,19 @@ pub struct Config {
     visibility: String,
     header: Option<String>,
     allow_missing_types: bool,
+    max_depth: usize,
 }
 
 impl Config {
+    /// The default of [`max_depth`](Config::max_depth): the longest chain
+    /// of references the generated source compiles with at Rust's default
+    /// `recursion_limit` (128), with a margin.
+    pub const DEFAULT_MAX_DEPTH: usize = 24;
+
     /// The defaults: this crate as `::hollow_native`, the derive as its
     /// re-export `::hollow_native::Hollow`, public structs and fields, no
-    /// header, and missing types refused.
+    /// header, missing types refused, and chains of references at most
+    /// [`DEFAULT_MAX_DEPTH`](Config::DEFAULT_MAX_DEPTH) long.
     pub fn new() -> Config {
         Config {
             crate_path: "::hollow_native".to_owned(),
@@ -225,6 +258,7 @@ impl Config {
             visibility: "pub".to_owned(),
             header: None,
             allow_missing_types: false,
+            max_depth: Config::DEFAULT_MAX_DEPTH,
         }
     }
 
@@ -244,7 +278,7 @@ impl Config {
 
     /// The visibility of the generated structs and their fields: `pub` (the
     /// default), `pub(crate)`, or `""` for private. The derive gives the
-    /// handles and their getters the structs' visibility.
+    /// handles the structs' visibility and each getter its field's.
     pub fn visibility(mut self, visibility: impl Into<String>) -> Config {
         self.visibility = visibility.into();
         self
@@ -263,6 +297,17 @@ impl Config {
     /// filtered read state.
     pub fn allow_missing_types(mut self, allow: bool) -> Config {
         self.allow_missing_types = allow;
+        self
+    }
+
+    /// The longest chain of references the data model may have, from any
+    /// type (a field's reference, a collection's element, a map's key or
+    /// value: one step each); a deeper one is refused with
+    /// [`Error::TooDeep`]. See the [module](self) documentation, "Limits":
+    /// raise it together with the `recursion_limit` of the crate that
+    /// compiles the output.
+    pub fn max_depth(mut self, depth: usize) -> Config {
+        self.max_depth = depth;
         self
     }
 }
@@ -297,8 +342,8 @@ impl Default for Config {
 /// # Errors
 ///
 /// [`Error::DuplicateType`], [`Error::MissingType`] (unless
-/// [`Config::allow_missing_types`]), [`Error::CircularReference`] and
-/// [`Error::InvalidKeyPath`].
+/// [`Config::allow_missing_types`]), [`Error::CircularReference`],
+/// [`Error::InvalidKeyPath`], [`Error::TooDeep`] and [`Error::TooLarge`].
 pub fn generate(schemas: &[Schema], config: &Config) -> Result<String, Error> {
     let plan = Plan::new(schemas, config)?;
     let mut out = String::new();
@@ -324,25 +369,27 @@ pub fn generate(schemas: &[Schema], config: &Config) -> Result<String, Error> {
     };
     for s in &plan.structs {
         out.push('\n');
-        let doc = if s.missing {
-            format!(
-                "`{}`: a type the schemas reference but do not hold (filtered out, say). Its fields are unknown, so it has none: a reference to it reads as a handle with the referenced ordinal.",
-                s.name
-            )
-        } else {
-            let schema = schemas
-                .iter()
-                .find(|x| x.name() == s.name)
-                .expect("a planned struct has a schema");
-            // The schema's own line breaks, not those of its names.
-            let text = schema.to_string();
-            format!("The Hollow type `{}`:\n\n```text\n{text}\n```", s.name)
+        let doc = match plan.types[s.name].shape {
+            plan::Shape::Object(schema) => format!(
+                "The Hollow type {}:\n\n{}",
+                names::doc_code(s.name),
+                names::doc_code_block(&schema.to_string())
+            ),
+            _ => format!(
+                "{}: a type the schemas reference but do not hold (filtered out, say). Its fields are unknown, so it has none: a reference to it reads as a handle with the referenced ordinal.",
+                names::doc_code(s.name)
+            ),
         };
         push_doc(&mut out, "", &doc);
         if s.ident.len() > 1 && !s.ident.contains(|c: char| c.is_ascii_lowercase()) {
             // A name in capitals (`URL`) is kept as it is, so that it stays
             // apart from `Url`; clippy would have it in camel case.
             out.push_str("#[allow(clippy::upper_case_acronyms)]\n");
+        }
+        if s.fields.iter().any(|f| f.complex) {
+            // Collections nested deep enough for clippy's taste (the
+            // schemas nest them so).
+            out.push_str("#[allow(clippy::type_complexity)]\n");
         }
         out.push_str(&format!(
             "#[derive(Clone, Debug, Default, PartialEq, {})]\n",
@@ -368,7 +415,11 @@ pub fn generate(schemas: &[Schema], config: &Config) -> Result<String, Error> {
         }
         out.push_str(&format!("{vis}struct {} {{\n", s.ident));
         for (i, f) in s.fields.iter().enumerate() {
-            push_doc(&mut out, "    ", &format!("`{} {}`", f.field_type, f.name));
+            push_doc(
+                &mut out,
+                "    ",
+                &names::doc_code(&format!("{} {}", f.field_type, f.name)),
+            );
             let mut options = Vec::new();
             if f.rename {
                 options.push(format!("name = {}", string_literal(f.name)));
@@ -500,14 +551,14 @@ pub fn names(schemas: &[Schema], config: &Config) -> Result<Vec<TypeNames>, Erro
     let plan = Plan::new(schemas, config)?;
     let mut sorted: Vec<&Schema> = schemas.iter().collect();
     sorted.sort_by(|a, b| a.name().cmp(b.name()));
+    let structs: std::collections::HashMap<&str, &plan::Struct<'_>> =
+        plan.structs.iter().map(|s| (s.name, s)).collect();
     Ok(sorted
         .into_iter()
         .map(|schema| {
             let name = schema.name();
-            let getters = plan
-                .structs
-                .iter()
-                .find(|s| s.name == name)
+            let getters = structs
+                .get(name)
                 .map(|s| s.fields.iter().map(|f| f.ident.clone()).collect())
                 .unwrap_or_default();
             TypeNames {
@@ -619,6 +670,26 @@ pub enum Error {
         /// Why it does not resolve.
         reason: String,
     },
+    /// A type begins a chain of references longer than
+    /// [`Config::max_depth`]: the generated source would exceed the
+    /// compiler's recursion limit (see the [module](self) documentation,
+    /// "Limits").
+    TooDeep {
+        /// The first type found to begin a chain that long (the types that
+        /// reference it begin longer ones).
+        type_name: String,
+        /// The limit.
+        limit: usize,
+    },
+    /// A reference to the type would be written as a Rust type of more
+    /// than `limit` nested collections (a map of maps doubles them at each
+    /// level).
+    TooLarge {
+        /// The type.
+        type_name: String,
+        /// The limit.
+        limit: usize,
+    },
 }
 
 impl fmt::Display for Error {
@@ -640,6 +711,14 @@ impl fmt::Display for Error {
             } => write!(
                 f,
                 "key path {path} of type {type_name} does not resolve: {reason}"
+            ),
+            Error::TooDeep { type_name, limit } => write!(
+                f,
+                "type {type_name} begins a chain of references longer than {limit}, the most the generated source compiles with"
+            ),
+            Error::TooLarge { type_name, limit } => write!(
+                f,
+                "type {type_name} would be written as a Rust type of more than {limit} nested collections"
             ),
         }
     }

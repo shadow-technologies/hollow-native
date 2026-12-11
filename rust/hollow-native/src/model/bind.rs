@@ -11,15 +11,16 @@
 //! not change.
 
 use std::any::Any;
+use std::collections::HashMap;
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
 use super::describe::{Described, Shape};
-use super::{Field, HollowType, ListRef, MapRef, Mode, SetRef};
+use super::{Field, HollowEnum, HollowType, ListRef, MapRef, Mode, SetRef};
 use crate::read::{
-    ColumnType, ListRecord, ListState, MapRecord, MapState, ObjectRecord, ObjectState, Ordinal,
-    OrdinalSet, ReadState, SetRecord, SetState, reads_as,
+    ColumnType, HollowStr, ListRecord, ListState, MapRecord, MapState, ObjectRecord, ObjectState,
+    Ordinal, OrdinalSet, ReadState, SetRecord, SetState, reads_as,
 };
 use crate::schema::FieldType;
 
@@ -236,6 +237,7 @@ impl BindContext<'_> {
             inner: self.inner,
             node: self.node,
             state,
+            by_name: None,
         }
     }
 
@@ -256,13 +258,25 @@ impl BindContext<'_> {
         }
     }
 
-    /// Binds a list type of `T`, and `T`.
+    /// Binds an enum type: the column of its `_name`, and each record's
+    /// variant of `E`, looked up once here (an enum type has a record per
+    /// name), so that reading a variant is an array lookup.
+    pub fn enumeration<E: HollowEnum>(&mut self) -> EnumView {
+        let names = self.one_field::<str>();
+        let variants = Variants::of::<E>(&names);
+        EnumView { names, variants }
+    }
+
+    /// Binds a list type of `T`, and `T`. The state's type binds only if
+    /// its elements are of the type the model names: a list of another
+    /// type reads as absent, as a field of another type does.
     pub fn list<T: HollowType>(&mut self) -> ListView<T> {
         let (element, _) = self.inner.parts(self.node);
         let state = self
             .inner
             .state
             .list_type(self.inner.name(self.node))
+            .filter(|s| s.schema().element_type() == self.inner.name(element))
             .cloned();
         ListView {
             state,
@@ -270,13 +284,15 @@ impl BindContext<'_> {
         }
     }
 
-    /// Binds a set type of `T`, and `T`.
+    /// Binds a set type of `T`, and `T`, as [`list`](BindContext::list)
+    /// does: a set of another element type reads as absent.
     pub fn set<T: HollowType>(&mut self) -> SetView<T> {
         let (element, _) = self.inner.parts(self.node);
         let state = self
             .inner
             .state
             .set_type(self.inner.name(self.node))
+            .filter(|s| s.schema().element_type() == self.inner.name(element))
             .cloned();
         SetView {
             state,
@@ -284,13 +300,20 @@ impl BindContext<'_> {
         }
     }
 
-    /// Binds a map type from `K` to `V`, and `K` and `V`.
+    /// Binds a map type from `K` to `V`, and `K` and `V`, as
+    /// [`list`](BindContext::list) does: a map of other key or value types
+    /// reads as absent.
     pub fn map<K: HollowType, V: HollowType>(&mut self) -> MapView<K, V> {
         let (key, value) = self.inner.parts(self.node);
         let state = self
             .inner
             .state
             .map_type(self.inner.name(self.node))
+            .filter(|s| {
+                let schema = s.schema();
+                schema.key_type() == self.inner.name(key)
+                    && schema.value_type() == self.inner.name(value)
+            })
             .cloned();
         MapView {
             state,
@@ -316,7 +339,16 @@ pub struct ObjectBind<'b> {
     inner: &'b mut BindInner,
     node: usize,
     state: Option<Arc<ObjectState>>,
+    /// The state's fields by name, built on the first field that is not
+    /// at the model's position in a schema of more than
+    /// [`SCAN_FIELDS`] fields.
+    by_name: Option<HashMap<String, usize>>,
 }
+
+/// Up to this many fields, a field the state holds elsewhere than the
+/// model is found by scanning the schema; above, through a map built once
+/// per bound type, so that binding stays linear in the fields.
+const SCAN_FIELDS: usize = 16;
 
 impl ObjectBind<'_> {
     /// Binds the field at `position` (as described), of the Rust type `F`
@@ -332,12 +364,36 @@ impl ObjectBind<'_> {
             "type {} has no field at position {position}",
             self.inner.name(self.node)
         );
+        let found = self.find(position);
         F::bind(&mut FieldBind {
             inner: self.inner,
             node: self.node,
             position,
             state: self.state.as_ref(),
+            found,
         })
+    }
+
+    /// The position in the state's schema of the model's field at
+    /// `position`: the same position when the schemas agree there (the
+    /// state comes from the same model), found by name otherwise.
+    fn find(&mut self, position: usize) -> Option<usize> {
+        let fields = self.state.as_deref()?.schema().fields();
+        let name = &self.inner.fields(self.node)[position].name;
+        if fields.get(position).is_some_and(|f| f.name() == name) {
+            return Some(position);
+        }
+        if fields.len() <= SCAN_FIELDS {
+            return fields.iter().position(|f| f.name() == name);
+        }
+        let by_name = self.by_name.get_or_insert_with(|| {
+            fields
+                .iter()
+                .enumerate()
+                .map(|(i, f)| (f.name().to_owned(), i))
+                .collect()
+        });
+        by_name.get(name.as_str()).copied()
     }
 
     /// Ends the object type: its view, holding the type state and the
@@ -366,6 +422,8 @@ pub struct FieldBind<'b> {
     node: usize,
     position: usize,
     state: Option<&'b Arc<ObjectState>>,
+    /// The field's position in the state's schema, if it holds the field.
+    found: Option<usize>,
 }
 
 impl FieldBind<'_> {
@@ -379,8 +437,17 @@ impl FieldBind<'_> {
     /// (Java's missing-field behaviour).
     pub fn inline<C: ColumnType + ?Sized>(&mut self) -> InlineView<C> {
         InlineView {
-            field: position(self.state, self.name(), reads_as::<C>),
+            field: self.found_with(reads_as::<C>),
             value_type: PhantomData,
+        }
+    }
+
+    /// The field's position in the state's schema, if it holds it with a
+    /// type `matches` accepts; [`ABSENT`] otherwise.
+    fn found_with(&self, matches: impl FnOnce(&FieldType) -> bool) -> usize {
+        match (self.state, self.found) {
+            (Some(state), Some(i)) if matches(state.schema().fields()[i].field_type()) => i,
+            _ => ABSENT,
         }
     }
 
@@ -404,9 +471,7 @@ impl FieldBind<'_> {
                 )
             });
         let target_name = self.inner.name(target);
-        let field = position(self.state, self.name(), |t| {
-            t.referenced_type() == Some(target_name)
-        });
+        let field = self.found_with(|t| t.referenced_type() == Some(target_name));
         RefView {
             field,
             target: self.inner.bind_node::<T>(target),
@@ -471,6 +536,18 @@ impl<F> ObjectView<F> {
         match at {
             RecordAt::Located(record) => Some(record),
             RecordAt::Ordinal(ordinal) => self.state.as_deref()?.record(ordinal),
+        }
+    }
+
+    /// `at`, located: the record it refers to found once, so that reads of
+    /// several of its fields do not each locate it (a handle from a
+    /// reference holds an ordinal). `at` itself when it is located already,
+    /// or holds no record.
+    #[inline]
+    pub fn locate<'a>(&'a self, at: RecordAt<'a>) -> RecordAt<'a> {
+        match at {
+            RecordAt::Ordinal(_) => self.record(at).map_or(at, RecordAt::Located),
+            RecordAt::Located(_) => at,
         }
     }
 
@@ -594,6 +671,97 @@ impl<C: ColumnType + ?Sized> fmt::Debug for BoxedView<C> {
     }
 }
 
+/// An enum type bound to a read state ([`BindContext::enumeration`]): the
+/// [`TypeView`](HollowType::TypeView) of a derived enum. It holds the
+/// `_name` column and, for each record, the index of the variant its name
+/// names, so that [`EnumRef::get`](super::EnumRef::get) is a lookup.
+pub struct EnumView {
+    names: BoxedView<str>,
+    variants: Variants,
+}
+
+impl EnumView {
+    /// The `_name` of the record at `ordinal`, `None` when it is null or
+    /// there is no record.
+    #[inline]
+    pub fn name(&self, ordinal: Ordinal) -> Option<HollowStr<'_>> {
+        self.names.get(ordinal)
+    }
+
+    /// The index (in [`HollowEnum::NAMES`]) of the variant the record at
+    /// `ordinal` names; `None` when its name is null or names no variant,
+    /// or there is no record.
+    #[inline]
+    pub fn variant(&self, ordinal: Ordinal) -> Option<usize> {
+        self.variants.get(ordinal)
+    }
+
+    /// The ordinals of the type's records, `None` when the state does not
+    /// hold the type.
+    pub fn populated_ordinals(&self) -> Option<&OrdinalSet> {
+        self.names.populated_ordinals()
+    }
+}
+
+impl fmt::Debug for EnumView {
+    /// The `_name` column's summary.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EnumView")
+            .field("names", &self.names)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The variant of each record of an enum type: one entry per ordinal up to
+/// the last populated one (the variant's index plus one, 0 for none), or,
+/// when the ordinals are much sparser than the records (a table sized by
+/// the largest ordinal would then be large for the data), the populated
+/// ordinals with their variants, sorted.
+enum Variants {
+    Dense(Box<[u32]>),
+    Sparse(Box<[(Ordinal, u32)]>),
+}
+
+impl Variants {
+    fn of<E: HollowEnum>(names: &BoxedView<str>) -> Variants {
+        let Some(ordinals) = names.populated_ordinals() else {
+            return Variants::Dense(Box::new([]));
+        };
+        let variant = |ordinal| {
+            let name = names.get(ordinal)?;
+            let index = E::NAMES.iter().position(|n| name == *n)?;
+            u32::try_from(index + 1).ok()
+        };
+        let last = ordinals.last().map_or(0, |o| o as usize + 1);
+        if last <= 4 * ordinals.len() + 64 {
+            let mut table = vec![0; last];
+            for ordinal in ordinals.iter() {
+                table[ordinal as usize] = variant(ordinal).unwrap_or(0);
+            }
+            Variants::Dense(table.into_boxed_slice())
+        } else {
+            Variants::Sparse(
+                ordinals
+                    .iter()
+                    .filter_map(|o| Some((o, variant(o)?)))
+                    .collect(),
+            )
+        }
+    }
+
+    #[inline]
+    fn get(&self, ordinal: Ordinal) -> Option<usize> {
+        let entry = match self {
+            Variants::Dense(table) => *table.get(ordinal as usize)?,
+            Variants::Sparse(entries) => {
+                let at = entries.binary_search_by_key(&ordinal, |e| e.0).ok()?;
+                entries[at].1
+            }
+        };
+        (entry as usize).checked_sub(1)
+    }
+}
+
 /// A reference field bound to a read state ([`FieldBind::reference`]): its
 /// position, and the bound view of the referenced type, shared.
 pub struct RefView<V> {
@@ -673,6 +841,16 @@ impl<T: HollowType> ListView<T> {
         &self.element
     }
 
+    /// The element type's name in the state, for an error (`T`'s default
+    /// name when the state does not hold the list type, and so no
+    /// element).
+    pub(crate) fn element_type(&self) -> String {
+        self.state.as_deref().map_or_else(
+            || T::type_name().into_owned(),
+            |s| s.schema().element_type().to_owned(),
+        )
+    }
+
     /// The ordinals of the type's records, `None` when the state does not
     /// hold the type.
     pub fn populated_ordinals(&self) -> Option<&OrdinalSet> {
@@ -723,6 +901,15 @@ impl<T: HollowType> SetView<T> {
     #[inline]
     pub(crate) fn element(&self) -> &T::TypeView {
         &self.element
+    }
+
+    /// The element type's name in the state, as
+    /// [`ListView::element_type`] gives it.
+    pub(crate) fn element_type(&self) -> String {
+        self.state.as_deref().map_or_else(
+            || T::type_name().into_owned(),
+            |s| s.schema().element_type().to_owned(),
+        )
     }
 
     /// The ordinals of the type's records, `None` when the state does not
@@ -783,6 +970,23 @@ impl<K: HollowType, V: HollowType> MapView<K, V> {
     #[inline]
     pub(crate) fn value(&self) -> &V::TypeView {
         &self.value
+    }
+
+    /// The key type's name in the state, as [`ListView::element_type`]
+    /// gives an element's.
+    pub(crate) fn key_type(&self) -> String {
+        self.state.as_deref().map_or_else(
+            || K::type_name().into_owned(),
+            |s| s.schema().key_type().to_owned(),
+        )
+    }
+
+    /// The value type's name in the state.
+    pub(crate) fn value_type(&self) -> String {
+        self.state.as_deref().map_or_else(
+            || V::type_name().into_owned(),
+            |s| s.schema().value_type().to_owned(),
+        )
     }
 
     /// The ordinals of the type's records, `None` when the state does not

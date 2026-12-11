@@ -226,7 +226,9 @@ impl Field {
 /// The schema of a Hollow type, of any kind.
 ///
 /// Its [`Display`](fmt::Display) implementation writes it in the schema
-/// language, exactly as Java's `HollowSchema.toString` does.
+/// language, exactly as Java's `HollowSchema.toString` does: names are
+/// written as they are, so a schema whose names hold spaces or punctuation
+/// does not parse back ([`parse_all`]), as Java's does not.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Schema {
     /// An object type.
@@ -258,6 +260,37 @@ impl Schema {
             Schema::Set(_) => SchemaKind::Set,
             Schema::Map(_) => SchemaKind::Map,
         }
+    }
+
+    /// The schema without its primary key or hash key: what a generator
+    /// emits for a type whose key it leaves out.
+    pub(crate) fn without_key(&self) -> Schema {
+        match self {
+            Schema::Object(o) => Schema::Object(ObjectSchema {
+                primary_key: Vec::new(),
+                ..o.clone()
+            }),
+            Schema::Set(s) => Schema::Set(SetSchema {
+                hash_key: Vec::new(),
+                ..s.clone()
+            }),
+            Schema::Map(m) => Schema::Map(MapSchema {
+                hash_key: Vec::new(),
+                ..m.clone()
+            }),
+            Schema::List(_) => self.clone(),
+        }
+    }
+
+    /// An object type without fields named `name`, a name another schema
+    /// references (so it is encodable): what a generator emits for a type
+    /// the schemas reference but do not hold.
+    pub(crate) fn placeholder(name: &str) -> Schema {
+        Schema::Object(ObjectSchema {
+            name: name.to_owned(),
+            fields: Vec::new(),
+            primary_key: Vec::new(),
+        })
     }
 
     /// The names of the types the type refers to, in field order (a map's

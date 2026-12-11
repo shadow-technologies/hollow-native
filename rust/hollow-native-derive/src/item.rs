@@ -45,6 +45,8 @@ pub(crate) struct StructItem {
 /// A field of a struct.
 pub(crate) struct FieldItem {
     pub(crate) ident: Ident,
+    /// The field's visibility, which its getter takes.
+    pub(crate) vis: Visibility,
     pub(crate) ty: Type,
     /// `None` for a `skip` field, which is not mapped.
     pub(crate) mapped: Option<MappedField>,
@@ -111,6 +113,12 @@ fn parse_struct<'f>(
 ) -> Result<StructItem> {
     let options = attr::parse(&input.attrs, Site::Struct)?;
     let ident = input.ident.clone();
+    if let Some(span) = packed(&input.attrs) {
+        return Err(Error::new(
+            span,
+            "#[derive(Hollow)] does not apply to a `#[repr(packed)]` struct: the generated code borrows its fields, which a packed struct cannot lend (error E0793); remove `packed`",
+        ));
+    }
     let handle = match options.handle {
         Some(h) => {
             if h.value == ident {
@@ -126,6 +134,7 @@ fn parse_struct<'f>(
     let mut items = Vec::new();
     let mut names: HashMap<String, Span> = HashMap::new();
     let mut key_span = None;
+    let mut key_count = 0;
     for field in fields {
         let field_ident = field.ident.clone().expect("named fields have identifiers");
         let item = parse_field(field, field_ident, &ident)?;
@@ -141,8 +150,17 @@ fn parse_struct<'f>(
                 err.combine(Error::new(first, "the first field named so"));
                 return Err(err);
             }
-            if mapped.key && key_span.is_none() {
-                key_span = Some(item.ident.span());
+            if mapped.key {
+                key_count += 1;
+                if key_count > MAX_KEY_FIELDS {
+                    return Err(Error::new(
+                        item.ident.span(),
+                        format!(
+                            "a typed primary key has at most {MAX_KEY_FIELDS} `key` fields (its key is a tuple of their key forms); declare a longer key with `#[hollow(primary_key = \"a, b, ...\")]` on the struct instead, whose indexes take dynamically typed keys"
+                        ),
+                    ));
+                }
+                key_span.get_or_insert(item.ident.span());
             }
         }
         items.push(item);
@@ -181,8 +199,31 @@ fn parse_struct<'f>(
     })
 }
 
+/// The most `key` fields a struct has: the arity of the largest tuple that
+/// implements `hollow_native::read::Key`.
+const MAX_KEY_FIELDS: usize = 12;
+
+/// The span of `packed` in a `#[repr(...)]` attribute, if there is one.
+fn packed(attrs: &[syn::Attribute]) -> Option<Span> {
+    let mut found = None;
+    for attr in attrs.iter().filter(|a| a.path().is_ident("repr")) {
+        // A malformed `repr` is the compiler's to report.
+        let _ = attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("packed") {
+                found.get_or_insert(meta.path.span());
+            }
+            if meta.input.peek(syn::token::Paren) {
+                let _content;
+                syn::parenthesized!(_content in meta.input);
+            }
+            Ok(())
+        });
+    }
+    found
+}
+
 /// The methods of a handle, which no field can be named.
-const HANDLE_METHODS: [&str; 2] = ["ordinal", "read_owned"];
+const HANDLE_METHODS: [&str; 3] = ["ordinal", "located", "read_owned"];
 
 fn parse_field(field: &syn::Field, ident: Ident, owner: &Ident) -> Result<FieldItem> {
     let options = attr::parse(&field.attrs, Site::Field)?;
@@ -204,6 +245,7 @@ fn parse_field(field: &syn::Field, ident: Ident, owner: &Ident) -> Result<FieldI
         }
         return Ok(FieldItem {
             ident,
+            vis: field.vis.clone(),
             ty: field.ty.clone(),
             mapped: None,
         });
@@ -240,6 +282,7 @@ fn parse_field(field: &syn::Field, ident: Ident, owner: &Ident) -> Result<FieldI
         .map_or_else(|| lower_camel_case(&plain), |n| n.value);
     Ok(FieldItem {
         ident,
+        vis: field.vis.clone(),
         ty: field.ty.clone(),
         mapped: Some(MappedField {
             name,

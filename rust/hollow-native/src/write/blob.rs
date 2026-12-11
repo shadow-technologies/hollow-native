@@ -16,13 +16,17 @@
 //! Each shard of each type is encoded on its own, from the type's frozen
 //! records and write plan, which nothing changes while a blob is written,
 //! into a buffer of its own; up to [`WriteState`](super::WriteState)'s
-//! thread budget of scoped threads take the shards, largest first, and the
-//! buffers are written out in Java's order. The bytes are therefore the
-//! same whatever the number of threads. Java parallelises per type; Go
-//! encodes serially.
+//! thread budget of scoped threads take the shards in Java's order, and the
+//! calling thread writes each buffer, and frees it, as soon as its turn
+//! comes. The bytes are therefore the same whatever the number of threads,
+//! and the encoders run ahead of the writer by at most two shards per
+//! thread and 32 MiB of encoded bytes: writing a blob holds the shards in
+//! flight, never the whole blob (Java streams type by type too; Go encodes
+//! serially).
 
 use std::io::{self, Write};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread;
 
 use super::Error;
@@ -161,16 +165,6 @@ impl TypeJob<'_> {
         if shards > 1 {
             push_vint(out, self.plan.max_ordinal as i32);
         }
-    }
-
-    /// An estimate of the work of a shard, to start the largest first.
-    fn weight(&self) -> usize {
-        let set = if self.kind == BlobKind::Snapshot {
-            self.to
-        } else {
-            &self.added
-        };
-        set.count() / self.plan.num_shards as usize + 1
     }
 
     /// Encodes shard `shard`.
@@ -472,49 +466,148 @@ fn gap_encode(set: &BitSet, shards: u32, shard: u32) -> (Vec<u8>, usize) {
     (out, n)
 }
 
-/// Runs `jobs` (each a type and a shard, with its weight) on up to
-/// `threads` threads, largest first, and returns their outputs in order.
-fn run<J: Sync>(
+/// How far the encoders may run ahead of the writer: at most this many
+/// shards per thread are being encoded or wait to be written, and at most
+/// [`LOOK_AHEAD_BYTES`] of encoded bytes wait (exceeded by one shard when a
+/// single shard is larger).
+const LOOK_AHEAD_PER_THREAD: usize = 2;
+
+/// The encoded bytes that may wait to be written; see
+/// [`LOOK_AHEAD_PER_THREAD`].
+const LOOK_AHEAD_BYTES: usize = 32 << 20;
+
+/// What the encoders and the writer of [`stream`] share.
+struct Queue {
+    /// The next job to encode.
+    next: usize,
+    /// The jobs encoded and not written yet.
+    ready: Vec<Option<Vec<u8>>>,
+    /// Their bytes.
+    buffered: usize,
+    /// The next job to write.
+    written: usize,
+    /// The writer failed: the encoders stop.
+    stop: bool,
+    /// An encoder panicked: the writer stops waiting, and the panic is
+    /// resumed.
+    panicked: bool,
+    /// Buffers written and emptied, for the encoders to reuse (at most one
+    /// per thread): allocating each shard's buffer afresh made the kernel
+    /// map and zero its pages again for every shard.
+    spare: Vec<Vec<u8>>,
+}
+
+/// Encodes `jobs` with `encode` (into an empty buffer) on up to `threads`
+/// threads and hands each output to `emit` in job order, on the calling
+/// thread, as soon as its turn comes, so that an output's buffer is reused
+/// once written and the encoders run ahead by a bounded amount
+/// ([`LOOK_AHEAD_PER_THREAD`], [`LOOK_AHEAD_BYTES`]): what is held at once
+/// is the shards in flight, not the blob. The job the writer waits for can
+/// always be taken, so the bound never stalls it. Returns the first error
+/// of `emit`; an encoder's panic is resumed.
+fn stream<J: Sync, E>(
     jobs: &[J],
-    weight: impl Fn(&J) -> usize,
     threads: usize,
-    work: impl Fn(&J) -> Vec<u8> + Sync,
-) -> Vec<Vec<u8>> {
+    encode: impl Fn(&J, &mut Vec<u8>) + Sync,
+    mut emit: impl FnMut(usize, &[u8]) -> Result<(), E>,
+) -> Result<(), E> {
     let threads = threads.min(jobs.len());
     if threads <= 1 {
-        return jobs.iter().map(&work).collect();
+        let mut bytes = Vec::new();
+        return jobs.iter().enumerate().try_for_each(|(i, job)| {
+            bytes.clear();
+            encode(job, &mut bytes);
+            emit(i, &bytes)
+        });
     }
-    let mut order: Vec<usize> = (0..jobs.len()).collect();
-    order.sort_by_key(|&i| std::cmp::Reverse(weight(&jobs[i])));
-    let next = AtomicUsize::new(0);
-    let mut out = vec![Vec::new(); jobs.len()];
-    let done: Vec<Vec<(usize, Vec<u8>)>> = thread::scope(|s| {
-        let workers: Vec<_> = (0..threads)
-            .map(|_| {
-                s.spawn(|| {
-                    let mut done = Vec::new();
-                    loop {
-                        let k = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(&i) = order.get(k) else { break };
-                        done.push((i, work(&jobs[i])));
-                    }
-                    done
-                })
-            })
-            .collect();
-        workers
-            .into_iter()
-            .map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
-            .collect()
+    let max_ahead = threads * LOOK_AHEAD_PER_THREAD;
+    let queue = Mutex::new(Queue {
+        next: 0,
+        ready: (0..jobs.len()).map(|_| None).collect(),
+        buffered: 0,
+        written: 0,
+        stop: false,
+        panicked: false,
+        spare: Vec::new(),
     });
-    for (i, bytes) in done.into_iter().flatten() {
-        out[i] = bytes;
-    }
-    out
+    let changed = Condvar::new();
+    let lock = || queue.lock().unwrap_or_else(PoisonError::into_inner);
+    let wait = |q| changed.wait(q).unwrap_or_else(PoisonError::into_inner);
+    let encoder = || loop {
+        let (i, mut bytes) = {
+            let mut q = lock();
+            loop {
+                if q.stop || q.next >= jobs.len() {
+                    return;
+                }
+                let ahead = q.next - q.written;
+                if ahead == 0 || (ahead < max_ahead && q.buffered <= LOOK_AHEAD_BYTES) {
+                    break;
+                }
+                q = wait(q);
+            }
+            q.next += 1;
+            (q.next - 1, q.spare.pop().unwrap_or_default())
+        };
+        let encoded = panic::catch_unwind(AssertUnwindSafe(|| encode(&jobs[i], &mut bytes)));
+        match encoded {
+            Ok(()) => {}
+            Err(payload) => {
+                let mut q = lock();
+                q.stop = true;
+                q.panicked = true;
+                changed.notify_all();
+                drop(q);
+                panic::resume_unwind(payload);
+            }
+        };
+        let mut q = lock();
+        q.buffered += bytes.len();
+        q.ready[i] = Some(bytes);
+        changed.notify_all();
+    };
+    thread::scope(|s| {
+        let workers: Vec<_> = (0..threads).map(|_| s.spawn(encoder)).collect();
+        let mut result = Ok(());
+        for i in 0..jobs.len() {
+            let bytes = {
+                let mut q = lock();
+                loop {
+                    if let Some(bytes) = q.ready[i].take() {
+                        q.buffered -= bytes.len();
+                        q.written = i + 1;
+                        changed.notify_all();
+                        break Some(bytes);
+                    }
+                    if q.panicked {
+                        break None;
+                    }
+                    q = wait(q);
+                }
+            };
+            let Some(mut bytes) = bytes else { break };
+            if let Err(err) = emit(i, &bytes) {
+                lock().stop = true;
+                changed.notify_all();
+                result = Err(err);
+                break;
+            }
+            bytes.clear();
+            let mut q = lock();
+            if q.spare.len() < threads {
+                q.spare.push(bytes);
+            }
+        }
+        for worker in workers {
+            worker.join().unwrap_or_else(|e| panic::resume_unwind(e));
+        }
+        result
+    })
 }
 
 /// Writes a blob of the given types (already chosen: every type for a
-/// snapshot, the changed ones for a delta).
+/// snapshot, the changed ones for a delta), each type's shards encoded
+/// while the previous ones are written ([`stream`]).
 pub(super) fn write_blob<W: Write>(
     out: W,
     header: &BlobHeader,
@@ -529,36 +622,28 @@ pub(super) fn write_blob<W: Write>(
         .iter()
         .flat_map(|job| (0..job.plan.num_shards).map(move |shard| Shard { job, shard }))
         .collect();
-    let encoded = run(
-        &shards,
-        |s| s.job.weight(),
-        threads,
-        |s| {
-            let mut out = Vec::new();
-            s.job.shard(s.shard, &mut out);
-            out
-        },
-    );
     let mut out = BlobOutput::new(out);
     header.encode(&mut out)?;
     out.write_vint(count(jobs.len()))?;
-    let mut encoded = encoded.into_iter();
     let mut prefix = Vec::new();
-    for job in jobs {
-        job.ts.info.schema.encode(&mut out)?;
-        prefix.clear();
-        job.prefix(&mut prefix);
-        out.write_bytes(&prefix)?;
-        for _ in 0..job.plan.num_shards {
-            out.write_bytes(&encoded.next().unwrap_or_default())?;
+    let encode = |s: &Shard<'_, '_>, bytes: &mut Vec<u8>| s.job.shard(s.shard, bytes);
+    stream(&shards, threads, encode, |i, bytes| -> io::Result<()> {
+        let Shard { job, shard } = shards[i];
+        if shard == 0 {
+            job.ts.info.schema.encode(&mut out)?;
+            prefix.clear();
+            job.prefix(&mut prefix);
+            out.write_bytes(&prefix)?;
         }
-        if job.kind == BlobKind::Snapshot {
+        out.write_bytes(bytes)?;
+        if shard + 1 == job.plan.num_shards && job.kind == BlobKind::Snapshot {
             let words = job.to.words();
             let n = words.iter().rposition(|&w| w != 0).map_or(0, |i| i + 1);
             out.write_i32(count(n))?;
             out.write_words(&words[..n])?;
         }
-    }
+        Ok(())
+    })?;
     out.finish().map(drop).map_err(Error::Io)
 }
 
@@ -573,6 +658,8 @@ pub(super) fn write_header<W: Write>(out: W, header: &BlobHeader) -> io::Result<
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
 
     #[test]
@@ -612,15 +699,83 @@ mod tests {
         assert_eq!(gaps, [0, 2, 31]);
     }
 
+    /// The outputs come in job order on any number of threads, the
+    /// encoders never run further ahead than the look-ahead allows, and an
+    /// error of the writer stops them.
     #[test]
-    fn jobs_keep_their_order_on_any_number_of_threads() {
+    fn jobs_are_written_in_order_with_a_bounded_look_ahead() {
         let jobs: Vec<usize> = (0..50).collect();
-        let serial = run(&jobs, |&j| j % 7, 1, |&j| vec![j as u8; j]);
-        for threads in [2, 3, 8] {
-            assert_eq!(
-                run(&jobs, |&j| j % 7, threads, |&j| vec![j as u8; j]),
-                serial
-            );
+        let collect = |threads: usize| {
+            let mut out = Vec::new();
+            let encode = |&j: &usize, out: &mut Vec<u8>| out.extend(vec![j as u8; j]);
+            stream(&jobs, threads, encode, |i, bytes| {
+                assert_eq!(bytes, vec![i as u8; i]);
+                out.push(i);
+                Ok::<(), ()>(())
+            })
+            .unwrap();
+            out
+        };
+        for threads in [1, 2, 3, 8] {
+            assert_eq!(collect(threads), jobs, "{threads} threads");
         }
+        // How many jobs were encoded and not written at any time.
+        let threads = 3;
+        let in_flight = AtomicUsize::new(0);
+        let most = AtomicUsize::new(0);
+        stream(
+            &jobs,
+            threads,
+            |&j, out| {
+                let now = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                most.fetch_max(now, Ordering::SeqCst);
+                out.push(j as u8);
+            },
+            |_, _| {
+                in_flight.fetch_sub(1, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_micros(200));
+                Ok::<(), ()>(())
+            },
+        )
+        .unwrap();
+        // The look-ahead, and the job being written.
+        assert!(most.load(Ordering::SeqCst) <= threads * LOOK_AHEAD_PER_THREAD + 1);
+        // A failing writer stops the encoders.
+        let encoded = AtomicUsize::new(0);
+        let result = stream(
+            &jobs,
+            4,
+            |&j, out| {
+                encoded.fetch_add(1, Ordering::SeqCst);
+                out.push(j as u8);
+            },
+            |i, _| if i == 5 { Err(i) } else { Ok(()) },
+        );
+        assert_eq!(result, Err(5));
+        assert!(encoded.load(Ordering::SeqCst) <= 6 + 4 * LOOK_AHEAD_PER_THREAD);
+    }
+
+    /// An encoder's panic reaches the caller, and the writer does not wait
+    /// for the job forever.
+    #[test]
+    fn an_encoders_panic_is_resumed() {
+        let jobs: Vec<usize> = (0..20).collect();
+        let result = std::panic::catch_unwind(|| {
+            stream(
+                &jobs,
+                4,
+                |&j, out| {
+                    assert!(j != 7, "job 7 fails");
+                    out.push(j as u8);
+                },
+                |_, _| Ok::<(), ()>(()),
+            )
+        });
+        let payload = result.unwrap_err();
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied());
+        assert_eq!(message, Some("job 7 fails"));
     }
 }

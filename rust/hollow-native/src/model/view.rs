@@ -65,6 +65,13 @@ impl<T: HollowType> Model<T> {
     /// for a `Vec<Actor>` the schemas name `CastList`), or a collection with
     /// a declared hash key.
     ///
+    /// Such a model reads (it binds and hands out records of the type the
+    /// options name); the write side maps a root with its default name and
+    /// options ([`Writer::add`](crate::write::Writer::add),
+    /// [`WriteState::register`](crate::write::WriteState::register)). A
+    /// root that needs options is written as a field of a struct, whose
+    /// field options are these, or through the low-level writer.
+    ///
     /// # Errors
     ///
     /// As [`new`](Model::new).
@@ -93,6 +100,15 @@ impl<T: HollowType> Model<T> {
             .shards
             .iter()
             .map(|(name, shards)| (name.as_str(), *shards))
+    }
+
+    /// The primary key the model declares for `T`'s type: its key paths,
+    /// empty for none.
+    pub(crate) fn primary_key(&self) -> &[String] {
+        match &self.inner.nodes[self.inner.root].schema {
+            Some(Schema::Object(o)) => o.primary_key().unwrap_or_default(),
+            _ => &[],
+        }
     }
 
     /// The described model, for the write side.

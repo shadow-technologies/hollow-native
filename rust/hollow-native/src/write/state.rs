@@ -453,6 +453,12 @@ impl WriteState {
     /// mapping pins (Java's `HollowObjectMapper.initializeTypeState`), as
     /// the first [`Writer::add`] of the type would. See [`crate::model`].
     ///
+    /// `T` is mapped with its default name and options, as by
+    /// [`Model::new`](crate::model::Model::new): a root described with
+    /// [`Model::with_options`](crate::model::Model::with_options) is
+    /// registered as the type of a struct's field, whose options shape it,
+    /// or with [`add_type`](WriteState::add_type).
+    ///
     /// # Errors
     ///
     /// [`Error::Mapping`] when the type's mapping is not valid, and the

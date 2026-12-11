@@ -960,14 +960,34 @@ fn a_panicking_listener_leaves_the_producer_consistent() {
             assert_eq!(*announced.0.lock().unwrap(), [1, 2], "{event}");
             assert_eq!(p.version(), Some(2), "{event}");
             assert_eq!(movies(p.read_state().unwrap()).len(), 2, "{event}");
+            // The metrics were updated before the announcement's listeners
+            // heard of it, as the listener documentation says.
+            let metrics = p.metrics();
+            assert_eq!(
+                (
+                    metrics.cycles_completed,
+                    metrics.cycles_succeeded,
+                    metrics.last_announced_version
+                ),
+                (2, 2, Some(2)),
+                "{event}"
+            );
         } else {
             assert_eq!(*announced.0.lock().unwrap(), [1], "{event}");
             assert_eq!(names(&store), published, "{event}: withdrawn");
             assert_eq!(p.version(), Some(1), "{event}");
         }
-        // The next cycle continues from what consumers were told.
+        // The next cycle continues from what consumers were told, and
+        // counts once in the metrics (a cycle a panic interrupted before
+        // its announcement is not counted).
         let v3 = [(1, "a", 10, "x"), (2, "b", 11, "y"), (3, "c", 12, "z")];
         assert_eq!(run(&mut p, &v3).unwrap(), Some(3), "{event}");
+        let metrics = p.metrics();
+        assert_eq!(
+            (metrics.cycles_completed, metrics.last_announced_version),
+            (if announced_2 { 3 } else { 2 }, Some(3)),
+            "{event}"
+        );
         let from = if announced_2 { 2 } else { 1 };
         assert!(
             names(&store).contains(&format!("delta-{from}-3")),
