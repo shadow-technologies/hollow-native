@@ -398,3 +398,50 @@ fn the_follower_reports_a_failing_watcher() {
     assert_eq!(consumer.current().version(), Some(2));
     drop(follower);
 }
+
+/// A reader returns the bundle it holds until the consumer publishes
+/// another (a refresh, or a value attached), and then the new one; one per
+/// thread, they follow refreshes made on another thread.
+#[test]
+fn readers_follow_the_current_bundle() {
+    let consumer = Arc::new(Consumer::builder(COLLECTIONS.store()).build());
+    let mut reader = consumer.reader();
+    assert_eq!(reader.current().version(), None);
+    consumer.refresh_to(1).unwrap();
+    let first = Arc::clone(reader.current());
+    assert_eq!(first.version(), Some(1));
+    assert!(Arc::ptr_eq(&first, &consumer.current()));
+    assert!(Arc::ptr_eq(reader.current(), &first), "nothing published");
+    // A new bundle of the same version.
+    let _versions = consumer.attach(|state: &ReadState| Ok::<_, Error>(state.types().len()));
+    assert!(!Arc::ptr_eq(reader.current(), &first));
+    assert!(Arc::ptr_eq(reader.current(), &consumer.current()));
+
+    let stop = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let readers: Vec<_> = (0..3)
+            .map(|_| {
+                let mut reader = consumer.reader();
+                let stop = &stop;
+                scope.spawn(move || {
+                    let mut seen = std::collections::HashSet::new();
+                    while !stop.load(Ordering::Relaxed) {
+                        seen.insert(reader.current().version());
+                    }
+                    seen.insert(reader.current().version());
+                    seen
+                })
+            })
+            .collect();
+        for v in [2, 3, 4] {
+            consumer.refresh_to(v).unwrap();
+            thread::sleep(Duration::from_millis(5));
+        }
+        stop.store(true, Ordering::Relaxed);
+        for r in readers {
+            let seen = r.join().unwrap();
+            assert!(seen.contains(&Some(4)), "{seen:?}");
+            assert!(seen.iter().all(|v| matches!(v, Some(1..=4))), "{seen:?}");
+        }
+    });
+}

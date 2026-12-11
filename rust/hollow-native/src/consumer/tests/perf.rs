@@ -81,8 +81,9 @@ fn measure_refresh_against_apply_delta() {
     );
 }
 
-/// `Consumer::current` from four threads while another refreshes back and
-/// forth, against the same without refreshes and from one thread.
+/// `Consumer::current`, and a `BundleReader` per thread, from four threads
+/// while another refreshes back and forth, against the same without
+/// refreshes and from one thread.
 #[test]
 #[ignore = "a measurement: needs HOLLOW_PERF_DIR, run in release"]
 fn measure_current_under_refreshes() {
@@ -90,18 +91,25 @@ fn measure_current_under_refreshes() {
     let consumer = Consumer::builder(FilesystemRetriever::new(&dir)).build();
     consumer.refresh_to(1).unwrap();
     const BATCH: u64 = 1000;
-    let run = |readers: usize, refreshing: bool| {
+    let run = |readers: usize, refreshing: bool, per_thread: bool| {
         let stop = AtomicBool::new(false);
         let refreshes = AtomicUsize::new(0);
         let batches = thread::scope(|scope| {
             let workers: Vec<_> = (0..readers)
                 .map(|_| {
                     scope.spawn(|| {
+                        let mut reader = consumer.reader();
                         let mut batches = Vec::new();
                         while !stop.load(Ordering::Relaxed) {
                             let start = Instant::now();
-                            for _ in 0..BATCH {
-                                std::hint::black_box(consumer.current());
+                            if per_thread {
+                                for _ in 0..BATCH {
+                                    std::hint::black_box(reader.current());
+                                }
+                            } else {
+                                for _ in 0..BATCH {
+                                    std::hint::black_box(consumer.current());
+                                }
                             }
                             batches.push(start.elapsed().as_nanos() as u64);
                         }
@@ -132,8 +140,13 @@ fn measure_current_under_refreshes() {
         batches.sort_unstable();
         let at = |q: f64| batches[((batches.len() - 1) as f64 * q) as usize] as f64 / BATCH as f64;
         println!(
-            "{readers} readers{}: {} calls, ns per call: median {:.1}, p99 {:.1}, max {:.1} \
+            "{} {readers} threads{}: {} calls, ns per call: median {:.1}, p99 {:.1}, max {:.1} \
              (per batch of {BATCH}); {} refreshes",
+            if per_thread {
+                "BundleReader::current"
+            } else {
+                "Consumer::current"
+            },
             if refreshing {
                 " and a refreshing thread"
             } else {
@@ -147,9 +160,11 @@ fn measure_current_under_refreshes() {
         );
     };
     for _ in 0..3 {
-        run(1, false);
-        run(4, false);
-        run(4, true);
+        for per_thread in [false, true] {
+            run(1, false, per_thread);
+            run(4, false, per_thread);
+            run(4, true, per_thread);
+        }
     }
 }
 

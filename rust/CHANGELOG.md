@@ -220,6 +220,10 @@ The Rust implementation has not been released yet.
   records themselves, and `HashIndex::with_select(state, type, select_path,
   match_paths)` selects through a path: `new` took a select path that was
   `""` for "the matched record itself".
+- `consumer::BundleReader` (`Consumer::reader`): a per-thread reader of
+  the current bundle whose `current` reads one shared counter and takes the
+  lock only after a new bundle was published, for hot paths on many
+  threads, where `Consumer::current`'s lock and reference count contend.
 
 ### Fixed
 

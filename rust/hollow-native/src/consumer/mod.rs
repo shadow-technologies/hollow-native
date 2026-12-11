@@ -142,8 +142,8 @@ mod watcher;
 use crate::blob::Blob;
 pub use bundle::{Attach, Attachment, Bundle};
 pub use client::{
-    CancelToken, Consumer, ConsumerBuilder, DoubleSnapshotConfig, ListenerId, Metrics,
-    MetricsCollector, RefreshTarget, VersionInfo,
+    BundleReader, CancelToken, Consumer, ConsumerBuilder, DoubleSnapshotConfig, ListenerId,
+    Metrics, MetricsCollector, RefreshTarget, VersionInfo,
 };
 pub use error::Error;
 pub use listener::RefreshListener;
