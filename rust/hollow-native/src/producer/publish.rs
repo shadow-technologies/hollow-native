@@ -100,7 +100,7 @@ pub trait BlobStager: Send + Sync {
     fn stage(
         &self,
         blob: Blob,
-        write: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>,
+        write: &mut dyn FnMut(&mut (dyn Write + Send)) -> io::Result<()>,
     ) -> io::Result<Box<dyn StagedBlob>>;
 }
 
@@ -336,7 +336,7 @@ impl BlobStager for FilesystemBlobStager {
     fn stage(
         &self,
         blob: Blob,
-        write: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>,
+        write: &mut dyn FnMut(&mut (dyn Write + Send)) -> io::Result<()>,
     ) -> io::Result<Box<dyn StagedBlob>> {
         fs::create_dir_all(&self.dir)?;
         let path = self.dir.join(unique_name(&blob.to_string()));
@@ -395,7 +395,7 @@ impl BlobStager for InMemoryBlobStager {
     fn stage(
         &self,
         blob: Blob,
-        write: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>,
+        write: &mut dyn FnMut(&mut (dyn Write + Send)) -> io::Result<()>,
     ) -> io::Result<Box<dyn StagedBlob>> {
         let mut data = Vec::new();
         write(&mut data)?;

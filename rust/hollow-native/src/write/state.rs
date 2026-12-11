@@ -876,6 +876,15 @@ impl WriteState {
         self.inner.threads = threads;
     }
 
+    /// The shard count a type was registered with, if it was pinned.
+    pub(crate) fn pinned_shards(&self, type_name: &str) -> Option<u32> {
+        self.inner
+            .type_named(type_name)
+            .filter(|t| t.is_pinned())
+            .map(TypeState::shards)
+            .filter(|&n| n > 0)
+    }
+
     /// The state of a type, for tests.
     #[cfg(test)]
     pub(super) fn type_state(&self, name: &str) -> Option<&TypeState> {

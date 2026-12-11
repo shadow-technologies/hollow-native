@@ -255,7 +255,24 @@ impl fmt::Display for ValidationResult {
     /// As Java's `ValidationResult.toString`, details in name order:
     /// `ValidationResult[name="..." result=FAILED message="..." details={...} throwable=null ]`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        write!(f, "ValidationResult[name=\"{}\" result={} ", self.name, self.outcome)?;
+        match &self.message {
+            Some(message) => write!(f, "message=\"{message}\" ")?,
+            None => f.write_str("message=null ")?,
+        }
+        f.write_str("details={")?;
+        for (i, (name, value)) in self.details.iter().enumerate() {
+            if i > 0 {
+                f.write_str(", ")?;
+            }
+            write!(f, "{name}={value}")?;
+        }
+        f.write_str("} throwable=")?;
+        match &self.error {
+            Some(err) => write!(f, "{err}")?,
+            None => f.write_str("null")?,
+        }
+        f.write_str(" ]")
     }
 }
 
@@ -348,7 +365,11 @@ impl fmt::Display for ValidationStatus {
     /// Java's `ValidationStatusException` message: the results that did not
     /// pass, one per line.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        f.write_str("one or more validations failed")?;
+        for result in self.results.iter().filter(|r| !r.is_passed()) {
+            write!(f, "\n{result}")?;
+        }
+        Ok(())
     }
 }
 

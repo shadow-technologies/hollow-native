@@ -138,6 +138,7 @@ mod error;
 mod incremental;
 mod listener;
 mod publish;
+mod run;
 pub mod validation;
 
 pub use cycle::{

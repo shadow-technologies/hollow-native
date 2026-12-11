@@ -132,7 +132,7 @@ mod bundle;
 mod client;
 mod error;
 mod listener;
-mod plan;
+pub(crate) mod plan;
 mod retriever;
 mod watcher;
 

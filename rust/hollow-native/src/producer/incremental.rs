@@ -46,6 +46,10 @@ pub struct IncrementalProducer {
 }
 
 impl IncrementalProducer {
+    pub(super) fn new(producer: Producer) -> IncrementalProducer {
+        IncrementalProducer { producer }
+    }
+
     /// As [`Producer::initialize_data_model`].
     ///
     /// # Errors
