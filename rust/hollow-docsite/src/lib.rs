@@ -44,6 +44,8 @@ mod add_records;
 #[cfg(test)]
 mod consume;
 #[cfg(test)]
+mod index_and_query;
+#[cfg(test)]
 mod model_data;
 #[cfg(test)]
 mod produce;
