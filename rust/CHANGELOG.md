@@ -266,3 +266,8 @@ Defects found by an independent review of the library:
   (`read::Error::Decode`, `producer::Error::Write` and `Validation`,
   `write::Error::Mapping`) delegates both. To print a whole chain, walk
   `source()`.
+- `WriteState::restore_from` (and so `Producer::restore`) refuses a state
+  holding a record at an ordinal above 2^29 - 1 (Java's partitioned ordinal
+  map produces them) with `Error::PriorState`: the write state allocated
+  gigabytes for it, and a record added again at such an ordinal vanished
+  from the next version.

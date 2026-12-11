@@ -928,3 +928,56 @@ fn holes_before_and_after_variable_length_data() {
     );
     let _ = state.checksum();
 }
+
+/// A state produced with Java's partitioned ordinal map holds ordinals of
+/// 2^29 and above, which a reader accepts; a write state holds ordinals
+/// below 2^29 only (it ignored higher ones when a record was added again,
+/// and the record vanished from the next version), so restoring such a
+/// state is refused, saying why. Records of 0 bits keep the state small.
+#[test]
+fn restoring_ordinals_a_write_state_cannot_hold_is_refused() {
+    use crate::blob::header_tags::PARTITIONED_ORDINAL_MAP;
+    let schema = "T { int x; }";
+    let empty = ReadState::read_snapshot(
+        &hand_written(schema, 1, |out| {
+            out.write_vint(-1).unwrap(); // no records
+            out.write_vint(0).unwrap(); // x: 0 bits
+            out.write_vlong(0).unwrap(); // no fixed-length words
+            out.write_vlong(0).unwrap(); // no bytes for x
+            out.write_i32(0).unwrap(); // no populated ordinals
+        })[..],
+    )
+    .unwrap();
+    let high = 1u32 << 29;
+    let header = BlobHeader {
+        origin_randomized_tag: 0,
+        destination_randomized_tag: 1,
+        tags: [(PARTITIONED_ORDINAL_MAP.to_owned(), "true".to_owned())].into(),
+        ..BlobHeader::default()
+    };
+    let delta = hand_written_with(header, schema, 1, |out| {
+        out.write_vint(high as i32).unwrap(); // the shard's max ordinal
+        out.write_vlong(0).unwrap(); // removes nothing
+        // Adds ordinal 2^29: one gap, in 7-bit groups, high bit on all but
+        // the last.
+        out.write_vlong(5).unwrap();
+        out.write_bytes(&[0x82, 0x80, 0x80, 0x80, 0x00]).unwrap();
+        out.write_vint(0).unwrap(); // x: 0 bits
+        out.write_vlong(0).unwrap();
+        out.write_vlong(0).unwrap();
+    });
+    let state = empty.apply_delta(&delta[..]).unwrap();
+    assert_eq!(
+        state.object_type("T").unwrap().populated_ordinals().last(),
+        Some(high)
+    );
+
+    let mut write = crate::write::WriteState::new();
+    write.add_type(Schema::parse(schema).unwrap()).unwrap();
+    let err = write.restore_from(&state).unwrap_err();
+    assert!(
+        matches!(&err, crate::write::Error::PriorState { reason }
+            if reason.contains("T") && reason.contains("536870912")),
+        "{err}"
+    );
+}

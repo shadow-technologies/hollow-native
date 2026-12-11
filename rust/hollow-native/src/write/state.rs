@@ -18,7 +18,7 @@ use super::flat::{self, FlatRecord};
 use super::hash_key::KeyHasher;
 use super::mapped::WritePlan;
 use super::mutations::{Change, ChangeKind, KeyEncoder};
-use super::ordinal_map::Full;
+use super::ordinal_map::{self, Full};
 use super::plan::{Plan, TypeKind, shards_for};
 use super::traverse::{self, Graph, ReadGraph, WriteGraph};
 use super::types::{TypeInfo, TypeState, TypeTable};
@@ -794,7 +794,10 @@ impl WriteState {
     /// # Errors
     ///
     /// [`Error::PriorState`] when this state holds records or wrote a blob,
-    /// [`Error::ShardCount`] for a pinned count that differs from `state`'s.
+    /// or when `state` holds a record at an ordinal above 2^29 - 1 in a
+    /// registered type (a state produced with Java's partitioned ordinal
+    /// map, which this one cannot continue); [`Error::ShardCount`] for a
+    /// pinned count that differs from `state`'s. Nothing is restored then.
     pub fn restore_from(&mut self, state: &ReadState) -> Result<(), Error> {
         let inner = &mut self.inner;
         if inner.closed {
@@ -810,6 +813,21 @@ impl WriteState {
             if ts.current.count() != 0 || ts.previous.count() != 0 {
                 return Err(Error::PriorState {
                     reason: format!("the write state holds records of {}", t.name()),
+                });
+            }
+            if let Some(last) = t
+                .populated_ordinals()
+                .last()
+                .filter(|&o| o > ordinal_map::MAX_ORDINAL)
+            {
+                // Java's partitioned ordinal map produces such states; a
+                // write state's ordinals are 29-bit.
+                return Err(Error::PriorState {
+                    reason: format!(
+                        "{} holds a record at ordinal {last}, and a write state holds \
+                         ordinals up to 2^29 - 1 only: the state cannot be continued",
+                        t.name()
+                    ),
                 });
             }
             if ts.info.schema.kind() != t.kind() {
