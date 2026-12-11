@@ -179,7 +179,10 @@ pub mod header_tags {
 }
 
 #[cfg(test)]
-mod tests {
+mod tests;
+
+#[cfg(test)]
+mod send_sync {
     use super::*;
 
     /// The producer and everything it holds or hands out is `Send + Sync`,
