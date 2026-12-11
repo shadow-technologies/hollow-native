@@ -138,7 +138,9 @@ pub(crate) fn resolve<'s>(
     let mut next = leads_to.map(|name| lookup(name).ok_or_else(|| not_bindable(name)));
     while let Some(schema) = next {
         let schema = schema?;
-        budget = budget.checked_sub(1).ok_or_else(|| never_ends(schema.name()))?;
+        budget = budget
+            .checked_sub(1)
+            .ok_or_else(|| never_ends(schema.name()))?;
         next = expand_into(&lookup, schema, &mut steps)?
             .map(|name| lookup(name).ok_or_else(|| not_bindable(name)));
     }
@@ -427,12 +429,28 @@ mod tests {
         let reference = |t: &str| FieldType::Reference(t.to_owned());
         let schemas = [
             object("C", &[("v", FieldType::Int), ("w", FieldType::Int)], &[]),
-            object("B", &[("c", reference("C")), ("y", FieldType::Int)], &["c!"]),
+            object(
+                "B",
+                &[("c", reference("C")), ("y", FieldType::Int)],
+                &["c!"],
+            ),
             object("A", &[("b", reference("B")), ("x", FieldType::Int)], &["b"]),
-            object("B2", &[("c", reference("C")), ("y", FieldType::Int)], &["c"]),
-            object("A2", &[("b", reference("B2")), ("x", FieldType::Int)], &["b"]),
+            object(
+                "B2",
+                &[("c", reference("C")), ("y", FieldType::Int)],
+                &["c"],
+            ),
+            object(
+                "A2",
+                &[("b", reference("B2")), ("x", FieldType::Int)],
+                &["b"],
+            ),
             object("S", &[("value", FieldType::String)], &[]),
-            object("E", &[("s", reference("S")), ("t", FieldType::Int)], &["s!"]),
+            object(
+                "E",
+                &[("s", reference("S")), ("t", FieldType::Int)],
+                &["s!"],
+            ),
             object("D", &[("e", reference("E")), ("z", FieldType::Int)], &["e"]),
         ];
         let bind = |root: &str, path: &str| bind_over(&schemas, root, path);
@@ -445,10 +463,7 @@ mod tests {
         // A nested `!` key stops before the single-field type it would
         // otherwise enter.
         assert_eq!(bind("D", "e"), Ok(vec![s("D", 0), s("E", 0)]));
-        assert_eq!(
-            bind("D", "e.s"),
-            Ok(vec![s("D", 0), s("E", 0), s("S", 0)])
-        );
+        assert_eq!(bind("D", "e.s"), Ok(vec![s("D", 0), s("E", 0), s("S", 0)]));
     }
 
     /// A type that refers to itself expands forever; Java overflows its
@@ -511,14 +526,19 @@ mod tests {
     #[test]
     fn checking_every_key_of_a_long_chain_is_linear() {
         const N: usize = 100_000;
-        let test = concat!(module_path!(), "::checking_every_key_of_a_long_chain_is_linear");
+        let test = concat!(
+            module_path!(),
+            "::checking_every_key_of_a_long_chain_is_linear"
+        );
         crate::test_util::on_small_stack(test, || {
             let schema = |i: usize, next: usize| -> Schema {
                 let fields = vec![
                     Field::new("r", FieldType::Reference(format!("T{next}"))),
                     Field::new("x", FieldType::Int),
                 ];
-                ObjectSchema::new(format!("T{i}"), fields, &["r"]).unwrap().into()
+                ObjectSchema::new(format!("T{i}"), fields, &["r"])
+                    .unwrap()
+                    .into()
             };
             // T0 -> T1 -> ... -> TN, which ends at a value; then a chain
             // that ends in a cycle (U0 -> ... -> UN -> UN).

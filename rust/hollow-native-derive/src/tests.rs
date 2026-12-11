@@ -889,7 +889,10 @@ fn more_than_twelve_key_fields_are_refused() {
     assert!(out.contains("impl__model::PrimaryKeyforK"), "{out}");
     assert_refused(
         fields(13),
-        &["at most 12 `key` fields", "#[hollow(primary_key = \"a, b, ...\")]"],
+        &[
+            "at most 12 `key` fields",
+            "#[hollow(primary_key = \"a, b, ...\")]",
+        ],
     );
 }
 
@@ -898,13 +901,33 @@ fn more_than_twelve_key_fields_are_refused() {
 #[test]
 fn packed_structs_are_refused() {
     for input in [
-        quote!(#[repr(packed)] struct P { a: i32 }),
-        quote!(#[repr(C, packed(2))] struct P { a: i32 }),
+        quote!(
+            #[repr(packed)]
+            struct P {
+                a: i32,
+            }
+        ),
+        quote!(
+            #[repr(C, packed(2))]
+            struct P {
+                a: i32,
+            }
+        ),
     ] {
         assert_refused(input, &["`#[repr(packed)]`", "remove `packed`"]);
     }
-    expand(quote!(#[repr(C)] struct P { a: i32 }));
-    expand(quote!(#[repr(align(8))] struct P { a: i32 }));
+    expand(quote!(
+        #[repr(C)]
+        struct P {
+            a: i32,
+        }
+    ));
+    expand(quote!(
+        #[repr(align(8))]
+        struct P {
+            a: i32,
+        }
+    ));
 }
 
 /// Names reach the generated documentation as code spans no name can end:

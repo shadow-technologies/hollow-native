@@ -211,7 +211,9 @@ mod tests {
     /// appears once (a field's error printed its cause twice).
     #[test]
     fn a_chain_names_each_cause_once() {
-        let nested = Error::Null.in_field("Inner", "x").in_field("Outer", "inner");
+        let nested = Error::Null
+            .in_field("Inner", "x")
+            .in_field("Outer", "inner");
         assert_eq!(
             chain(&nested),
             "reading field Outer.inner: reading field Inner.x: null where the Rust type has no null"
@@ -223,6 +225,9 @@ mod tests {
         );
         let schema = Error::InvalidSchema(SchemaError::EmptyName);
         assert_eq!(chain(&schema), SchemaError::EmptyName.to_string());
-        assert_eq!(chain(&write::Error::Mapping(schema)), SchemaError::EmptyName.to_string());
+        assert_eq!(
+            chain(&write::Error::Mapping(schema)),
+            SchemaError::EmptyName.to_string()
+        );
     }
 }

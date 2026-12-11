@@ -51,7 +51,12 @@ fn measure_snapshot_write_memory() {
         let filler = "x".repeat(48);
         for i in 0..RECORDS {
             let body = format!("{i:010} {filler}");
-            writer.object(&doc).set_long(0, i).set_str(1, &body).add().unwrap();
+            writer
+                .object(&doc)
+                .set_long(0, i)
+                .set_str(1, &body)
+                .add()
+                .unwrap();
         }
     }
     let threads = std::thread::available_parallelism().map_or(1, usize::from);

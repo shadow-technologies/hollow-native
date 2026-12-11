@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use hollow_native::model::{self, HashIndex, Model, PrimaryKeyIndex, UniqueIndex, View};
 use hollow_native::index;
+use hollow_native::model::{self, HashIndex, Model, PrimaryKeyIndex, UniqueIndex, View};
 use hollow_native::read::ReadState;
 use hollow_native::schema::{self, Schema};
 use hollow_native::write::{self, WriteState};
@@ -1153,12 +1153,20 @@ fn fields_may_be_named_after_trait_methods() {
         let handle = view.all().next().unwrap();
         // Method syntax reaches the getters (inherent methods first).
         assert_eq!(
-            (handle.clone(), handle.fmt(), handle.drop(), handle.type_id()),
+            (
+                handle.clone(),
+                handle.fmt(),
+                handle.drop(),
+                handle.type_id()
+            ),
             (Some(1), Some(2), Some(3), Some(4))
         );
         assert_eq!(handle.view().map(String::from).as_deref(), Some("v"));
         let debug = format!("{handle:?}");
-        assert!(debug.starts_with("AwkwardRef { ordinal: 0, clone: Some(1), clone_from: Some(0)"), "{debug}");
+        assert!(
+            debug.starts_with("AwkwardRef { ordinal: 0, clone: Some(1), clone_from: Some(0)"),
+            "{debug}"
+        );
         assert!(debug.contains("type_id: Some(4)"), "{debug}");
         assert_eq!(handle.read_owned().unwrap(), value);
     });
@@ -1208,7 +1216,10 @@ fn the_derive_needs_no_prelude() {
     let view = model.bind(&read);
     assert_eq!(view.all().next().unwrap().read_owned().unwrap(), value);
     let by_id = PrimaryKeyIndex::new(&model, &read).unwrap();
-    assert_eq!(by_id.find(3).and_then(|b| b.tone()?.get()), Some(no_prelude::Tone::Light));
+    assert_eq!(
+        by_id.find(3).and_then(|b| b.tone()?.get()),
+        Some(no_prelude::Tone::Light)
+    );
 }
 
 /// Deprecated fields, variants and types do not warn from the expansion
@@ -1256,7 +1267,10 @@ fn deprecated_items_map_without_warnings() {
     let old = Model::<deprecations::Old>::new().unwrap().bind(&read);
     let handle = old.all().next().unwrap();
     assert_eq!((handle.a(), handle.b()), (Some(1), Some(2)));
-    assert!(matches!(handle.mood().and_then(|m| m.get()), Some(deprecations::Mood::Old)));
+    assert!(matches!(
+        handle.mood().and_then(|m| m.get()),
+        Some(deprecations::Mood::Old)
+    ));
     let gone = Model::<deprecations::Gone>::new().unwrap().bind(&read);
     assert_eq!(gone.all().next().and_then(|g| g.x()), Some(5));
 }
@@ -1463,7 +1477,8 @@ fn the_typed_primary_key_is_the_models() {
     let read = snapshot(&mut state);
     let model = Model::<Pair>::new().unwrap();
     let index = PrimaryKeyIndex::new(&model, &read).unwrap();
-    let label = |found: Option<key_order::PairRef<'_>>| found.and_then(|p| p.label()).map(String::from);
+    let label =
+        |found: Option<key_order::PairRef<'_>>| found.and_then(|p| p.label()).map(String::from);
     assert_eq!(label(index.find((1, 2))).as_deref(), Some("a1 b2"));
     assert_eq!(label(index.find((2, 1))).as_deref(), Some("a2 b1"));
     assert_eq!(label(index.find((7, 5))), None);
@@ -1475,7 +1490,13 @@ fn the_typed_primary_key_is_the_models() {
     state.prepare_for_next_cycle();
     {
         let mut writer = state.writer();
-        writer.add(&Written { a: 1, b: 2, label: "again".to_owned() }).unwrap();
+        writer
+            .add(&Written {
+                a: 1,
+                b: 2,
+                label: "again".to_owned(),
+            })
+            .unwrap();
     }
     let next = delta(&mut state, &read);
     let updated = index::Updatable::updated(&index, &next).unwrap();
@@ -1532,12 +1553,20 @@ fn a_nested_primary_key_ending_in_bang_resolves_everywhere() {
         let mut writer = state.writer();
         for i in 0..3 {
             let c = C { v: i, w: 10 * i };
-            writer.add(&A { b: B { c, y: i }, x: i }).unwrap();
+            writer
+                .add(&A {
+                    b: B { c, y: i },
+                    x: i,
+                })
+                .unwrap();
         }
     }
     let read = snapshot(&mut state);
     let index = index::UniqueKeyIndex::primary_key(&read, "A").unwrap();
-    assert_eq!(index.field_types(), [schema::FieldType::Reference("C".to_owned())]);
+    assert_eq!(
+        index.field_types(),
+        [schema::FieldType::Reference("C".to_owned())]
+    );
     let c_of = |i: u32| KeyValue::Ref(i);
     let a = UniqueIndex::primary_key(&model, &read).unwrap();
     for i in 0..3 {
@@ -1572,7 +1601,10 @@ mod element_types {
 fn collections_of_other_element_types_read_as_absent() {
     let model = Model::<element_types::Movie>::new().unwrap();
     let described: Vec<String> = model.schemas().iter().map(Schema::to_string).collect();
-    assert!(described.contains(&"ListOfActor List<Actor>;".to_owned()), "{described:?}");
+    assert!(
+        described.contains(&"ListOfActor List<Actor>;".to_owned()),
+        "{described:?}"
+    );
     let write = |list: &str, set: &str, map: &str| {
         let mut state = WriteState::new();
         let text = format!(
@@ -1584,7 +1616,10 @@ fn collections_of_other_element_types_read_as_absent() {
             state.add_type(s).unwrap();
         }
         {
-            let (actor, person) = (state.object_type("Actor").unwrap(), state.object_type("Person").unwrap());
+            let (actor, person) = (
+                state.object_type("Actor").unwrap(),
+                state.object_type("Person").unwrap(),
+            );
             let (list, set, map) = (
                 state.list_type("ListOfActor").unwrap(),
                 state.set_type("SetOfActor").unwrap(),
@@ -1592,8 +1627,12 @@ fn collections_of_other_element_types_read_as_absent() {
             );
             let movie = state.object_type("Movie").unwrap();
             let mut w = state.writer();
-            let a: Vec<_> = (0..2).map(|i| w.object(&actor).set_long(0, 1 + i).add().unwrap()).collect();
-            let p: Vec<_> = (0..2).map(|i| w.object(&person).set_long(0, 100 + i).add().unwrap()).collect();
+            let a: Vec<_> = (0..2)
+                .map(|i| w.object(&actor).set_long(0, 1 + i).add().unwrap())
+                .collect();
+            let p: Vec<_> = (0..2)
+                .map(|i| w.object(&person).set_long(0, 100 + i).add().unwrap())
+                .collect();
             let of = |name: &str| if name == "Actor" { &a } else { &p };
             let cast = w.add_list(&list, of(list_name(&list))).unwrap();
             let crew = w.add_set(&set, of(set_name(&set))).unwrap();
@@ -1622,7 +1661,12 @@ fn collections_of_other_element_types_read_as_absent() {
         let movie = view.all().next().unwrap();
         let cast: Vec<Option<i64>> = movie.cast().unwrap().iter().map(|a| a.actor_id()).collect();
         let crew: Vec<Option<i64>> = movie.crew().unwrap().iter().map(|a| a.actor_id()).collect();
-        let roles: Vec<Option<i64>> = movie.roles().unwrap().iter().map(|(_, v)| v.actor_id()).collect();
+        let roles: Vec<Option<i64>> = movie
+            .roles()
+            .unwrap()
+            .iter()
+            .map(|(_, v)| v.actor_id())
+            .collect();
         (cast, crew, roles)
     };
     // The model's types: read.
@@ -1687,7 +1731,10 @@ fn a_missing_element_is_named_by_its_type_in_the_data() {
     }
     {
         let movie = state.object_type("Movie").unwrap();
-        let (list, cast) = (state.list_type("ListOfCast").unwrap(), state.object_type("Cast").unwrap());
+        let (list, cast) = (
+            state.list_type("ListOfCast").unwrap(),
+            state.object_type("Cast").unwrap(),
+        );
         let mut w = state.writer();
         let name = w.object(&cast).set_str(0, "Keanu").add().unwrap();
         let list = w.add_list(&list, &[name]).unwrap();
@@ -1707,7 +1754,11 @@ fn a_missing_element_is_named_by_its_type_in_the_data() {
     let lists = Model::<Vec<String>>::with_options(OPTIONS).unwrap();
     let view = lists.bind(&filtered);
     let list = view.all().next().unwrap();
-    assert_eq!((list.len(), list.iter().count()), (1, 0), "skipped, not read");
+    assert_eq!(
+        (list.len(), list.iter().count()),
+        (1, 0),
+        "skipped, not read"
+    );
     assert_eq!(
         list.read_owned(),
         Err(model::Error::MissingRecord {
@@ -1761,7 +1812,11 @@ mod permuted {
 fn fields_bind_in_any_order() {
     let mut state = WriteState::new();
     let decl = |prefix: &str, n: usize| -> String {
-        (0..n).rev().map(|i| format!("int {prefix}{i};")).collect::<Vec<_>>().join(" ")
+        (0..n)
+            .rev()
+            .map(|i| format!("int {prefix}{i};"))
+            .collect::<Vec<_>>()
+            .join(" ")
     };
     let text = format!(
         "Wide {{ {} int extra; }} Narrow {{ {} }}",
@@ -1772,7 +1827,10 @@ fn fields_bind_in_any_order() {
         state.add_type(s).unwrap();
     }
     {
-        let (wide, narrow) = (state.object_type("Wide").unwrap(), state.object_type("Narrow").unwrap());
+        let (wide, narrow) = (
+            state.object_type("Wide").unwrap(),
+            state.object_type("Narrow").unwrap(),
+        );
         let mut w = state.writer();
         let mut record = w.object(&wide);
         // The state's field at position p is `f(19 - p)`; store 100 + i.

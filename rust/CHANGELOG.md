@@ -261,6 +261,36 @@ The Rust implementation has not been released yet.
   lock only after a new bundle was published, for hot paths on many
   threads, where `Consumer::current`'s lock and reference count contend.
 
+- `model`, `hollow-native-derive` (second review of the typed layer):
+  `HollowEnum` no longer requires `Copy` (`name` takes `&self`; the
+  derive implements the new `NAMES` and `from_index`, and `from_name` has
+  a default); a derived enum binds to the new `EnumView`
+  (`BindContext::enumeration`), which finds each record's variant once,
+  so that `EnumRef::get` is a lookup (a 50-variant enum: 142 to 6 ns per
+  read) and `EnumRef::new` takes an `EnumView`. The typed `HashIndex`
+  follows the untyped API: `HashIndex::new(model, state, match_paths)`
+  indexes the type itself, `HashIndex::with_select(model, selected,
+  state, select_path, match_paths)` selects through a path, and
+  `HashIndex::model` is gone. `Model::primary_key_index`, `unique_index`,
+  `hash_index` and `hash_index_with_select` return an `AttachIndex`, the
+  consumer attachment of the index (`consumer.attach(movies.primary_key_index())`).
+  Struct handles gain `located()` (`ObjectView::locate`), which
+  `read_owned` and `Debug` use (`read_owned` of a referenced struct 12%
+  faster), and a field cannot be named `located`. Each getter takes its
+  field's visibility. `model::Error::Field` displays the field only, its
+  cause being its `source()`.
+- `read::Key` is implemented for tuples of up to twelve keys (six
+  before), and a typed primary key has up to twelve `key` fields.
+- `codegen`: `Config::max_depth` (default `Config::DEFAULT_MAX_DEPTH`,
+  24) bounds the chains of references a data model may have, refused with
+  the new `Error::TooDeep`, and `Error::TooLarge` refuses a Rust type of
+  more than 256 nested collections; a key of more than twelve fields is
+  declared with `primary_key`.
+- `write`: blobs are written as their shards are encoded, with a bounded
+  look-ahead (two shards per thread, 32 MiB), instead of after encoding
+  them all: writing a 93.5 MiB snapshot raised the peak resident set by
+  about 80 MiB, now by 0 to 9 MiB.
+
 ### Fixed
 
 Defects found by an independent review of the library:
@@ -331,3 +361,35 @@ Defects found by an independent review of the library:
   past its data (it drained every stream to its end, so a stream that did
   not end hung the refresh); a record whose encoding passes 4 GiB is the
   new `write::Error::RecordTooLarge` (its spans were truncated).
+
+Defects found by a second independent review (the typed layer, the
+derive and the generator):
+
+- `model::PrimaryKeyIndex` indexes the key the model declares, as Java's
+  generated index does, and refuses a state whose key fields differ from
+  the model's; it indexed the state's key, so a producer keying `Pair` by
+  `b, a` made `find((1, 2))` return the record `a = 2, b = 1`.
+- Key paths: a single-field primary key ending in `!`, reached by an
+  expansion, stops it (Java's `FieldPaths`); the read side walked `c!` as
+  a field name. The model and the generator resolve key paths by the same
+  rules (their copies had drifted).
+- `#[derive(Hollow)]`: a field named after a trait method (`clone`,
+  `fmt`, `into`, ...) is read by its getter (`Debug` on a handle with a
+  field `clone` overflowed the stack, `fmt` did not compile); the
+  expansion compiles under `#![no_implicit_prelude]`; deprecated fields
+  and types do not warn from it; a thirteenth `key` field and a
+  `#[repr(packed)]` struct are refused with the derive's own message; a
+  private field's getter is private; names reach the generated
+  documentation as text (Markdown and HTML in a name are inert).
+- `codegen::generate` is linear and does not recurse: 100,000 chained
+  types or nested lists aborted with a stack overflow, a 4,000-type chain
+  took ten seconds; a data model too deep to compile is refused.
+- A collection type the data holds with other element, key or value
+  types than the model's reads as absent (a `List<Person>` named
+  `ListOfActor` was read as `Actor` records).
+- `model::Error` chains name each cause once.
+- `Producer`: the metrics are updated before `announcement_completed`, as
+  documented (a listener panicking there skipped them).
+- Binding a model finds field positions in linear time; an element that
+  cannot be read is reported under its type's name in the data;
+  `Describe::one_field` refuses a reference.

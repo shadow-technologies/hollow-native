@@ -201,11 +201,8 @@ fn typed_indexes_follow_a_consumer_as_attachments() {
     let by_id = consumer.attach(movies.primary_key_index());
     let by_title = consumer.attach(movies.unique_index(["title"]));
     let by_actor = consumer.attach(movies.hash_index(["actors.element.actorId"]));
-    let cast_by_year = consumer.attach(movies.hash_index_with_select(
-        &actors,
-        "actors.element",
-        ["releaseYear"],
-    ));
+    let cast_by_year =
+        consumer.attach(movies.hash_index_with_select(&actors, "actors.element", ["releaseYear"]));
 
     let mut cycle = |values: Vec<Movie>| {
         let version = producer
@@ -225,14 +222,22 @@ fn typed_indexes_follow_a_consumer_as_attachments() {
 
     cycle(vec![
         movie(1, "The Matrix", 1999, &[(101, "Keanu Reeves")]),
-        movie(2, "Speed", 1994, &[(101, "Keanu Reeves"), (103, "Sandra Bullock")]),
+        movie(
+            2,
+            "Speed",
+            1994,
+            &[(101, "Keanu Reeves"), (103, "Sandra Bullock")],
+        ),
     ]);
     let bundle = consumer.current();
     let by_id_now = bundle.get(&by_id).unwrap();
     assert_eq!(by_id_now.find(2).and_then(|m| m.release_year()), Some(1994));
     let found = bundle.get(&by_title).unwrap().find("Speed");
     assert_eq!(found.and_then(|m| m.id()), Some(2));
-    assert_eq!(bundle.get(&by_actor).unwrap().find_matches(101i64).count(), 2);
+    assert_eq!(
+        bundle.get(&by_actor).unwrap().find_matches(101i64).count(),
+        2
+    );
     let cast = bundle.get(&cast_by_year).unwrap();
     let cast: Vec<_> = cast.find_matches(1994).map(|a| a.actor_name()).collect();
     assert_eq!(names(cast), ["Keanu Reeves", "Sandra Bullock"]);
@@ -243,7 +248,14 @@ fn typed_indexes_follow_a_consumer_as_attachments() {
     ]);
     let bundle = consumer.current();
     assert!(bundle.get(&by_id).unwrap().find(1).is_none());
-    assert_eq!(bundle.get(&by_id).unwrap().find(3).and_then(|m| m.release_year()), Some(1991));
+    assert_eq!(
+        bundle
+            .get(&by_id)
+            .unwrap()
+            .find(3)
+            .and_then(|m| m.release_year()),
+        Some(1991)
+    );
     assert!(bundle.get(&by_title).unwrap().find("The Matrix").is_none());
     let keanu: Vec<i64> = bundle
         .get(&by_actor)

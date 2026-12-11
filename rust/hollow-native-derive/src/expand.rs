@@ -463,9 +463,11 @@ fn expand_enum(e: &EnumItem) -> TokenStream {
         let name = lit(name);
         quote!(#ident::#v => #name,)
     });
-    let from_indexes = e.variants.iter().enumerate().map(|(i, (v, _))| {
-        quote!(#i => ::core::option::Option::Some(#ident::#v),)
-    });
+    let from_indexes = e
+        .variants
+        .iter()
+        .enumerate()
+        .map(|(i, (v, _))| quote!(#i => ::core::option::Option::Some(#ident::#v),));
     let name_body = if e.variants.is_empty() {
         quote!(match *self {})
     } else {

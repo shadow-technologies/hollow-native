@@ -137,7 +137,12 @@ round_trip!(mapped_round_trips, "mapped", mapped, [Movie]);
 // compile at Rust's default recursion limit.
 round_trip!(deep_round_trips, "deep", deep, [Chain0, Nest]);
 // Fields named after trait methods and the handle's own methods.
-round_trip!(method_names_round_trip, "method-names", method_names, [Methods]);
+round_trip!(
+    method_names_round_trip,
+    "method-names",
+    method_names,
+    [Methods]
+);
 // Keys of seven and twelve `key` fields (typed tuples), and of thirteen
 // (`primary_key`).
 round_trip!(
@@ -255,22 +260,39 @@ fn generated_structs_with_method_names_and_wide_keys_read_back() {
 
     let view = Model::<method_names::Methods>::new().unwrap().bind(&read);
     let handle = view.all().next().unwrap();
-    assert_eq!((handle.clone(), handle.fmt(), handle.to_string()), (Some(1), Some(2), Some(3)));
+    assert_eq!(
+        (handle.clone(), handle.fmt(), handle.to_string()),
+        (Some(1), Some(2), Some(3))
+    );
     assert_eq!(handle.ordinal(), 0);
-    assert_eq!((handle.ordinal_(), handle.located_(), handle.read_owned_()), (Some(4), Some(5), Some(6)));
+    assert_eq!(
+        (handle.ordinal_(), handle.located_(), handle.read_owned_()),
+        (Some(4), Some(5), Some(6))
+    );
     let debug = format!("{handle:?}");
-    assert!(debug.contains("clone: Some(1), clone_from: None, fmt: Some(2)"), "{debug}");
+    assert!(
+        debug.contains("clone: Some(1), clone_from: None, fmt: Some(2)"),
+        "{debug}"
+    );
     assert_eq!(handle.read_owned().unwrap(), methods);
 
     let sevens = PrimaryKeyIndex::new(&Model::<wide_keys::Seven>::new().unwrap(), &read).unwrap();
     let found = sevens.find((1, 2, "c", true, 5, &[6u8][..], 7)).unwrap();
     assert_eq!(found.value(), Some(70));
     let twelves = PrimaryKeyIndex::new(&Model::<wide_keys::Twelve>::new().unwrap(), &read).unwrap();
-    assert!(twelves.find((0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)).is_some());
-    assert!(twelves.find((0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12)).is_none());
-    let thirteens = UniqueIndex::primary_key(&Model::<wide_keys::Thirteen>::new().unwrap(), &read).unwrap();
-    let key: [hollow_native::read::KeyValue<'_>; 13] = std::array::from_fn(|i| {
-        hollow_native::read::KeyValue::Int(i as i32)
-    });
+    assert!(
+        twelves
+            .find((0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11))
+            .is_some()
+    );
+    assert!(
+        twelves
+            .find((0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12))
+            .is_none()
+    );
+    let thirteens =
+        UniqueIndex::primary_key(&Model::<wide_keys::Thirteen>::new().unwrap(), &read).unwrap();
+    let key: [hollow_native::read::KeyValue<'_>; 13] =
+        std::array::from_fn(|i| hollow_native::read::KeyValue::Int(i as i32));
     assert_eq!(thirteens.find(&key[..]).and_then(|t| t.value()), Some(1300));
 }

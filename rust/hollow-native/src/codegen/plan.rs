@@ -210,8 +210,7 @@ impl<'s> Plan<'s> {
         loop {
             let mut failures = Vec::new();
             {
-                let lookup =
-                    |name: &str| generated.get(name).or_else(|| given.get(name).copied());
+                let lookup = |name: &str| generated.get(name).or_else(|| given.get(name).copied());
                 let mut checker = KeyChecker::new(lookup);
                 for t in self.types.values() {
                     let owner = match t.shape {
@@ -220,9 +219,10 @@ impl<'s> Plan<'s> {
                         Shape::Map(key, _) => key,
                         Shape::List(_) | Shape::Missing => continue,
                     };
-                    let failure = t.key.iter().find_map(|path| {
-                        checker.check(owner, path).err().map(|err| (path, err))
-                    });
+                    let failure = t
+                        .key
+                        .iter()
+                        .find_map(|path| checker.check(owner, path).err().map(|err| (path, err)));
                     if let Some((path, err)) = failure {
                         if !lenient {
                             return Err(Error::InvalidKeyPath {

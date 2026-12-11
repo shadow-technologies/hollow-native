@@ -156,7 +156,11 @@ fn maps_of_maps_are_refused_before_they_grow() {
         } else {
             "Leaf".to_owned()
         };
-        schemas.push(MapSchema::new(format!("M{i}"), &*part, &*part, &[]).unwrap().into());
+        schemas.push(
+            MapSchema::new(format!("M{i}"), &*part, &*part, &[])
+                .unwrap()
+                .into(),
+        );
     }
     // M12 holds 2^8 - 1 = 255 maps; M11, 511.
     assert_eq!(
@@ -187,9 +191,10 @@ fn keys_of_more_than_twelve_fields_are_declared_as_paths() {
     assert!(!twelve.contains("primary_key"));
     let thirteen = generate(&model(13), &Config::new()).unwrap();
     assert_eq!(thirteen.matches("key, inline").count(), 0);
-    assert!(thirteen.contains(
-        "primary_key = \"f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12\""
-    ));
+    assert!(
+        thirteen
+            .contains("primary_key = \"f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12\"")
+    );
 }
 
 /// The rules of key paths are the runtime's (`schema::path`): a nested
@@ -201,7 +206,10 @@ fn key_paths_are_checked_by_the_runtime_rules() {
     let schemas = vec![
         object(
             "C",
-            vec![Field::new("v", FieldType::Int), Field::new("w", FieldType::Int)],
+            vec![
+                Field::new("v", FieldType::Int),
+                Field::new("w", FieldType::Int),
+            ],
             &[],
         ),
         object(
@@ -216,7 +224,10 @@ fn key_paths_are_checked_by_the_runtime_rules() {
         ),
     ];
     let source = generate(&schemas, &Config::new()).unwrap();
-    assert!(source.contains("#[hollow(primary_key = \"c!\")]"), "{source}");
+    assert!(
+        source.contains("#[hollow(primary_key = \"c!\")]"),
+        "{source}"
+    );
     let bad = parse_all("A @PrimaryKey(b) { B b; int x; } B { int v; int w; }").unwrap();
     assert!(matches!(
         generate(&bad, &Config::new()),
@@ -233,7 +244,11 @@ fn names_in_documentation_render_as_text() {
     let field = "a`b\nc";
     let schemas = vec![
         object(hostile, vec![Field::new(field, FieldType::Int)], &[]),
-        object("Holder", vec![reference("h", hostile), reference("m", "Gone`")], &[]),
+        object(
+            "Holder",
+            vec![reference("h", hostile), reference("m", "Gone`")],
+            &[],
+        ),
     ];
     let source = generate(&schemas, &Config::new().allow_missing_types(true)).unwrap();
     let docs: Vec<String> = source
@@ -252,7 +267,10 @@ fn names_in_documentation_render_as_text() {
     // The field: a code span longer than its backtick.
     assert!(text.contains(r#""``int a`b\\nc``""#), "{text}");
     // The missing type's placeholder.
-    assert!(text.contains(r#""`` Gone` ``: a type the schemas"#), "{text}");
+    assert!(
+        text.contains(r#""`` Gone` ``: a type the schemas"#),
+        "{text}"
+    );
     // No line of documentation holds the tag outside a code span or a
     // code block.
     let mut in_block = false;
