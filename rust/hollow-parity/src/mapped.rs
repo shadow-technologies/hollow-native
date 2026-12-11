@@ -18,10 +18,10 @@ use hollow_native::write::WriteState;
 
 use crate::args::Args;
 
-#[path = "../../hollow-native/examples/models/mapped.rs"]
-pub(crate) mod model;
 #[path = "../../hollow-native/examples/models/mapped_data.rs"]
 pub(crate) mod data;
+#[path = "../../hollow-native/examples/models/mapped.rs"]
+pub(crate) mod model;
 
 /// What `models/mapped_data.rs` calls the model.
 use model as mapped;

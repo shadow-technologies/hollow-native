@@ -15,6 +15,8 @@ use hollow_native::read::ReadState;
 
 use crate::args::Args;
 
+#[path = "bench_typed.rs"]
+mod typed;
 #[path = "bench_write.rs"]
 mod write;
 use crate::{alloc, digest};
@@ -121,6 +123,10 @@ pub(crate) fn run(args: &Args) -> Result<(), Box<dyn Error>> {
         "load-snapshot" => load_snapshot(args, iterations, &mut result)?,
         "apply-deltas" => apply_deltas(args, iterations, &mut result)?,
         "read-all" => read_all(args, iterations, &mut result)?,
+        // Outside the protocol: the typed layer against the by-position API.
+        "read-all-typed" => typed::read_all(args, iterations, &mut result)?,
+        "populate-typed" => typed::populate(args, iterations, false, &mut result)?,
+        "populate-by-position" => typed::populate(args, iterations, true, &mut result)?,
         "primary-key-index" => primary_key_index(args, iterations, &mut result)?,
         "hash-index" => hash_index(args, iterations, &mut result)?,
         "produce" => write::produce(args, iterations, &mut result)?,
