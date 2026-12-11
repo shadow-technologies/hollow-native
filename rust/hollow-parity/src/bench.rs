@@ -197,7 +197,7 @@ fn apply_deltas(args: &Args, iterations: usize, r: &mut BenchResult) -> Result<(
             // The library reads through a buffer of its own.
             current = current
                 .apply_delta(file)
-                .map_err(|e| format!("apply delta {delta}: {e}"))?;
+                .map_err(|e| format!("apply delta {delta}: {}", crate::chain(&e)))?;
         }
         phase.ns.push(start.elapsed().as_nanos());
         state = Some(current);

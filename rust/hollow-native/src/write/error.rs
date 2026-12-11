@@ -237,7 +237,7 @@ impl fmt::Display for Error {
                 f.write_str("a type handle, writer or mutations of another write state")
             }
             Error::PriorState { reason } => write!(f, "previous state: {reason}"),
-            Error::Io(err) => write!(f, "writing a blob: {err}"),
+            Error::Io(_) => f.write_str("writing a blob failed"),
         }
     }
 }
@@ -245,7 +245,9 @@ impl fmt::Display for Error {
 impl error::Error for Error {
     fn source(&self) -> Option<&(dyn error::Error + 'static)> {
         match self {
-            Error::Mapping(err) => Some(err),
+            // Transparent: displayed as the mapping error, whose source is
+            // this one's.
+            Error::Mapping(err) => err.source(),
             Error::Io(err) => Some(err),
             _ => None,
         }

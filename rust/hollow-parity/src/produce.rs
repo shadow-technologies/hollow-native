@@ -62,8 +62,8 @@ pub(crate) fn run(args: &Args) -> Result<(), Box<dyn Error>> {
                 .map_err(|_| format!("--restore-version: not an integer: {v}"))
         })
         .transpose()?;
-    let schemas =
-        schema::parse_all(scenario.schema_at(from)).map_err(|e| format!("parse schema: {e}"))?;
+    let schemas = schema::parse_all(scenario.schema_at(from))
+        .map_err(|e| format!("parse schema: {}", crate::chain(&e)))?;
     fs::create_dir_all(out)?;
     let staging = staging_dir(out);
     let builder = producer_builder(&scenario, out, &staging, from);
@@ -92,14 +92,14 @@ fn produce(
     if let Some(version) = restore {
         producer
             .restore(version, &FilesystemRetriever::new(out))
-            .map_err(|e| format!("restore {version}: {e}"))?;
+            .map_err(|e| format!("restore {version}: {}", crate::chain(&e)))?;
     }
     // After the restore: restoring replaces the write state.
     let ingest = Ingest::new(producer.write_state(), schemas)?;
     for cycle in &scenario.cycles[from..to] {
         producer
             .run_cycle(|c| populate(c.state(), &ingest, cycle).map_err(|e| e.to_string()))
-            .map_err(|e| format!("cycle {}: {e}", cycle.version))?;
+            .map_err(|e| format!("cycle {}: {}", cycle.version, crate::chain(&e)))?;
     }
     Ok(())
 }
@@ -176,7 +176,7 @@ pub(crate) fn populate(
         let record = record?;
         ingest
             .add_record(&mut writer, &mut scratch, &record.type_name, &record.data)
-            .map_err(|e| format!("add {}: {e}", record.type_name))?;
+            .map_err(|e| format!("add {}: {}", record.type_name, crate::chain(&e)))?;
     }
     Ok(())
 }

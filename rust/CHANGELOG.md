@@ -261,3 +261,8 @@ Defects found by an independent review of the library:
   names by UTF-16 code units, as Java's `HollowSchemaHash` and the
   consumer do; for names mixing U+E000 to U+FFFF with characters above
   U+FFFF the producer wrote a hash neither computes.
+- Every error prints its cause once: an error's `Display` describes its own
+  layer when `source()` returns the cause, and a transparent wrapper
+  (`read::Error::Decode`, `producer::Error::Write` and `Validation`,
+  `write::Error::Mapping`) delegates both. To print a whole chain, walk
+  `source()`.

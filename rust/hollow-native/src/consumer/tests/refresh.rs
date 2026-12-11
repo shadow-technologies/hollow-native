@@ -317,6 +317,29 @@ fn a_corrupt_initial_snapshot_fails() {
     assert_eq!(consumer.metrics().failed_snapshot_transitions, 1);
 }
 
+/// Each error of a chain describes its own layer: walking `source()` from a
+/// failed refresh of a corrupt blob, no message repeats the one after it
+/// (each printed its cause, which `source()` returned again).
+#[test]
+fn an_error_chain_says_each_thing_once() {
+    let consumer = Consumer::builder(COLLECTIONS.store().corrupt("snapshot-1")).build();
+    let err = consumer.refresh_to(1).unwrap_err();
+    let mut messages = vec![err.to_string()];
+    let mut next = std::error::Error::source(&err);
+    while let Some(err) = next {
+        messages.push(err.to_string());
+        next = err.source();
+    }
+    assert!(messages.len() >= 3, "{messages:?}");
+    assert_eq!(messages[0], "loading snapshot-1 failed");
+    assert!(messages[1].starts_with("in "), "the type: {messages:?}");
+    for pair in messages.windows(2) {
+        assert!(!pair[0].contains(&pair[1]), "{messages:?}");
+    }
+    let joined = messages.join(": ");
+    assert!(joined.contains("hollow blob"), "{joined}");
+}
+
 /// A failure mid-blob, at the first delta of a plan, leaves the consumer
 /// on the bundle it had: nothing of the partial work is visible.
 #[test]

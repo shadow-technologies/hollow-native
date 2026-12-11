@@ -39,7 +39,7 @@ pub(crate) fn run(
     if let Some(version) = restore {
         producer
             .restore(version, &FilesystemRetriever::new(out))
-            .map_err(|e| format!("restore {version}: {e}"))?;
+            .map_err(|e| format!("restore {version}: {}", crate::chain(&e)))?;
     }
     let ingest = Ingest::new(producer.write_state(), schemas)?;
     let by_name: HashMap<&str, &Schema> = schemas.iter().map(|s| (s.name(), s)).collect();
@@ -64,7 +64,9 @@ pub(crate) fn run(
                     let values = key_values(schema, &was.record.data, &mut bytes)?;
                     changes
                         .delete_key(&was.record.type_name, &values[..])
-                        .map_err(|e| format!("delete {}: {e}", was.record.type_name))?;
+                        .map_err(|e| {
+                            format!("delete {}: {}", was.record.type_name, crate::chain(&e))
+                        })?;
                 }
                 let mut scratch = Scratch::default();
                 for key in &after.order {
@@ -94,11 +96,13 @@ pub(crate) fn run(
                     if let Some(why) = failed {
                         return Err(format!("add {}: {why}", now.record.type_name));
                     }
-                    added.map_err(|e| format!("add {}: {e}", now.record.type_name))?;
+                    added.map_err(|e| {
+                        format!("add {}: {}", now.record.type_name, crate::chain(&e))
+                    })?;
                 }
                 Ok(())
             })
-            .map_err(|e| format!("cycle {}: {e}", cycle.version))?;
+            .map_err(|e| format!("cycle {}: {}", cycle.version, crate::chain(&e)))?;
         previous = current;
     }
     Ok(())
