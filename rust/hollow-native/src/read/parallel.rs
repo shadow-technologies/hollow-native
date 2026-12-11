@@ -150,7 +150,12 @@ mod tests {
                     .collect();
                 outer.into_iter().map(Task::join).sum()
             });
-            assert_eq!(sum, (0..6u64).map(|i| (0..4).map(|j| i * 10 + j).sum::<u64>()).sum());
+            assert_eq!(
+                sum,
+                (0..6u64)
+                    .map(|i| (0..4).map(|j| i * 10 + j).sum::<u64>())
+                    .sum()
+            );
             // The submitting threads count too: at most `max` run at once,
             // plus this one, which waits.
             assert!(peak.load(Ordering::SeqCst) <= max + 1, "max {max}");

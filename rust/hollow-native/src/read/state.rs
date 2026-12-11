@@ -110,7 +110,12 @@ impl ReadState {
 
     /// The state a delta with `header` leads to from this one: `types`,
     /// sorted by name, and this state's options.
-    pub(super) fn next(&self, header: BlobHeader, types: Box<[TypeState]>, lineage: Arc<Lineage>) -> Self {
+    pub(super) fn next(
+        &self,
+        header: BlobHeader,
+        types: Box<[TypeState]>,
+        lineage: Arc<Lineage>,
+    ) -> Self {
         debug_assert!(types.is_sorted_by(|a, b| a.name() < b.name()));
         ReadState {
             inner: Arc::new(StateInner {

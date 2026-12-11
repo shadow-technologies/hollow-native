@@ -20,7 +20,7 @@
 use std::sync::Arc;
 
 use super::parse::ObjectDelta;
-use super::{out_of_memory, bits_needed};
+use super::{bits_needed, out_of_memory};
 use crate::blob::DecodeError;
 use crate::packed::{PackedArray, PackedArrayMut};
 use crate::read::object::{FieldLayout, ObjectShard, ObjectState};
@@ -54,7 +54,11 @@ pub(super) fn apply(
         let src = &old.fields[f];
         let mut width = delta.fields[f].map_or(src.width, |l| l.width);
         if src.kind.is_var() {
-            let mut total = if copied > 0 { var_end(old, copied - 1, f) } else { 0 };
+            let mut total = if copied > 0 {
+                var_end(old, copied - 1, f)
+            } else {
+                0
+            };
             for &e in events.iter().take_while(|&&e| e < copied) {
                 total -= var_end(old, e, f) - var_start(old, e, f);
             }
@@ -190,7 +194,9 @@ impl Builder {
             .iter()
             .map(|&n| Vec::with_capacity(n as usize))
             .collect();
-        let var_fields = (0..fields.len()).filter(|&f| fields[f].kind.is_var()).collect();
+        let var_fields = (0..fields.len())
+            .filter(|&f| fields[f].kind.is_var())
+            .collect();
         Ok(Builder {
             fields: fields.into(),
             bits_per_record,
@@ -208,7 +214,14 @@ impl Builder {
 
     /// Writes the ordinals `lo..hi`, which are not events: those below
     /// `copied` are copied from `old`, the others are holes.
-    fn fill(&mut self, old: &ObjectShard, old_map: Option<&RecordMap>, lo: u32, hi: u32, copied: u32) {
+    fn fill(
+        &mut self,
+        old: &ObjectShard,
+        old_map: Option<&RecordMap>,
+        lo: u32,
+        hi: u32,
+        copied: u32,
+    ) {
         let end = hi.min(copied);
         if lo < end {
             match old_map {
@@ -232,13 +245,15 @@ impl Builder {
     fn copy_run(&mut self, old: &ObjectShard, lo: u32, hi: u32) {
         let bpr = self.bits_per_record;
         let (lo64, n) = (u64::from(lo), u64::from(hi - lo));
-        self.fixed.copy_bits(&old.fixed, lo64 * bpr, lo64 * bpr, n * bpr);
+        self.fixed
+            .copy_bits(&old.fixed, lo64 * bpr, lo64 * bpr, n * bpr);
         for &f in &self.var_fields {
             let (start, end) = (var_start(old, lo, f), var_end(old, hi - 1, f));
             let shift = self.var_data[f].len() as i64 - start as i64;
             self.var_data[f].extend_from_slice(&old.var_data[f][start as usize..end as usize]);
             let l = &self.fields[f];
-            self.fixed.add_many(lo64 * bpr + l.offset, l.width, bpr, shift, n);
+            self.fixed
+                .add_many(lo64 * bpr + l.offset, l.width, bpr, shift, n);
         }
     }
 
@@ -264,7 +279,11 @@ impl Builder {
                 let v = old.fixed.get(sb + s.offset, s.width);
                 let v = if l.kind.is_var() {
                     let end = (v & !s.null_bit).wrapping_add(shift[f]);
-                    if v & s.null_bit != 0 { end | l.null_bit } else { end }
+                    if v & s.null_bit != 0 {
+                        end | l.null_bit
+                    } else {
+                        end
+                    }
                 } else if v == s.mask {
                     l.mask
                 } else {
@@ -292,7 +311,8 @@ impl Builder {
             };
             let v = src.fixed.get(sb + s.offset, s.width);
             if !l.kind.is_var() {
-                self.fixed.set(at, l.width, if v == s.mask { l.mask } else { v });
+                self.fixed
+                    .set(at, l.width, if v == s.mask { l.mask } else { v });
             } else if v & s.null_bit != 0 {
                 self.write_null(f, at);
             } else {
@@ -339,7 +359,11 @@ impl Builder {
             fixed: self.fixed.freeze(),
             // Sized exactly: no reallocation (a corrupt delta's null
             // records may leave room unused, which this gives back).
-            var_data: self.var_data.into_iter().map(Vec::into_boxed_slice).collect(),
+            var_data: self
+                .var_data
+                .into_iter()
+                .map(Vec::into_boxed_slice)
+                .collect(),
         }
     }
 }

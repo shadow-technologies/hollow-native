@@ -223,7 +223,11 @@ fn finish(
     for i in 0..n {
         let room = max_ordinal.map_or(0, |m| {
             let m = u64::from(m);
-            if m >= i as u64 { ((m - i as u64) >> shift) + 1 } else { 0 }
+            if m >= i as u64 {
+                ((m - i as u64) >> shift) + 1
+            } else {
+                0
+            }
         });
         let records = shards.records(i);
         if u64::from(records) > room {
@@ -300,7 +304,8 @@ fn field_map(delta: &ObjectSchema, state: &ObjectSchema) -> Vec<Option<usize>> {
         .iter()
         .map(|f| {
             let i = delta.fields().iter().position(|d| d.name() == f.name())?;
-            let same = FieldKind::of(delta.fields()[i].field_type()) == FieldKind::of(f.field_type());
+            let same =
+                FieldKind::of(delta.fields()[i].field_type()) == FieldKind::of(f.field_type());
             same.then_some(i)
         })
         .collect()
@@ -352,7 +357,9 @@ fn read_shard_head<R: Read>(input: &mut BlobInput<R>) -> Result<(u32, Changed), 
     let removed = read_ordinals(input)?;
     let added = read_ordinals(input)?;
     if added.last().is_some_and(|&a| a >= records) {
-        return Err(DecodeError::Corrupt("an added ordinal beyond its shard's max ordinal"));
+        return Err(DecodeError::Corrupt(
+            "an added ordinal beyond its shard's max ordinal",
+        ));
     }
     Ok((records, Changed { removed, added }))
 }

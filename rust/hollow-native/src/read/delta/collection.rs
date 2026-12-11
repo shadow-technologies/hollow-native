@@ -97,7 +97,11 @@ fn translate_unit(v: u64, src: &CollShard, dst: &CollShard) -> u64 {
     }
     let mask = width_mask(src.key_bits);
     let (key, value) = (v & mask, v >> src.key_bits);
-    let key = if key == mask { width_mask(dst.key_bits) } else { key };
+    let key = if key == mask {
+        width_mask(dst.key_bits)
+    } else {
+        key
+    };
     // A unit is at most 64 bits, so the key is narrower than 64.
     key | value << dst.key_bits
 }
@@ -121,8 +125,8 @@ impl Builder {
             .ok_or_else(out_of_memory)?;
         // The units are those of the old shard and of the delta: memory
         // that exists, but its bits may be wider now.
-        let units = PackedArrayMut::try_new(u64::from(out.unit_bits) * total)
-            .ok_or_else(out_of_memory)?;
+        let units =
+            PackedArrayMut::try_new(u64::from(out.unit_bits) * total).ok_or_else(out_of_memory)?;
         Ok(Builder {
             out,
             headers,
@@ -172,19 +176,24 @@ impl Builder {
         debug_assert!(self.written <= self.total);
         let ub = u64::from(self.out.unit_bits);
         if old.unit_bits == self.out.unit_bits && old.key_bits == self.out.key_bits {
-            self.units.copy_bits(&old.units, start * ub, w0 * ub, n * ub);
+            self.units
+                .copy_bits(&old.units, start * ub, w0 * ub, n * ub);
         } else {
             let sb = u64::from(old.unit_bits);
             for i in 0..n {
                 let v = old.units.get((start + i) * sb, old.unit_bits);
-                self.units
-                    .set((w0 + i) * ub, self.out.unit_bits, translate_unit(v, old, &self.out));
+                self.units.set(
+                    (w0 + i) * ub,
+                    self.out.unit_bits,
+                    translate_unit(v, old, &self.out),
+                );
             }
         }
         let (lo64, count) = (u64::from(lo), u64::from(hi - lo));
         let hb = header_bits(&self.out);
         if fast {
-            self.headers.copy_bits(&old.headers, lo64 * hb, lo64 * hb, count * hb);
+            self.headers
+                .copy_bits(&old.headers, lo64 * hb, lo64 * hb, count * hb);
             let shift = w0 as i64 - start as i64;
             self.headers
                 .add_many(lo64 * hb, self.out.ptr_bits, hb, shift, count);
@@ -214,13 +223,17 @@ impl Builder {
         debug_assert!(self.written <= self.total);
         let ub = u64::from(self.out.unit_bits);
         if src.unit_bits == self.out.unit_bits && src.key_bits == self.out.key_bits {
-            self.units.copy_bits(&src.units, start * ub, w0 * ub, n * ub);
+            self.units
+                .copy_bits(&src.units, start * ub, w0 * ub, n * ub);
         } else {
             let sb = u64::from(src.unit_bits);
             for i in 0..n {
                 let v = src.units.get((start + i) * sb, src.unit_bits);
-                self.units
-                    .set((w0 + i) * ub, self.out.unit_bits, translate_unit(v, src, &self.out));
+                self.units.set(
+                    (w0 + i) * ub,
+                    self.out.unit_bits,
+                    translate_unit(v, src, &self.out),
+                );
             }
         }
         self.write_header(o, src.size(rec));

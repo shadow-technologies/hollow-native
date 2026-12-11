@@ -27,6 +27,10 @@ use crate::test_util::{flip_bit, proper_prefixes};
 struct Chain {
     name: &'static str,
     checksums: &'static [i32],
+    /// The version from which the data model differs from the first
+    /// snapshot's: a state loaded before it keeps its own model, so its
+    /// checksum differs from Java's snapshots of the later versions.
+    model_change: Option<u32>,
 }
 
 const CHAINS: &[Chain] = &[
@@ -35,6 +39,7 @@ const CHAINS: &[Chain] = &[
     Chain {
         name: "delta-collections",
         checksums: &[-276_998_546, -1_624_315_415, -229_555_310, 1_185_284_743],
+        model_change: None,
     },
     // Types resharded up (1 to 16 shards) and back down.
     Chain {
@@ -47,17 +52,25 @@ const CHAINS: &[Chain] = &[
             1_372_366_127,
             -1_090_950_741,
         ],
+        model_change: None,
     },
     // The data model grows at version 3: Movie gains a field.
     Chain {
         name: "delta-model",
         checksums: &[-263_817_159, -863_482_892, -1_338_913_120, 2_010_509_172],
+        model_change: Some(3),
     },
 ];
 
 impl Chain {
     fn versions(&self) -> u32 {
         self.checksums.len() as u32
+    }
+
+    /// Whether a state of version `v` loaded from the model of version
+    /// `loaded` has the model of Java's snapshot of `v`.
+    fn same_model(&self, loaded: u32, v: u32) -> bool {
+        self.model_change.is_none_or(|c| (loaded < c) == (v < c))
     }
 
     fn snapshot(&self, v: u32, options: &ReadOptions) -> ReadState {
@@ -134,7 +147,14 @@ fn chains_reach_the_states_of_their_snapshots() {
         let mut rendered = Vec::new();
         for (i, state) in forward.iter().enumerate() {
             let v = i as u32 + 1;
-            assert_eq!(state.checksum(), chain.checksums[i], "{} version {v}", chain.name);
+            if chain.same_model(1, v) {
+                assert_eq!(
+                    state.checksum(),
+                    chain.checksums[i],
+                    "{} version {v}",
+                    chain.name
+                );
+            }
             assert_eq!(state.header_tags()["hollow.blob.to.version"], v.to_string());
             read_everything(state);
             rendered.push(render(state));
@@ -143,12 +163,30 @@ fn chains_reach_the_states_of_their_snapshots() {
         let mut state = forward.last().unwrap().clone();
         for v in (1..chain.versions()).rev() {
             state = state.apply_delta(&chain.delta(v + 1, v)[..]).unwrap();
-            assert_eq!(state.checksum(), chain.checksums[v as usize - 1], "{} back to {v}", chain.name);
-            assert_eq!(render(&state), rendered[v as usize - 1], "{} back to {v}", chain.name);
+            if chain.same_model(1, v) {
+                assert_eq!(
+                    state.checksum(),
+                    chain.checksums[v as usize - 1],
+                    "{} back to {v}",
+                    chain.name
+                );
+            }
+            assert_eq!(
+                render(&state),
+                rendered[v as usize - 1],
+                "{} back to {v}",
+                chain.name
+            );
         }
         for v in 1..chain.versions() {
             state = state.apply_delta(&chain.delta(v, v + 1)[..]).unwrap();
-            assert_eq!(render(&state), rendered[v as usize], "{} forward again to {}", chain.name, v + 1);
+            assert_eq!(
+                render(&state),
+                rendered[v as usize],
+                "{} forward again to {}",
+                chain.name,
+                v + 1
+            );
         }
         // One thread, and more threads than there is work for.
         for threads in [1, 16] {
@@ -172,21 +210,37 @@ fn a_state_keeps_its_data_model_across_deltas() {
 
     let mut state = chain.snapshot(4, &ReadOptions::new());
     assert_eq!(state.checksum(), chain.checksums[3]);
+    let back = state.apply_delta(&chain.delta(4, 3)[..]).unwrap();
+    assert_eq!(
+        back.checksum(),
+        chain.checksums[2],
+        "the grown model, as Java's snapshot 3"
+    );
     let released = movies(&state).field_index("released").unwrap();
     for v in (1..4).rev() {
         let next = state.apply_delta(&chain.delta(v + 1, v)[..]).unwrap();
         // The fields both models have hold what Java's snapshot holds.
         let reference = &old_model[v as usize - 1];
-        assert_eq!(next.checksum_with_common_schemas(reference), reference.checksum());
+        assert_eq!(
+            next.checksum_with_common_schemas(reference),
+            reference.checksum()
+        );
         let changes = next.changes_since(&state).unwrap();
         let (before, after) = (movies(&state), movies(&next));
         for o in after.populated_ordinals() {
             let added = changes.get("Movie").is_some_and(|c| c.added().contains(o));
             if added && v < 3 {
                 // Added by a delta of the old model, which lacks the field.
-                assert_eq!(after.read_bool(o, released), None, "version {v}, ordinal {o}");
+                assert_eq!(
+                    after.read_bool(o, released),
+                    None,
+                    "version {v}, ordinal {o}"
+                );
             } else if !added {
-                assert_eq!(after.read_value(o, released), before.read_value(o, released));
+                assert_eq!(
+                    after.read_value(o, released),
+                    before.read_value(o, released)
+                );
             }
         }
         state = next;
@@ -243,10 +297,20 @@ fn unchanged_types_and_shards_are_shared() {
     // of them see no change between versions 1 and 2.
     let chain = &CHAINS[0];
     let states = chain.forward(&ReadOptions::new());
-    let shards = |s: &ReadState| s.map_type("MapOfCastToInteger").unwrap().coll().shards().to_vec();
+    let shards = |s: &ReadState| {
+        s.map_type("MapOfCastToInteger")
+            .unwrap()
+            .coll()
+            .shards()
+            .to_vec()
+    };
     let (a, b) = (shards(&states[0]), shards(&states[1]));
     let shared = a.iter().zip(&b).filter(|(x, y)| Arc::ptr_eq(x, y)).count();
-    assert!(shared > 0 && shared < a.len(), "{shared} of {} shards shared", a.len());
+    assert!(
+        shared > 0 && shared < a.len(),
+        "{shared} of {} shards shared",
+        a.len()
+    );
 }
 
 /// A filter given at the snapshot keeps applying: each kept type holds the
@@ -254,9 +318,12 @@ fn unchanged_types_and_shards_are_shared() {
 #[test]
 fn a_filter_keeps_applying_across_deltas() {
     let chain = &CHAINS[0];
+    // An excluded type keeps only the fields included again.
     let filter = TypeFilter::new()
         .exclude_recursive("SetOfCast")
-        .exclude_field("Catalog", "attrs")
+        .exclude("Catalog")
+        .include_field("Catalog", "id")
+        .include_field("Catalog", "tags")
         .exclude("MapOfIntegerToListOfString");
     let full = chain.forward(&ReadOptions::new());
     let filtered = chain.forward(&ReadOptions::new().filter(filter));
@@ -265,10 +332,19 @@ fn a_filter_keeps_applying_across_deltas() {
         assert!(f.type_state("MapOfIntegerToListOfString").is_none());
         let catalogs = f.object_type("Catalog").unwrap();
         assert!(catalogs.field_index("attrs").is_none());
-        assert_eq!(f.checksum_with_common_schemas(u), u.checksum_with_common_schemas(f));
+        assert_eq!(catalogs.schema().fields().len(), 2);
+        assert_eq!(
+            f.checksum_with_common_schemas(u),
+            u.checksum_with_common_schemas(f)
+        );
         for t in f.types() {
             let whole = u.type_state(t.name()).unwrap();
-            assert_eq!(t.populated_ordinals(), whole.populated_ordinals(), "{}", t.name());
+            assert_eq!(
+                t.populated_ordinals(),
+                whole.populated_ordinals(),
+                "{}",
+                t.name()
+            );
             for o in t.populated_ordinals() {
                 match (t, whole) {
                     (TypeState::Object(a), TypeState::Object(b)) => {
@@ -298,7 +374,12 @@ fn sweep(chain: &Chain) {
     for (origin, delta) in &origins {
         let (checksum, rendered) = (origin.checksum(), render(origin));
         for prefix in proper_prefixes(delta) {
-            assert!(origin.apply_delta(prefix).is_err(), "{}: prefix of {}", chain.name, prefix.len());
+            assert!(
+                origin.apply_delta(prefix).is_err(),
+                "{}: prefix of {}",
+                chain.name,
+                prefix.len()
+            );
         }
         let mut variants = 0;
         for i in 0..delta.len() {
@@ -383,7 +464,10 @@ fn changes_since_reports_what_the_deltas_did() {
                 let (old, new) = (&states[i], &states[j]);
                 let changes = new.changes_since(old).unwrap();
                 assert_eq!(changes.delta_count(), j - i);
-                assert!(old.changes_since(new).is_none(), "the newer state is not an ancestor");
+                assert!(
+                    old.changes_since(new).is_none(),
+                    "the newer state is not an ancestor"
+                );
                 for t in new.types() {
                     let before = old.type_state(t.name()).unwrap();
                     let (p0, p1) = (before.populated_ordinals(), t.populated_ordinals());
@@ -391,7 +475,11 @@ fn changes_since_reports_what_the_deltas_did() {
                     let (removed, added) = changes
                         .get(t.name())
                         .map_or((&empty, &empty), |c| (c.removed(), c.added()));
-                    assert!(changes.get(t.name()).is_none_or(|c| !c.removed().is_empty() || !c.added().is_empty()));
+                    assert!(
+                        changes
+                            .get(t.name())
+                            .is_none_or(|c| !c.removed().is_empty() || !c.added().is_empty())
+                    );
                     for o in removed {
                         assert!(p0.contains(o));
                     }
@@ -403,7 +491,12 @@ fn changes_since_reports_what_the_deltas_did() {
                             assert!(removed.contains(o), "{} {}: {o} gone", chain.name, t.name());
                         } else if !removed.contains(o) {
                             assert!(!added.contains(o));
-                            assert_eq!(render_record(before, o), render_record(t, o), "{} {o}", t.name());
+                            assert_eq!(
+                                render_record(before, o),
+                                render_record(t, o),
+                                "{} {o}",
+                                t.name()
+                            );
                         } else {
                             assert!(added.contains(o), "{o} replaced");
                         }
@@ -471,10 +564,17 @@ fn several_deltas_applied_to_one_state() {
     // The same delta with another destination: another version.
     let other = with_destination(&d12, 12_345);
     let unlinked = s1.apply_delta(&other[..]).unwrap();
-    assert!(unlinked.changes_since(&s1).is_none(), "the first branch is alive");
+    assert!(
+        unlinked.changes_since(&s1).is_none(),
+        "the first branch is alive"
+    );
     drop((a, b, c, unlinked));
     let relinked = s1.apply_delta(&other[..]).unwrap();
-    assert_eq!(relinked.changes_since(&s1).unwrap().delta_count(), 1, "the first branch was dead");
+    assert_eq!(
+        relinked.changes_since(&s1).unwrap().delta_count(),
+        1,
+        "the first branch was dead"
+    );
 }
 
 /// `delta` with its header's destination tag replaced.
@@ -510,6 +610,9 @@ fn typed_reads_of_a_delta_built_state() {
     assert_eq!(ids.len(), catalogs.populated_ordinals().len());
     let strings = last.object_type("String").unwrap();
     for o in strings.populated_ordinals() {
-        assert!(matches!(strings.read_value(o, 0), Some(FieldValue::String(_)) | None));
+        assert!(matches!(
+            strings.read_value(o, 0),
+            Some(FieldValue::String(_)) | None
+        ));
     }
 }

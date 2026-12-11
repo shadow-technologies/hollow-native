@@ -62,9 +62,9 @@ use std::thread::{self, Scope};
 
 use self::parse::{ShardDeltas, TypeDelta};
 use super::changes::{DeltaChanges, Lineage};
-use super::collection::{CollState, ListState, MapState, SetState};
+use super::collection::{CollShard, CollState, ListState, MapState, SetState};
 use super::load::{EAGER_ENTRIES, read_shard_count};
-use super::object::ObjectState;
+use super::object::{ObjectShard, ObjectState};
 use super::parallel::{Task, Threads};
 use super::{Error, ReadState, TypeState};
 use crate::blob::{BlobHeader, DecodeError};
@@ -152,7 +152,9 @@ fn rebuild(state: &ReadState, mut deltas: Vec<TypeDelta>) -> Result<Box<[TypeSta
     let threads = Threads::new(state.options().threads());
     deltas.sort_by_key(|d| Reverse(work(d)));
     let mut types: Vec<TypeState> = state.types().to_vec();
-    let parallel = deltas.first().is_some_and(|d| threads.worth_spawning(work(d)));
+    let parallel = deltas
+        .first()
+        .is_some_and(|d| threads.worth_spawning(work(d)));
     let built: Vec<(usize, Result<TypeState, DecodeError>)> = if parallel {
         thread::scope(|scope| {
             let tasks: Vec<_> = deltas
@@ -172,7 +174,12 @@ fn rebuild(state: &ReadState, mut deltas: Vec<TypeDelta>) -> Result<Box<[TypeSta
     } else {
         deltas
             .into_iter()
-            .map(|d| (d.index, rebuild_type(&state.types()[d.index], d, &threads, None)))
+            .map(|d| {
+                (
+                    d.index,
+                    rebuild_type(&state.types()[d.index], d, &threads, None),
+                )
+            })
             .collect()
     };
     for (index, result) in built {
@@ -189,7 +196,11 @@ fn cover(delta: &TypeDelta, shard: usize, shard_count: usize) -> u32 {
     let shift = shard_count.trailing_zeros();
     delta.old_last.map_or(0, |last| {
         let s = shard as u32;
-        if last >= s { ((last - s) >> shift) + 1 } else { 0 }
+        if last >= s {
+            ((last - s) >> shift) + 1
+        } else {
+            0
+        }
     })
 }
 
@@ -220,7 +231,7 @@ fn rebuild_type<'scope, 'env>(
             } else {
                 object::reshard(state, state.populated_ordinals(), n)?
             };
-            let shards = rebuild_shards(base, deltas, covers, threads, scope, |d| d.records, object::apply)?;
+            let shards = rebuild_shards(base, deltas, covers, threads, scope)?;
             Ok(TypeState::Object(Arc::new(ObjectState::new(
                 state.schema().clone(),
                 shards,
@@ -240,7 +251,7 @@ fn rebuild_type<'scope, 'env>(
             } else {
                 collection::reshard(coll, coll.populated(), n)?
             };
-            let shards = rebuild_shards(base, deltas, covers, threads, scope, |d| d.records, collection::apply)?;
+            let shards = rebuild_shards(base, deltas, covers, threads, scope)?;
             let coll = CollState::new(coll.schema().clone(), shards, populated, max_ordinal);
             Ok(match old {
                 TypeState::List(_) => TypeState::List(Arc::new(ListState::new(coll))),
@@ -254,27 +265,62 @@ fn rebuild_type<'scope, 'env>(
     }
 }
 
+/// A shard delta: what [`rebuild_shards`] needs of an object or collection
+/// shard delta.
+trait ShardDelta: Send {
+    /// The shard it applies to.
+    type Shard: Send + Sync;
+
+    /// The shard's record count after the delta: the work of applying it.
+    fn records(&self) -> u32;
+
+    /// Applies the delta to `old`, of whose records the first `cover` may
+    /// be populated.
+    fn apply(&self, old: &Arc<Self::Shard>, cover: u32) -> Result<Arc<Self::Shard>, DecodeError>;
+}
+
+impl ShardDelta for parse::ObjectDelta {
+    type Shard = ObjectShard;
+
+    fn records(&self) -> u32 {
+        self.records
+    }
+
+    fn apply(&self, old: &Arc<ObjectShard>, cover: u32) -> Result<Arc<ObjectShard>, DecodeError> {
+        object::apply(old, self, cover)
+    }
+}
+
+impl ShardDelta for parse::CollDelta {
+    type Shard = CollShard;
+
+    fn records(&self) -> u32 {
+        self.records
+    }
+
+    fn apply(&self, old: &Arc<CollShard>, cover: u32) -> Result<Arc<CollShard>, DecodeError> {
+        collection::apply(old, self, cover)
+    }
+}
+
 /// Applies each shard delta to its base shard, in parallel where it pays.
-fn rebuild_shards<'scope, 'env, S, D>(
-    base: Vec<Arc<S>>,
+fn rebuild_shards<'scope, 'env, D>(
+    base: Vec<Arc<D::Shard>>,
     deltas: Vec<D>,
     covers: Vec<u32>,
     threads: &'env Threads,
     scope: Option<&'scope Scope<'scope, 'env>>,
-    records: fn(&D) -> u32,
-    apply: fn(&Arc<S>, &D, u32) -> Result<Arc<S>, DecodeError>,
-) -> Result<Box<[Arc<S>]>, DecodeError>
+) -> Result<Box<[Arc<D::Shard>]>, DecodeError>
 where
-    S: Send + Sync + 'scope,
-    D: Send + 'scope,
+    D: ShardDelta + 'scope,
 {
     let tasks: Vec<_> = base
         .into_iter()
         .zip(deltas)
         .zip(covers)
         .map(|((old, delta), cover)| {
-            let size = u64::from(records(&delta));
-            threads.run(scope, size, move || apply(&old, &delta, cover))
+            let size = u64::from(delta.records());
+            threads.run(scope, size, move || delta.apply(&old, cover))
         })
         .collect();
     tasks.into_iter().map(Task::join).collect()

@@ -127,8 +127,14 @@ fn check_object_shard(shard: &ObjectShard) {
     let bits = u64::from(shard.records) * shard.bits_per_record;
     assert!(shard.fixed.bit_len() >= bits && shard.fixed.bit_len() < bits + 64);
     for (l, data) in shard.fields.iter().zip(&shard.var_data) {
-        check_var_ends(&shard.fixed, shard.bits_per_record, l, data, u64::from(shard.records))
-            .expect("end offsets in order and within the bytes");
+        check_var_ends(
+            &shard.fixed,
+            shard.bits_per_record,
+            l,
+            data,
+            u64::from(shard.records),
+        )
+        .expect("end offsets in order and within the bytes");
     }
 }
 
@@ -141,9 +147,9 @@ fn random_record(rng: &mut Rng, kinds: &[FieldKind], value_bits: &[u32]) -> Vec<
                 Value::Null
             } else if kind.is_var() {
                 {
-                let magnitude = 1 << rng.below(20);
-                Value::Bytes(rng.below(magnitude).to_string().into_bytes())
-            }
+                    let magnitude = 1 << rng.below(20);
+                    Value::Bytes(rng.below(magnitude).to_string().into_bytes())
+                }
             } else {
                 // Below all ones, which reads as null.
                 Value::Raw(rng.below(width_mask(bits)))
@@ -195,7 +201,10 @@ fn random_delta<T: Clone>(
 
 /// The number of records up to the last populated one.
 fn cover<T>(records: &[Option<T>]) -> u32 {
-    records.iter().rposition(Option::is_some).map_or(0, |i| i as u32 + 1)
+    records
+        .iter()
+        .rposition(Option::is_some)
+        .map_or(0, |i| i as u32 + 1)
 }
 
 #[test]
@@ -213,7 +222,10 @@ fn object_deltas_match_the_model() {
             .collect();
         let value_bits: Vec<u32> = (0..fields).map(|_| 1 + rng.below(62) as u32).collect();
         let same_widths = rng.one_in(2);
-        let from_widths: Vec<u32> = value_bits.iter().map(|&b| b + rng.below(2) as u32).collect();
+        let from_widths: Vec<u32> = value_bits
+            .iter()
+            .map(|&b| b + rng.below(2) as u32)
+            .collect();
         let delta_widths: Vec<u32> = (0..fields)
             .map(|f| {
                 if kinds[f].is_var() {
@@ -276,11 +288,18 @@ fn object_deltas_match_the_model() {
         assert_eq!(out.records as usize, to, "case {case}");
         for (o, want) in d.want.iter().enumerate() {
             if let Some(want) = want {
-                assert_eq!(&decode_object(&out, o as u32), want, "case {case}: ordinal {o}");
+                assert_eq!(
+                    &decode_object(&out, o as u32),
+                    want,
+                    "case {case}: ordinal {o}"
+                );
             }
         }
         if delta.changed.events().is_empty() && to == from.len() {
-            assert!(Arc::ptr_eq(&old, &out), "case {case}: an unchanged shard is shared");
+            assert!(
+                Arc::ptr_eq(&old, &out),
+                "case {case}: an unchanged shard is shared"
+            );
         }
         fast += usize::from(out.bits_per_record == old.bits_per_record);
     }
@@ -320,7 +339,13 @@ fn resharded_objects_match_the_model() {
     for case in 0..300 {
         let fields = 1 + rng.index(4);
         let kinds: Vec<FieldKind> = (0..fields)
-            .map(|_| if rng.one_in(2) { FieldKind::String } else { FieldKind::Long })
+            .map(|_| {
+                if rng.one_in(2) {
+                    FieldKind::String
+                } else {
+                    FieldKind::Long
+                }
+            })
             .collect();
         let value_bits: Vec<u32> = (0..fields).map(|_| 1 + rng.below(40) as u32).collect();
         let (old_n, n) = (1 << rng.below(4), 1 << rng.below(4));
@@ -330,8 +355,15 @@ fn resharded_objects_match_the_model() {
         let shards: Vec<Arc<ObjectShard>> = (0..old_n)
             .map(|s| {
                 // Each shard with widths of its own.
-                let widths: Vec<u32> = value_bits.iter().map(|&b| b + rng.below(3) as u32).collect();
-                Arc::new(encode_object(&kinds, &widths, &shard_records(&records, s, old_n)))
+                let widths: Vec<u32> = value_bits
+                    .iter()
+                    .map(|&b| b + rng.below(3) as u32)
+                    .collect();
+                Arc::new(encode_object(
+                    &kinds,
+                    &widths,
+                    &shard_records(&records, s, old_n),
+                ))
             })
             .collect();
         let pop = populated(&records);
@@ -345,7 +377,10 @@ fn resharded_objects_match_the_model() {
         for (o, want) in records.iter().enumerate() {
             if let Some(want) = want {
                 let got = decode_object(&out[o % n], (o / n) as u32);
-                assert_eq!(&got, want, "case {case} ({old_n} -> {n} shards): ordinal {o}");
+                assert_eq!(
+                    &got, want,
+                    "case {case} ({old_n} -> {n} shards): ordinal {o}"
+                );
             }
         }
     }
@@ -442,7 +477,9 @@ fn decode_coll(shard: &CollShard, o: u32) -> Coll {
     let (start, count) = shard.span(o);
     let units = (start..start + count)
         .map(|i| {
-            let v = shard.units.get(i * u64::from(shard.unit_bits), shard.unit_bits);
+            let v = shard
+                .units
+                .get(i * u64::from(shard.unit_bits), shard.unit_bits);
             let key_mask = width_mask(shard.key_bits);
             match shard.key_bits {
                 0 => Unit::Full { key: v, value: 0 },
@@ -575,14 +612,22 @@ fn resharded_collections_match_the_model() {
         };
         let pop = populated(&records);
         let max = records.len().checked_sub(1).map(|m| m as u32);
-        let state = CollState::new(Schema::parse(schema).unwrap(), shards.into(), pop.clone(), max);
+        let state = CollState::new(
+            Schema::parse(schema).unwrap(),
+            shards.into(),
+            pop.clone(),
+            max,
+        );
         let out = collection::reshard(&state, &pop, n).unwrap();
         for (o, want) in records.iter().enumerate() {
             if let Some(want) = want {
                 let mut want = want.clone();
                 want.size &= 7;
                 let got = decode_coll(&out[o % n], (o / n) as u32);
-                assert_eq!(got, want, "case {case} ({kind:?}, {old_n} -> {n} shards): ordinal {o}");
+                assert_eq!(
+                    got, want,
+                    "case {case} ({kind:?}, {old_n} -> {n} shards): ordinal {o}"
+                );
             }
         }
     }

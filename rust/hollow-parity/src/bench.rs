@@ -162,11 +162,7 @@ fn load_snapshot(
 /// Loads `--snapshot` and applies `--deltas A-B,B-C,...` to it, timing the
 /// deltas, as many times as `iterations`; reports the heap holding the last
 /// state and the `read-all` digest of it.
-fn apply_deltas(
-    args: &Args,
-    iterations: usize,
-    r: &mut BenchResult,
-) -> Result<(), Box<dyn Error>> {
+fn apply_deltas(args: &Args, iterations: usize, r: &mut BenchResult) -> Result<(), Box<dyn Error>> {
     let blobs = Path::new(args.require("blobs")?);
     let deltas: Vec<&str> = args.require("deltas")?.split(',').collect();
     let mut phase = Phase {

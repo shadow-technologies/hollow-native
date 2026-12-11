@@ -64,13 +64,16 @@ struct Link {
 #[derive(PartialEq, Eq)]
 pub(super) struct DeltaChanges {
     /// Sorted by name; the ordinals ascending and distinct.
-    types: Box<[(Box<str>, Box<[Ordinal]>)]>,
+    types: Box<[Touched]>,
 }
+
+/// A type's name and the ordinals a delta removed or added in it.
+pub(super) type Touched = (Box<str>, Box<[Ordinal]>);
 
 impl DeltaChanges {
     /// The changes of `types`: `(name, ordinals)`, the ordinals ascending
     /// and distinct. Types without ordinals are left out.
-    pub(super) fn new(mut types: Vec<(Box<str>, Box<[Ordinal]>)>) -> Self {
+    pub(super) fn new(mut types: Vec<Touched>) -> Self {
         types.retain(|(_, ordinals)| !ordinals.is_empty());
         types.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         DeltaChanges {
@@ -179,10 +182,7 @@ pub(super) fn changes_since(state: &ReadState, ancestor: &ReadState) -> Option<S
     let mut touched: BTreeMap<&str, Vec<Ordinal>> = BTreeMap::new();
     for step in &steps {
         for (name, ordinals) in &step.types {
-            touched
-                .entry(name)
-                .or_default()
-                .extend_from_slice(ordinals);
+            touched.entry(name).or_default().extend_from_slice(ordinals);
         }
     }
     let mut types = BTreeMap::new();

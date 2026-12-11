@@ -166,6 +166,7 @@ mod string;
 #[cfg(test)]
 mod tests;
 
+pub use changes::{StateChanges, TypeChanges};
 pub use collection::{
     ListIter, ListRecord, ListState, MapIter, MapRecord, MapState, SetIter, SetRecord, SetState,
 };
@@ -174,7 +175,6 @@ pub use filter::TypeFilter;
 pub use key::{Key, KeyValue};
 pub use object::{Column, ColumnType, FieldValue, ObjectRecord, ObjectState};
 pub use ordinals::{OrdinalSet, Ordinals};
-pub use changes::{StateChanges, TypeChanges};
 pub use state::{ReadOptions, ReadState, TypeState};
 pub use string::HollowStr;
 

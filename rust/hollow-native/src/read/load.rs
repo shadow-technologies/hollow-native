@@ -92,7 +92,9 @@ pub(super) fn read_shard_count<R: Read>(input: &mut BlobInput<R>) -> Result<usiz
 }
 
 /// Reads a max ordinal: `None` (-1) for no record.
-pub(super) fn read_max_ordinal<R: Read>(input: &mut BlobInput<R>) -> Result<Option<Ordinal>, DecodeError> {
+pub(super) fn read_max_ordinal<R: Read>(
+    input: &mut BlobInput<R>,
+) -> Result<Option<Ordinal>, DecodeError> {
     match input.read_vint()? {
         -1 => Ok(None),
         n => u32::try_from(n)
@@ -107,7 +109,10 @@ pub(super) fn record_count(max_ordinal: Option<Ordinal>) -> u32 {
 }
 
 /// Reads a width in bits, at most `limit`.
-pub(super) fn read_width<R: Read>(input: &mut BlobInput<R>, limit: u32) -> Result<u32, DecodeError> {
+pub(super) fn read_width<R: Read>(
+    input: &mut BlobInput<R>,
+    limit: u32,
+) -> Result<u32, DecodeError> {
     match u32::try_from(input.read_vint()?) {
         Ok(w) if w <= limit => Ok(w),
         _ => Err(DecodeError::Corrupt("bit width out of range")),
@@ -501,7 +506,9 @@ pub(super) fn check_shard_bounds(
         while bits != 0 {
             let ordinal = (w as u32) << 6 | bits.trailing_zeros();
             bits &= bits - 1;
-            if i64::from(ordinal) > safe && ordinal >> shift >= shard_records[(ordinal & mask) as usize] {
+            if i64::from(ordinal) > safe
+                && ordinal >> shift >= shard_records[(ordinal & mask) as usize]
+            {
                 return Err(DecodeError::Corrupt("a populated ordinal has no record"));
             }
         }
