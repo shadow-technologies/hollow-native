@@ -9,7 +9,10 @@ use std::collections::HashMap;
 
 use proc_macro2::Span;
 use syn::spanned::Spanned as _;
-use syn::{Data, DeriveInput, Error, Fields, GenericArgument, Ident, Path, PathArguments, Result, Type, Visibility};
+use syn::{
+    Data, DeriveInput, Error, Fields, GenericArgument, Ident, Path, PathArguments, Result, Type,
+    Visibility,
+};
 
 use crate::attr::{self, PartOptions, Site};
 
@@ -164,7 +167,9 @@ fn parse_struct<'f>(
         (None, None) => (Vec::new(), false),
     };
     Ok(StructItem {
-        type_name: options.name.map_or_else(|| ident.unraw_string(), |n| n.value),
+        type_name: options
+            .name
+            .map_or_else(|| ident.unraw_string(), |n| n.value),
         krate: options.krate.map_or_else(default_crate, |k| k.value),
         vis: input.vis.clone(),
         ident,
@@ -263,7 +268,9 @@ fn parse_enum(input: &DeriveInput, data: &syn::DataEnum) -> Result<EnumItem> {
         if let Some(first) = names.insert(name.clone(), variant.ident.span()) {
             let mut err = Error::new(
                 variant.ident.span(),
-                format!("two variants are written as `{name}`; give one another `#[hollow(name = \"...\")]`"),
+                format!(
+                    "two variants are written as `{name}`; give one another `#[hollow(name = \"...\")]`"
+                ),
             );
             err.combine(Error::new(first, "the first variant named so"));
             return Err(err);
@@ -290,18 +297,25 @@ fn self_reference(ty: &Type, owner: &Ident) -> Option<Span> {
                 let segments = &p.path.segments;
                 let first = segments.first()?;
                 if first.ident == "Self"
-                    || (segments.len() == 1 && p.path.leading_colon.is_none() && first.ident == *owner)
+                    || (segments.len() == 1
+                        && p.path.leading_colon.is_none()
+                        && first.ident == *owner)
                 {
                     return Some(p.span());
                 }
             }
-            p.path.segments.iter().find_map(|segment| match &segment.arguments {
-                PathArguments::AngleBracketed(args) => args.args.iter().find_map(|arg| match arg {
-                    GenericArgument::Type(t) => self_reference(t, owner),
+            p.path
+                .segments
+                .iter()
+                .find_map(|segment| match &segment.arguments {
+                    PathArguments::AngleBracketed(args) => {
+                        args.args.iter().find_map(|arg| match arg {
+                            GenericArgument::Type(t) => self_reference(t, owner),
+                            _ => None,
+                        })
+                    }
                     _ => None,
-                }),
-                _ => None,
-            })
+                })
         }
         Type::Reference(r) => self_reference(&r.elem, owner),
         Type::Array(a) => self_reference(&a.elem, owner),

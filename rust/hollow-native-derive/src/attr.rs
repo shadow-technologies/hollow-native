@@ -66,7 +66,9 @@ impl Site {
                 option,
                 "name" | "primary_key" | "shards" | "handle" | "crate"
             ),
-            Site::Field => matches!(option, "name" | "key" | "inline" | "skip") || PART.contains(&option),
+            Site::Field => {
+                matches!(option, "name" | "key" | "inline" | "skip") || PART.contains(&option)
+            }
             Site::Part => PART.contains(&option),
             Site::Enum => matches!(option, "name" | "crate"),
             Site::Variant => option == "name",
@@ -170,7 +172,10 @@ fn option_name(meta: &ParseNestedMeta<'_>, site: Site) -> Result<String> {
 /// Parses one option into `options`.
 fn option(options: &mut Options, meta: &ParseNestedMeta<'_>, site: Site) -> Result<()> {
     let name = option_name(meta, site)?;
-    let span = meta.path.get_ident().map_or_else(Span::call_site, |i| i.span());
+    let span = meta
+        .path
+        .get_ident()
+        .map_or_else(Span::call_site, |i| i.span());
     if !site.allows(&name) {
         return Err(meta.error(misplaced(&name, site)));
     }
@@ -219,7 +224,9 @@ fn part_option(parts: &mut PartOptions, meta: &ParseNestedMeta<'_>, name: &str) 
         "element_type_name" => set(&mut parts.element_type_name, meta, name, |m| {
             non_empty_str(m, name)
         }),
-        "key_type_name" => set(&mut parts.key_type_name, meta, name, |m| non_empty_str(m, name)),
+        "key_type_name" => set(&mut parts.key_type_name, meta, name, |m| {
+            non_empty_str(m, name)
+        }),
         "value_type_name" => set(&mut parts.value_type_name, meta, name, |m| {
             non_empty_str(m, name)
         }),
@@ -234,9 +241,15 @@ fn part_option(parts: &mut PartOptions, meta: &ParseNestedMeta<'_>, name: &str) 
 
 /// The message of an option written where it does not apply.
 fn misplaced(name: &str, site: Site) -> String {
-    let known = [Site::Struct, Site::Field, Site::Part, Site::Enum, Site::Variant]
-        .into_iter()
-        .any(|s| s.allows(name));
+    let known = [
+        Site::Struct,
+        Site::Field,
+        Site::Part,
+        Site::Enum,
+        Site::Variant,
+    ]
+    .into_iter()
+    .any(|s| s.allows(name));
     if !known {
         return format!(
             "unknown option `{name}`; the options of {} are {}",
@@ -275,7 +288,10 @@ fn set<T>(
     if slot.is_some() {
         return Err(meta.error(format!("`{name}` is given twice")));
     }
-    let span = meta.path.get_ident().map_or_else(Span::call_site, |i| i.span());
+    let span = meta
+        .path
+        .get_ident()
+        .map_or_else(Span::call_site, |i| i.span());
     let value = parse(meta)?;
     *slot = Some(Spanned { value, span });
     Ok(())
@@ -304,20 +320,28 @@ fn non_empty_str(meta: &ParseNestedMeta<'_>, name: &str) -> Result<String> {
 
 /// A string literal value.
 fn string(meta: &ParseNestedMeta<'_>, name: &str) -> Result<LitStr> {
-    let input = meta.value().map_err(|_| {
-        meta.error(format!("`{name}` takes a string: `{name} = \"...\"`"))
-    })?;
-    input
-        .parse::<LitStr>()
-        .map_err(|e| Error::new(e.span(), format!("`{name}` takes a string: `{name} = \"...\"`")))
+    let input = meta
+        .value()
+        .map_err(|_| meta.error(format!("`{name}` takes a string: `{name} = \"...\"`")))?;
+    input.parse::<LitStr>().map_err(|e| {
+        Error::new(
+            e.span(),
+            format!("`{name}` takes a string: `{name} = \"...\"`"),
+        )
+    })
 }
 
 /// Field paths: `"a, b.c"` (split at commas, each trimmed) or
 /// `["a", "b.c"]` (each taken as written, for names that hold a comma or
 /// spaces). An empty string or list is no path.
 fn paths(meta: &ParseNestedMeta<'_>) -> Result<Vec<String>> {
-    let name = meta.path.get_ident().map(ToString::to_string).unwrap_or_default();
-    let form = format!("`{name}` takes field paths: `{name} = \"a, b.c\"` or `{name} = [\"a\", \"b.c\"]`");
+    let name = meta
+        .path
+        .get_ident()
+        .map(ToString::to_string)
+        .unwrap_or_default();
+    let form =
+        format!("`{name}` takes field paths: `{name} = \"a, b.c\"` or `{name} = [\"a\", \"b.c\"]`");
     let input = meta.value().map_err(|_| meta.error(&form))?;
     if input.peek(syn::token::Bracket) {
         let content;
@@ -358,11 +382,15 @@ fn shards(meta: &ParseNestedMeta<'_>) -> Result<u32> {
     let form = "`shards` takes a positive power of two: `shards = 4`";
     let input = meta.value().map_err(|_| meta.error(form))?;
     let lit: LitInt = input.parse().map_err(|e| Error::new(e.span(), form))?;
-    let n: u32 = lit.base10_parse().map_err(|_| Error::new(lit.span(), form))?;
+    let n: u32 = lit
+        .base10_parse()
+        .map_err(|_| Error::new(lit.span(), form))?;
     if !n.is_power_of_two() {
         return Err(Error::new(
             lit.span(),
-            format!("`shards = {n}` is not a power of two; Hollow shards a type into 1, 2, 4, 8, ... shards"),
+            format!(
+                "`shards = {n}` is not a power of two; Hollow shards a type into 1, 2, 4, 8, ... shards"
+            ),
         ));
     }
     Ok(n)
@@ -370,7 +398,11 @@ fn shards(meta: &ParseNestedMeta<'_>) -> Result<u32> {
 
 /// The options of a collection part, in parentheses.
 fn nested(meta: &ParseNestedMeta<'_>) -> Result<Box<PartOptions>> {
-    let name = meta.path.get_ident().map(ToString::to_string).unwrap_or_default();
+    let name = meta
+        .path
+        .get_ident()
+        .map(ToString::to_string)
+        .unwrap_or_default();
     if !meta.input.peek(syn::token::Paren) {
         return Err(meta.error(format!(
             "`{name}` takes the options of the part in parentheses: `{name}(type_name = \"...\", hash_key = \"...\")`"

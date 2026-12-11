@@ -10,7 +10,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
-hollow-native = { path = "../hollow-native" }
+hollow-native = { path = "../hollow-native", features = ["derive"] }
 
 [lints]
 workspace = true

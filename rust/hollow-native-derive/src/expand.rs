@@ -174,7 +174,10 @@ fn expand_struct(s: &StructItem) -> TokenStream {
         let field = field_as(f, m);
         let fi = &f.ident;
         let pos = Index::from(i);
-        let doc = lit(&format!("The `{}` field: `None` when it is null or the read state does not hold it.", m.name));
+        let doc = lit(&format!(
+            "The `{}` field: `None` when it is null or the read state does not hold it.",
+            m.name
+        ));
         quote! {
             #[doc = #doc]
             #[inline(always)]
