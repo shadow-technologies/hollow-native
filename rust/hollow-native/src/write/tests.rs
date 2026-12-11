@@ -983,6 +983,7 @@ fn idle_cost_per_type() {
             .map(|t| t.heap_size())
             .sum::<usize>()
             / types;
+        println!("concurrent={concurrent}: {per_type} bytes per type");
         assert!(
             per_type <= 1024,
             "concurrent={concurrent}: {per_type} bytes per type"
