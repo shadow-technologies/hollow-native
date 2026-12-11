@@ -634,10 +634,12 @@ impl Consumer {
         plan: &[Blob],
         cancel: &CancelToken,
         listeners: &Listeners<'_>,
-    ) -> Result<ReadState, Failure> {
-        self.refuse_known_failures(plan).map_err(|error| Failure {
-            error,
-            reached: None,
+    ) -> Result<ReadState, Box<Failure>> {
+        self.refuse_known_failures(plan).map_err(|error| {
+            Box::new(Failure {
+                error,
+                reached: None,
+            })
         })?;
         let mut state = current.state().clone();
         let mut reached = None;
@@ -648,10 +650,10 @@ impl Consumer {
                     reached = Some(delta.to_version());
                 }
                 Err(error) => {
-                    return Err(Failure {
+                    return Err(Box::new(Failure {
                         error,
                         reached: reached.map(|version| (version, state)),
-                    });
+                    }));
                 }
             }
         }
@@ -889,7 +891,8 @@ impl fmt::Debug for Consumer {
 }
 
 /// Why a delta plan failed, and the last version and state it reached
-/// before the failure, if any.
+/// before the failure, if any. Returned boxed: it is large, and the
+/// success path should not pay for it.
 struct Failure {
     error: Error,
     reached: Option<(i64, ReadState)>,

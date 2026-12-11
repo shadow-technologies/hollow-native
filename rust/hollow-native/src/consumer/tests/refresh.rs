@@ -333,8 +333,10 @@ fn a_truncated_delta_leaves_the_previous_bundle() {
 #[test]
 fn without_double_snapshots_deltas_go_as_far_as_they_reach() {
     let recorder = Arc::new(Recorder::default());
-    let mut config = DoubleSnapshotConfig::default();
-    config.allow_double_snapshot = false;
+    let config = DoubleSnapshotConfig {
+        allow_double_snapshot: false,
+        ..Default::default()
+    };
     let consumer = Consumer::builder(RESHARD.store().without(&["delta-2-3"]))
         .listener(Arc::clone(&recorder))
         .double_snapshot(config)
@@ -349,8 +351,10 @@ fn without_double_snapshots_deltas_go_as_far_as_they_reach() {
 #[test]
 fn without_double_snapshots_failed_transitions_are_retried() {
     let store = Arc::new(Switch::new(RESHARD.store().corrupt("delta-1-2")));
-    let mut config = DoubleSnapshotConfig::default();
-    config.allow_double_snapshot = false;
+    let config = DoubleSnapshotConfig {
+        allow_double_snapshot: false,
+        ..Default::default()
+    };
     let consumer = Consumer::builder(Arc::clone(&store))
         .double_snapshot(config)
         .build();
@@ -363,8 +367,10 @@ fn without_double_snapshots_failed_transitions_are_retried() {
 #[test]
 fn max_deltas_before_a_double_snapshot() {
     let recorder = Arc::new(Recorder::default());
-    let mut config = DoubleSnapshotConfig::default();
-    config.max_deltas_before_double_snapshot = 2;
+    let config = DoubleSnapshotConfig {
+        max_deltas_before_double_snapshot: 2,
+        ..Default::default()
+    };
     let consumer = Consumer::builder(RESHARD.store())
         .listener(Arc::clone(&recorder))
         .double_snapshot(config)
@@ -386,8 +392,10 @@ fn max_deltas_before_a_double_snapshot() {
 fn a_schema_change_loads_a_snapshot() {
     for filtered in [false, true] {
         let recorder = Arc::new(Recorder::default());
-        let mut config = DoubleSnapshotConfig::default();
-        config.double_snapshot_on_schema_change = true;
+        let config = DoubleSnapshotConfig {
+            double_snapshot_on_schema_change: true,
+            ..Default::default()
+        };
         let mut builder = Consumer::builder(MODEL.store())
             .listener(Arc::clone(&recorder))
             .double_snapshot(config);
@@ -452,8 +460,10 @@ fn a_filtered_consumer_follows_deltas() {
 /// snapshots are disallowed (Java's would stay empty).
 #[test]
 fn the_empty_state_loads_without_double_snapshots() {
-    let mut config = DoubleSnapshotConfig::default();
-    config.allow_double_snapshot = false;
+    let config = DoubleSnapshotConfig {
+        allow_double_snapshot: false,
+        ..Default::default()
+    };
     let consumer = Consumer::builder(COLLECTIONS.store())
         .double_snapshot(config)
         .build();
@@ -647,8 +657,10 @@ fn refreshes_never_land_on_a_rejected_cycle() {
         Arc::new(store)
     };
     for allow_double_snapshot in [true, false] {
-        let mut config = DoubleSnapshotConfig::default();
-        config.allow_double_snapshot = allow_double_snapshot;
+        let config = DoubleSnapshotConfig {
+            allow_double_snapshot,
+            ..Default::default()
+        };
         let store = build();
         let consumer = Consumer::builder(Arc::clone(&store))
             .double_snapshot(config)

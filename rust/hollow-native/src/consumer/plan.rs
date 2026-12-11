@@ -216,7 +216,16 @@ mod tests {
             extra.iter().copied().chain(chain5).collect()
         };
         // (name, blobs, current, desired, max deltas, snapshots allowed, plan)
-        let cases: Vec<(&str, Vec<&str>, i64, i64, usize, bool, &str)> = vec![
+        type Case = (
+            &'static str,
+            Vec<&'static str>,
+            i64,
+            i64,
+            usize,
+            bool,
+            &'static str,
+        );
+        let cases: Vec<Case> = vec![
             (
                 "initial load of an exact snapshot",
                 vec!["snapshot-1", "snapshot-3"],
