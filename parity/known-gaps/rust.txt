@@ -26,12 +26,6 @@
 */consume/query                     not implemented yet: primary-key and hash indexes
 */consume/hash-key-lookup           not implemented yet: hash-key lookups in sets and maps
 */consume/generated-api             not implemented yet: generated typed API
-*/produce/published-blobs           not implemented yet: producer
-*/produce/snapshots-readable        not implemented yet: producer
-*/produce/snapshots-equivalent      not implemented yet: producer
-*/produce/shard-counts              not implemented yet: producer
-*/produce/delta-chain               not implemented yet: producer deltas
-*/produce/reverse-chain             not implemented yet: producer reverse deltas
 */produce/incremental               not implemented yet: incremental producer
 */mixed/impl-continues-reference    not implemented yet: producer restore
 */mixed/reference-continues-impl    not implemented yet: producer

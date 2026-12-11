@@ -167,6 +167,10 @@ fn run_cycle(
         return Ok(last);
     }
     let counter = last.map_or(0, |(_, c)| c) + 1;
+    state.set_header_tag(
+        header_tags::SCHEMA_HASH,
+        schema_hash(&state.schemas()).to_string(),
+    );
     state.set_header_tag(header_tags::TO_VERSION, version.to_string());
     state.set_header_tag(header_tags::DELTA_CHAIN_COUNTER, counter.to_string());
     state.set_header_tag(header_tags::PARTITIONED_ORDINAL_MAP, "false");
@@ -214,4 +218,66 @@ fn publish(
     }
     fs::rename(&tmp, &path)?;
     Ok(())
+}
+
+/// Java's `HollowSchemaHash`: the hash of the schemas' text, in name order,
+/// with Hollow's string hash (`HashCodes.hashCode(String)`: MurmurHash3,
+/// seed `0xeab524b9`, of the UTF-16 code units each written as a varint).
+fn schema_hash(schemas: &[Schema]) -> i32 {
+    let mut sorted: Vec<&Schema> = schemas.iter().collect();
+    sorted.sort_by(|a, b| a.name().cmp(b.name()));
+    let text: String = sorted.iter().map(|s| s.to_string()).collect();
+    let mut bytes = Vec::with_capacity(text.len());
+    for unit in text.encode_utf16() {
+        let v = u32::from(unit);
+        if v >= 1 << 14 {
+            bytes.push(0x80 | (v >> 14) as u8);
+        }
+        if v >= 1 << 7 {
+            bytes.push(0x80 | (v >> 7 & 0x7f) as u8);
+        }
+        bytes.push((v & 0x7f) as u8);
+    }
+    murmur3_32(&bytes, 0xeab5_24b9) as i32
+}
+
+/// MurmurHash3 x86 32-bit.
+fn murmur3_32(data: &[u8], seed: u32) -> u32 {
+    let mix = |k: u32| {
+        k.wrapping_mul(0xcc9e_2d51)
+            .rotate_left(15)
+            .wrapping_mul(0x1b87_3593)
+    };
+    let mut h = seed;
+    let mut blocks = data.chunks_exact(4);
+    for b in &mut blocks {
+        h ^= mix(u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        h = h.rotate_left(13).wrapping_mul(5).wrapping_add(0xe654_6b64);
+    }
+    let tail = blocks.remainder();
+    if !tail.is_empty() {
+        h ^= mix(tail
+            .iter()
+            .rev()
+            .fold(0u32, |k, &b| (k << 8) | u32::from(b)));
+    }
+    h ^= data.len() as u32;
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x85eb_ca6b);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0xc2b2_ae35);
+    h ^ (h >> 16)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `HashCodes.hashCode("Movie")` in Java.
+    #[test]
+    fn hollow_string_hash() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"Movie");
+        assert_eq!(murmur3_32(&bytes, 0xeab5_24b9) as i32, 1_703_479_209);
+    }
 }
