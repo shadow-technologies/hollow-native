@@ -20,8 +20,8 @@ use super::{
     RefreshListener,
 };
 use crate::blob::Compressor;
+use crate::blob::header_tags::SCHEMA_HASH;
 use crate::index::{self, Updatable};
-use crate::producer::header_tags::SCHEMA_HASH;
 use crate::read::{self, ReadOptions, ReadState, TypeFilter};
 
 /// Keeps a Hollow data set in memory, in step with a blob store: Java's

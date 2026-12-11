@@ -13,9 +13,14 @@ use crate::schema::FieldType;
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
-    /// The blob is truncated or corrupt, is of another format version, or
-    /// its reader failed (the I/O error is the source of
-    /// [`DecodeError::Io`]).
+    /// The blob is truncated or corrupt, is of another format version,
+    /// declares a type above the limit on max ordinals, or its reader
+    /// failed (the I/O error is the source of [`DecodeError::Io`]). A
+    /// failure in a type's data is a [`DecodeError::InType`] naming the
+    /// type; [`DecodeError::root`] is what was wrong.
+    ///
+    /// The variant is transparent: it displays as the decode error, and
+    /// its [`source`](std::error::Error::source) is the decode error's.
     Decode(DecodeError),
     /// The delta does not start from the state it was applied to: its
     /// origin tag is not the state's [randomized tag](super::ReadState::randomized_tag).
@@ -71,9 +76,11 @@ impl fmt::Display for Error {
 }
 
 impl error::Error for Error {
+    /// [`Error::Decode`] is transparent: it displays as its decode error
+    /// and has that error's source.
     fn source(&self) -> Option<&(dyn error::Error + 'static)> {
         match self {
-            Error::Decode(err) => Some(err),
+            Error::Decode(err) => err.source(),
             _ => None,
         }
     }

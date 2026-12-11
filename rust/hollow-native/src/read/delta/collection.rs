@@ -154,12 +154,16 @@ impl Builder {
         if lo < end {
             self.copy_run(old, fast, lo, end);
         }
-        // A hole's header is its end pointer and a size of 0: nothing to
-        // write when the pointers have no bits (no units at all).
-        if self.out.ptr_bits > 0 {
-            for o in lo.max(end)..hi {
-                self.write_header(o, 0);
-            }
+        // A hole's header is its end pointer (the units written so far) and
+        // a size of 0: nothing to write in the zeroed array while no unit
+        // is written, and otherwise the same header repeated, written
+        // word-wise.
+        let lo = lo.max(end);
+        if lo < hi && self.written > 0 {
+            self.write_header(lo, 0);
+            let hb = header_bits(&self.out);
+            self.headers
+                .repeat(u64::from(lo) * hb, hb, u64::from(hi - lo - 1));
         }
     }
 

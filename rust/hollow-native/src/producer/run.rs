@@ -14,9 +14,8 @@ use super::cycle::{Config, ProducerInner};
 use super::validation::{ValidationResult, ValidationStatus, Validator};
 use super::{
     BlobStatus, Error, Listener, ListenerId, ProducedState, RestoreStatus, StagedBlob, Status,
-    header_tags,
 };
-use crate::blob::{Blob, Compressor};
+use crate::blob::{Blob, Compressor, header_tags};
 use crate::consumer::plan::{Planner, destination};
 use crate::consumer::{self, BlobRetriever, CancelToken};
 use crate::encoding::hash::hash_string;

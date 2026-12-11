@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use super::validation::{self, Outcome, ValidationStatus};
 use super::*;
-use crate::blob::{CompressWriter, Compressor};
+use crate::blob::{CompressWriter, Compressor, header_tags};
 use crate::consumer::Consumer;
 use crate::read::{KeyValue, ReadState};
 use crate::schema::{self, Schema};

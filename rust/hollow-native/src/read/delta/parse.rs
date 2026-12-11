@@ -12,18 +12,26 @@
 //! map counterparts).
 //!
 //! The checks here are what makes building the next state infallible but
-//! for memory, and bounded by the data: every added record is in the
-//! delta's data with consistent offsets, and the next state's max ordinal
-//! is no larger than the old state's populated ordinals and the added ones
+//! for memory: every added record is in the delta's data with consistent
+//! offsets, and the next state's max ordinal is within the reader's limit
+//! ([`ReadOptions::max_ordinal`](crate::read::ReadOptions::max_ordinal))
+//! and no larger than the old state's populated ordinals and the added ones
 //! need (a Java invariant: a type's max ordinal is the highest ordinal of a
 //! record the producer held while writing the delta).
+//!
+//! That is not a bound by the delta's size: one added record costs a few
+//! bytes whatever its ordinal, and a legitimate reverse delta re-populates
+//! ordinals far above the current state's highest. The next state's memory
+//! is bounded by its max ordinals, and the work here by the delta's data
+//! and the touched pages of the next state's populated ordinals: memory
+//! that stays zero is allocated zeroed and never written.
 
 use std::io::Read;
 
 use super::super::collection::CollShard;
 use super::super::load::{
-    self, Blob, CollWidths, EAGER_ENTRIES, MAX_FIELD_BITS, check_shard_bounds, check_var_ends,
-    read_coll_widths, read_length, read_max_ordinal, read_width, record_count,
+    self, Blob, CollWidths, EAGER_ENTRIES, MAX_FIELD_BITS, check_ordinal_limit, check_shard_bounds,
+    check_var_ends, read_coll_widths, read_length, read_max_ordinal, read_width, record_count,
 };
 use super::super::object::{FieldKind, FieldLayout};
 use super::super::ordinals::{self, OrdinalSet};
@@ -151,19 +159,28 @@ pub(super) struct CollDelta {
 }
 
 /// Reads the shard count and data of a type the state holds, whose state
-/// is `old` at position `index`, and checks them against it.
+/// is `old` at position `index`, and checks them against it and against
+/// the reader's `limit` on max ordinals. Errors name the type, and the
+/// shard when the failure is in a shard's data.
 pub(super) fn read_type<R: Read>(
     input: &mut BlobInput<R>,
     index: usize,
     old: &TypeState,
     schema: &Schema,
     shard_count: usize,
+    limit: u32,
 ) -> Result<TypeDelta, DecodeError> {
+    let in_type = |shard: Option<usize>| {
+        move |err: DecodeError| err.in_type(schema.name(), shard.map(|s| s as u32))
+    };
     if schema.kind() != old.kind() {
-        return Err(DecodeError::Corrupt("a delta changes the kind of a type"));
+        return Err(DecodeError::Corrupt("a delta changes the kind of a type"))
+            .map_err(in_type(None));
     }
     let type_max = if shard_count > 1 {
-        Some(read_max_ordinal(input)?)
+        let max = read_max_ordinal(input).map_err(in_type(None))?;
+        check_ordinal_limit(max, 0, 1, limit).map_err(in_type(None))?;
+        Some(max)
     } else {
         None
     };
@@ -171,21 +188,33 @@ pub(super) fn read_type<R: Read>(
         (Schema::Object(blob_schema), TypeState::Object(state)) => {
             let map = field_map(blob_schema, state.schema());
             let mut shards = Vec::with_capacity(shard_count.min(EAGER_ENTRIES));
-            for _ in 0..shard_count {
-                shards.push(read_object_shard(input, blob_schema, state.schema(), &map)?);
+            for i in 0..shard_count {
+                let shard = read_object_shard(input, blob_schema, state.schema(), &map)
+                    .and_then(|shard| {
+                        check_ordinal_limit(shard.records.checked_sub(1), i, shard_count, limit)?;
+                        Ok(shard)
+                    })
+                    .map_err(in_type(Some(i)))?;
+                shards.push(shard);
             }
             ShardDeltas::Object(shards)
         }
         _ => {
             let mut shards = Vec::with_capacity(shard_count.min(EAGER_ENTRIES));
-            for _ in 0..shard_count {
-                shards.push(read_coll_shard(input, schema)?);
+            for i in 0..shard_count {
+                let shard = read_coll_shard(input, schema)
+                    .and_then(|shard| {
+                        check_ordinal_limit(shard.records.checked_sub(1), i, shard_count, limit)?;
+                        Ok(shard)
+                    })
+                    .map_err(in_type(Some(i)))?;
+                shards.push(shard);
             }
             ShardDeltas::Coll(shards)
         }
     };
     let max_ordinal = type_max.unwrap_or_else(|| shards.records(0).checked_sub(1));
-    finish(index, old, shards, max_ordinal)
+    finish(index, old, shards, max_ordinal).map_err(in_type(None))
 }
 
 /// Checks the shards' max ordinals against the type's and against what the
@@ -239,43 +268,71 @@ fn finish(
     }
 
     // The populated ordinals: the old ones, less the removed, plus the
-    // added, as Java's populated-ordinal listener computes them.
+    // added, as Java's populated-ordinal listener computes them. The words
+    // are allocated zeroed (a sparse type's stay untouched) and the old
+    // ones copied over.
     let need = max_ordinal.map_or(0, |m| (m >> 6) as usize + 1);
     let old_words = old.populated_ordinals().words();
-    let mut words = Vec::with_capacity(need.max(old_words.len()));
-    words.extend_from_slice(old_words);
-    words.resize(need.max(old_words.len()), 0);
-    // The ordinals removed or added, as bits over the same range: a removed
-    // ordinal beyond it held no record before or after.
-    let mut touched_bits = vec![0u64; words.len()];
-    let mut touched_count = 0;
+    let mut words = vec![0u64; need.max(old_words.len())];
+    words[..old_words.len()].copy_from_slice(old_words);
+    // Counted as bits change, not by reading every word again.
+    let mut populated_len = old.populated_ordinals().len();
+    let touched_count: usize = (0..n)
+        .map(|i| shards.ordinals(i).removed.len() + shards.ordinals(i).added.len())
+        .sum();
+    // The ordinals removed or added, ascending and distinct. In a dense
+    // type, as bits over the same range read back in order: O(words +
+    // ordinals), no sort. In a sparse one, where that would read every
+    // word of a large, mostly untouched range, sorted: O(ordinals log
+    // ordinals).
+    let dense = touched_count.saturating_mul(16) >= words.len();
+    let mut touched_bits = if dense {
+        vec![0u64; words.len()]
+    } else {
+        Vec::new()
+    };
+    let mut touched = Vec::with_capacity(touched_count);
     for i in 0..n {
         let changed = shards.ordinals(i);
-        touched_count += changed.removed.len() + changed.added.len();
         for &o in &changed.removed {
+            // A removed ordinal beyond the range held no record before or
+            // after.
             let g = global(i, o);
             let w = (g >> 6) as usize;
             if w < words.len() {
+                populated_len -= (words[w] >> (g & 63) & 1) as usize;
                 words[w] &= !(1 << (g & 63));
-                touched_bits[w] |= 1 << (g & 63);
+                if dense {
+                    touched_bits[w] |= 1 << (g & 63);
+                } else {
+                    touched.push(g as u32);
+                }
             }
         }
         for &o in &changed.added {
             // Below the shard's record count, which is within the type's
             // max ordinal: the word exists.
             let g = global(i, o);
+            populated_len += (!words[(g >> 6) as usize] >> (g & 63) & 1) as usize;
             words[(g >> 6) as usize] |= 1 << (g & 63);
-            touched_bits[(g >> 6) as usize] |= 1 << (g & 63);
+            if dense {
+                touched_bits[(g >> 6) as usize] |= 1 << (g & 63);
+            } else {
+                touched.push(g as u32);
+            }
         }
     }
-    // In ascending order without a sort: O(words + ordinals).
-    let mut touched = Vec::with_capacity(touched_count);
-    for (w, &bits) in touched_bits.iter().enumerate() {
-        let mut bits = bits;
-        while bits != 0 {
-            touched.push((w as u32) << 6 | bits.trailing_zeros());
-            bits &= bits - 1;
+    if dense {
+        for (w, &bits) in touched_bits.iter().enumerate() {
+            let mut bits = bits;
+            while bits != 0 {
+                touched.push((w as u32) << 6 | bits.trailing_zeros());
+                bits &= bits - 1;
+            }
         }
+    } else {
+        touched.sort_unstable();
+        touched.dedup();
     }
     // A record the delta neither removes nor keeps room for is corrupt
     // data (Java's max ordinal covers every record it keeps).
@@ -289,7 +346,9 @@ fn finish(
             "a record the delta keeps is beyond its type's max ordinal",
         ));
     }
-    let populated = OrdinalSet::from_words(ordinals::trim(words, max_ordinal));
+    // Nothing beyond the max ordinal: trimming clears no bit.
+    let populated =
+        OrdinalSet::from_counted_words(ordinals::trim(words, max_ordinal), populated_len);
     check_shard_bounds(&populated, &shard_records)?;
     Ok(TypeDelta {
         index,

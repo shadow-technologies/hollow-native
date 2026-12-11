@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use super::changes::{self, Lineage, StateChanges};
 use super::{Error, ListState, MapState, ObjectState, Ordinal, OrdinalSet, SetState, TypeFilter};
-use crate::blob::BlobHeader;
+use crate::blob::{BlobHeader, header_tags};
 use crate::schema::{Schema, SchemaKind};
 
 /// A Hollow data set at one version: Java's `HollowReadStateEngine`, as an
@@ -39,6 +39,19 @@ use crate::schema::{Schema, SchemaKind};
 /// [`changes_since`](ReadState::changes_since) reads. The record of a delta
 /// is freed with the oldest state that keeps it: a consumer that holds
 /// only its current state retains no record at all.
+///
+/// # Memory and untrusted blobs
+///
+/// A type's state takes memory for every ordinal up to the type's max
+/// ordinal, which the blob's producer chooses: its records' fixed-length
+/// part, `max ordinal + 1` times the width of a record, is held whether or
+/// not a record is there (Java's state is laid out the same way). A state's
+/// memory is therefore bounded by its types' max ordinals times their
+/// record widths, not by the size of the blobs it was read from: a small
+/// blob can declare a large, sparse type. The max ordinals a reader
+/// accepts are limited, by default to Java's 2^29 - 1, and can be lowered
+/// with [`ReadOptions::max_ordinal`]. Everything else a blob declares is
+/// checked against the data it actually contains.
 ///
 /// # Threading
 ///
@@ -88,9 +101,11 @@ impl ReadState {
     /// # Errors
     ///
     /// [`Error::Decode`] when the blob is truncated or corrupt, is of
-    /// another format version, or the reader fails. Nothing in the blob can
-    /// make this function panic or allocate far beyond the data it actually
-    /// contains.
+    /// another format version, declares a type whose max ordinal is above
+    /// the limit ([`ReadOptions::max_ordinal`]), or the reader fails.
+    /// Nothing in the blob can make this function panic; the memory it
+    /// takes is bounded as the [type's documentation](ReadState#memory-and-untrusted-blobs)
+    /// says.
     pub fn read_snapshot<R: Read>(reader: R) -> Result<ReadState, Error> {
         ReadOptions::new().read_snapshot(reader)
     }
@@ -162,12 +177,16 @@ impl ReadState {
     ///
     /// - [`Error::DeltaMismatch`] when the delta starts from another state;
     ///   nothing is read past the blob's header.
-    /// - [`Error::Decode`] when the blob is truncated or corrupt, or the
-    ///   reader fails. The whole blob is read and checked before anything
-    ///   is built. A delta declares the next state's size (its highest
-    ///   added ordinal), as in Java; a size whose memory cannot be had is
-    ///   a [`DecodeError::Corrupt`](crate::blob::DecodeError::Corrupt)
-    ///   too, rather than an abort.
+    /// - [`Error::Decode`] when the blob is truncated or corrupt, declares
+    ///   a type whose max ordinal is above the limit
+    ///   ([`ReadOptions::max_ordinal`]), or the reader fails. The whole
+    ///   blob is read and checked before anything is built. A delta
+    ///   declares the next state's max ordinals (a delta may add a record
+    ///   at any ordinal up to the limit), and with them its memory, as the
+    ///   [type's documentation](ReadState#memory-and-untrusted-blobs) says;
+    ///   memory the allocator refuses is a
+    ///   [`DecodeError::Corrupt`](crate::blob::DecodeError::Corrupt) too,
+    ///   rather than an abort.
     ///
     /// Either way `self` is unchanged, as it always is, and nothing of the
     /// partial work is visible anywhere.
@@ -363,7 +382,15 @@ impl fmt::Debug for ReadState {
 pub struct ReadOptions {
     filter: TypeFilter,
     max_threads: Option<usize>,
+    max_ordinal: Option<u32>,
 }
+
+/// Java's limit on a type's max ordinal: its ordinal map holds 2^29
+/// records.
+const DEFAULT_MAX_ORDINAL: u32 = (1 << 29) - 1;
+/// The limit when a blob's producer used Java's partitioned ordinal map:
+/// ordinals are 31-bit.
+const PARTITIONED_MAX_ORDINAL: u32 = i32::MAX as u32;
 
 impl ReadOptions {
     /// The defaults: every type and field is kept, and work is spread over
@@ -388,6 +415,48 @@ impl ReadOptions {
     pub fn max_threads(mut self, n: usize) -> ReadOptions {
         self.max_threads = Some(n);
         self
+    }
+
+    /// Refuses any type whose max ordinal is above `limit`, in the snapshot
+    /// and in every delta applied to the states derived from it (a
+    /// [`Consumer`](crate::consumer::Consumer) reads with the options it
+    /// was given, so it applies the limit to every blob it loads).
+    ///
+    /// A type's state takes memory for every ordinal up to its max ordinal,
+    /// whether or not a record is there: a blob of a few dozen bytes can
+    /// declare a type of 2^31 empty records, or a delta can add one record
+    /// at a high ordinal, and the state then takes `max ordinal + 1` times
+    /// the width of a record. The limit is the control for a consumer of a
+    /// store it does not fully trust: lower it to what its data model
+    /// needs.
+    ///
+    /// By default the limit is Java's, 2^29 - 1 (the most records Java's
+    /// ordinal map holds), or 2^31 - 1 for a blob whose header tag
+    /// [`PARTITIONED_ORDINAL_MAP`](crate::blob::header_tags::PARTITIONED_ORDINAL_MAP)
+    /// is `true` (Java's partitioned ordinal map, the only producer of
+    /// higher ordinals). A limit set here replaces both. A type above the
+    /// limit is a [`DecodeError::MaxOrdinalLimit`](crate::blob::DecodeError::MaxOrdinalLimit).
+    ///
+    /// ```
+    /// use hollow_native::read::ReadOptions;
+    ///
+    /// // A consumer whose largest type holds a few million records.
+    /// let options = ReadOptions::new().max_ordinal(10_000_000);
+    /// # let _ = options;
+    /// ```
+    pub fn max_ordinal(mut self, limit: u32) -> ReadOptions {
+        self.max_ordinal = Some(limit);
+        self
+    }
+
+    /// The highest max ordinal of a type these options accept from a blob
+    /// whose header tags are `tags`.
+    pub(crate) fn ordinal_limit(&self, tags: &BTreeMap<String, String>) -> u32 {
+        self.max_ordinal
+            .unwrap_or_else(|| match tags.get(header_tags::PARTITIONED_ORDINAL_MAP) {
+                Some(v) if v == "true" => PARTITIONED_MAX_ORDINAL,
+                _ => DEFAULT_MAX_ORDINAL,
+            })
     }
 
     /// Reads a snapshot blob into a new state with these options: Java's

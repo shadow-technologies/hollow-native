@@ -94,7 +94,7 @@ pub(super) fn apply_delta<R: Read>(state: &ReadState, reader: R) -> Result<ReadS
             delta_origin_tag: header.origin_randomized_tag,
         });
     }
-    let mut deltas = read_types(&mut input, state)?;
+    let mut deltas = read_types(&mut input, state, &header)?;
     let changes = DeltaChanges::new(
         deltas
             .iter_mut()
@@ -121,7 +121,9 @@ pub(super) fn apply_delta<R: Read>(state: &ReadState, reader: R) -> Result<ReadS
 fn read_types<R: Read>(
     input: &mut BlobInput<R>,
     state: &ReadState,
+    header: &BlobHeader,
 ) -> Result<Vec<TypeDelta>, DecodeError> {
+    let limit = state.options().ordinal_limit(&header.tags);
     let count = input.read_count("negative type count")?;
     let mut deltas = Vec::with_capacity(count.min(state.types().len()));
     let mut names = HashSet::with_capacity(count.min(EAGER_ENTRIES));
@@ -130,16 +132,17 @@ fn read_types<R: Read>(
         if !names.insert(schema.name().to_owned()) {
             return Err(DecodeError::Corrupt("a type appears twice"));
         }
-        let shards = read_shard_count(input)?;
+        let shards = read_shard_count(input).map_err(|err| err.in_type(schema.name(), None))?;
         let index = state
             .types()
             .binary_search_by(|t| t.name().cmp(schema.name()));
         match index {
             Ok(index) => {
                 let old = &state.types()[index];
-                deltas.push(parse::read_type(input, index, old, &schema, shards)?);
+                deltas.push(parse::read_type(input, index, old, &schema, shards, limit)?);
             }
-            Err(_) => parse::skip_type(input, &schema, shards)?,
+            Err(_) => parse::skip_type(input, &schema, shards)
+                .map_err(|err| err.in_type(schema.name(), None))?,
         }
     }
     Ok(deltas)
@@ -196,7 +199,7 @@ fn rebuild(state: &ReadState, mut deltas: Vec<TypeDelta>) -> Result<Box<[TypeSta
             .collect()
     };
     for (index, result) in built {
-        types[index] = result?;
+        types[index] = result.map_err(|err| err.in_type(state.types()[index].name(), None))?;
     }
     Ok(types.into_boxed_slice())
 }

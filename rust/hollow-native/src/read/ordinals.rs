@@ -33,6 +33,16 @@ impl OrdinalSet {
         OrdinalSet { words, len }
     }
 
+    /// The set whose bits are `words`, of which `len` are set: what
+    /// [`from_words`](OrdinalSet::from_words) counts, known by the caller.
+    pub(crate) fn from_counted_words(words: Box<[u64]>, len: usize) -> Self {
+        debug_assert_eq!(
+            len,
+            words.iter().map(|w| w.count_ones() as usize).sum::<usize>()
+        );
+        OrdinalSet { words, len }
+    }
+
     /// The set of `ordinals`, which are ascending.
     pub(crate) fn from_sorted(ordinals: &[Ordinal]) -> Self {
         debug_assert!(ordinals.is_sorted());

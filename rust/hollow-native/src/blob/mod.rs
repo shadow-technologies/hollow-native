@@ -38,6 +38,38 @@ mod header;
 pub use error::DecodeError;
 pub use header::BlobHeader;
 
+/// The header tags a [`Producer`](crate::producer::Producer) writes into
+/// every state it publishes, with the names Java's `HollowStateEngine` and
+/// `HollowProducer` use. Consumers read them with
+/// [`ReadState::header_tags`](crate::read::ReadState::header_tags); the
+/// consumer and the read side act on some of them.
+pub mod header_tags {
+    /// The state's version, in decimal.
+    pub const TO_VERSION: &str = "hollow.blob.to.version";
+    /// When the cycle started, in milliseconds since the Unix epoch.
+    pub const CYCLE_START: &str = "hollow.metric.cycle.start";
+    /// A hash of the data model's schemas, which a consumer compares to
+    /// load a snapshot on a schema change
+    /// ([`DoubleSnapshotConfig::double_snapshot_on_schema_change`](crate::consumer::DoubleSnapshotConfig::double_snapshot_on_schema_change)).
+    pub const SCHEMA_HASH: &str = "hollow.schema.hash";
+    /// `true` in the first state whose data model differs from the previous
+    /// state's, absent otherwise.
+    pub const SCHEMA_CHANGE: &str = "hollow.schema.changedFromPriorVersion";
+    /// The number of the state in its delta chain, from 1 for the state that
+    /// starts it.
+    pub const DELTA_CHAIN_COUNTER: &str = "hollow.delta.chain.version.counter";
+    /// Whether the producer used Java's partitioned ordinal map, which lets
+    /// a type hold ordinals up to 2^31 - 1 instead of 2^29 - 1: the read
+    /// side's default limit on max ordinals
+    /// ([`ReadOptions::max_ordinal`](crate::read::ReadOptions::max_ordinal))
+    /// follows it. This crate's producer, which has no partitioned ordinal
+    /// map, writes `false`.
+    pub const PARTITIONED_ORDINAL_MAP: &str = "hollow.partitioned.ordinal.map";
+    /// The types a resharding cycle resharded, with their shard counts
+    /// before and after: `Movie:(2,4) Actor:(8,4)`.
+    pub const TYPE_RESHARDING_INVOKED: &str = "hollow.type.resharding.invoked";
+}
+
 /// The format version every snapshot and delta starts with (Java's
 /// `HollowBlobHeader.HOLLOW_BLOB_VERSION_HEADER`). Readers refuse any other.
 pub const HEADER_VERSION: i32 = 1030;
