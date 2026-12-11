@@ -38,8 +38,6 @@ pub(crate) enum VarIntError {
     Null,
     /// The varint has more bytes than any value of its type needs.
     Overlong,
-    /// The input ends inside the varint.
-    Truncated,
 }
 
 impl fmt::Display for VarIntError {
@@ -47,7 +45,6 @@ impl fmt::Display for VarIntError {
         f.write_str(match self {
             VarIntError::Null => "null varint where a value is required",
             VarIntError::Overlong => "varint longer than its type allows",
-            VarIntError::Truncated => "input ends inside a varint",
         })
     }
 }
@@ -139,28 +136,6 @@ fn read_groups<E: From<VarIntError>>(
     Ok(value)
 }
 
-/// Decodes the varint `int` at the start of `bytes`, returning it and its
-/// length.
-pub(crate) fn decode_vint(bytes: &[u8]) -> Result<(i32, usize), VarIntError> {
-    let mut pos = 0;
-    let value = read_vint_with(|| next_byte(bytes, &mut pos))?;
-    Ok((value, pos))
-}
-
-/// Decodes the varint `long` at the start of `bytes`, returning it and its
-/// length.
-pub(crate) fn decode_vlong(bytes: &[u8]) -> Result<(i64, usize), VarIntError> {
-    let mut pos = 0;
-    let value = read_vlong_with(|| next_byte(bytes, &mut pos))?;
-    Ok((value, pos))
-}
-
-fn next_byte(bytes: &[u8], pos: &mut usize) -> Result<u8, VarIntError> {
-    let b = *bytes.get(*pos).ok_or(VarIntError::Truncated)?;
-    *pos += 1;
-    Ok(b)
-}
-
 /// Zig-zag encodes an `int` (Java's `ZigZag.encodeInt`): 0, -1, 1, -2 ...
 /// become 0, 1, 2, 3 ..., so that small negative values stay narrow.
 pub(crate) fn zigzag_encode_int(value: i32) -> u32 {
@@ -186,6 +161,43 @@ pub(crate) fn zigzag_decode_long(value: u64) -> i64 {
 mod tests {
     use super::*;
     use crate::test_util::Rng;
+
+    /// Why a slice does not start with a varint.
+    #[derive(Debug, PartialEq, Eq)]
+    enum SliceError {
+        VarInt(VarIntError),
+        /// The slice ends inside the varint.
+        Truncated,
+    }
+
+    impl From<VarIntError> for SliceError {
+        fn from(err: VarIntError) -> SliceError {
+            SliceError::VarInt(err)
+        }
+    }
+
+    const NULL_VARINT: SliceError = SliceError::VarInt(VarIntError::Null);
+    const OVERLONG: SliceError = SliceError::VarInt(VarIntError::Overlong);
+
+    fn next_byte(bytes: &[u8], pos: &mut usize) -> Result<u8, SliceError> {
+        let b = *bytes.get(*pos).ok_or(SliceError::Truncated)?;
+        *pos += 1;
+        Ok(b)
+    }
+
+    /// The varint `int` at the start of `bytes`, and its length.
+    fn decode_vint(bytes: &[u8]) -> Result<(i32, usize), SliceError> {
+        let mut pos = 0;
+        let value = read_vint_with(|| next_byte(bytes, &mut pos))?;
+        Ok((value, pos))
+    }
+
+    /// The varint `long` at the start of `bytes`, and its length.
+    fn decode_vlong(bytes: &[u8]) -> Result<(i64, usize), SliceError> {
+        let mut pos = 0;
+        let value = read_vlong_with(|| next_byte(bytes, &mut pos))?;
+        Ok((value, pos))
+    }
 
     fn vint_bytes(value: i32) -> Vec<u8> {
         let mut out = Vec::new();
@@ -269,26 +281,26 @@ mod tests {
     /// a varint, 0x80 is an empty continuation group.
     #[test]
     fn null_marker_is_distinct() {
-        assert_eq!(decode_vint(&[NULL]), Err(VarIntError::Null));
-        assert_eq!(decode_vlong(&[NULL, 0x01]), Err(VarIntError::Null));
+        assert_eq!(decode_vint(&[NULL]), Err(NULL_VARINT));
+        assert_eq!(decode_vlong(&[NULL, 0x01]), Err(NULL_VARINT));
         assert_eq!(decode_vint(&[0x81, 0x80, 0x00]), Ok((0x4000, 3)));
     }
 
     #[test]
     fn overlong_and_truncated_input_is_refused() {
-        assert_eq!(decode_vint(&[0x81; 6]), Err(VarIntError::Overlong));
+        assert_eq!(decode_vint(&[0x81; 6]), Err(OVERLONG));
         assert_eq!(
             decode_vint(&[0x81, 0x81, 0x81, 0x81, 0x81, 0x00]),
-            Err(VarIntError::Overlong)
+            Err(OVERLONG)
         );
-        assert_eq!(decode_vlong(&[0x81; 11]), Err(VarIntError::Overlong));
+        assert_eq!(decode_vlong(&[0x81; 11]), Err(OVERLONG));
         // Ten bytes is still a long, eleven is not.
         assert!(
             decode_vlong(&[0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x00]).is_ok()
         );
-        assert_eq!(decode_vint(&[]), Err(VarIntError::Truncated));
-        assert_eq!(decode_vint(&[0x81, 0x81]), Err(VarIntError::Truncated));
-        assert_eq!(decode_vlong(&[0xff]), Err(VarIntError::Truncated));
+        assert_eq!(decode_vint(&[]), Err(SliceError::Truncated));
+        assert_eq!(decode_vint(&[0x81, 0x81]), Err(SliceError::Truncated));
+        assert_eq!(decode_vlong(&[0xff]), Err(SliceError::Truncated));
     }
 
     /// Like Java, decoding keeps the low bits of a non-minimal or too wide

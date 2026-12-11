@@ -22,7 +22,7 @@ thread_local! {
 }
 
 /// The number of allocations (and reallocations) this thread has made.
-#[cfg_attr(not(test), allow(dead_code, reason = "used by tests"))]
+#[cfg(test)]
 pub(crate) fn thread_allocations() -> u64 {
     THREAD_ALLOCATIONS.with(Cell::get)
 }

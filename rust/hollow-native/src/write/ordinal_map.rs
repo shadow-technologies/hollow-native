@@ -509,7 +509,7 @@ impl OrdinalMap {
     }
 
     /// The ordinal of a record identical to `bytes`, if the map holds one.
-    #[cfg_attr(not(test), allow(dead_code, reason = "lookups of the mutations phase"))]
+    #[cfg(test)]
     pub(super) fn get(&self, bytes: &[u8]) -> Option<u32> {
         let tag = hash(bytes);
         let (stripe, _) = self.lock_stripe(tag);

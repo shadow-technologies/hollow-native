@@ -81,7 +81,6 @@ impl<'a> HollowStr<'a> {
 
     /// The stored bytes: the text itself when it is ASCII. Hash keys and
     /// indexes hash and compare these.
-    #[allow(dead_code, reason = "used by the hash-key lookups and indexes")]
     #[inline]
     pub(crate) fn stored_bytes(&self) -> &'a [u8] {
         self.encoded

@@ -148,25 +148,10 @@ pub(super) fn read_var(rec: &[u8], pos: &mut usize) -> u64 {
     }
 }
 
-#[inline]
-pub(super) fn zigzag_int(v: i32) -> u32 {
-    ((v << 1) ^ (v >> 31)) as u32
-}
-
-#[inline]
-pub(super) fn zigzag_long(v: i64) -> u64 {
-    ((v << 1) ^ (v >> 63)) as u64
-}
-
-#[inline]
-pub(super) fn unzigzag_int(u: u32) -> i32 {
-    (u >> 1) as i32 ^ -((u & 1) as i32)
-}
-
-#[inline]
-pub(super) fn unzigzag_long(u: u64) -> i64 {
-    (u >> 1) as i64 ^ -((u & 1) as i64)
-}
+// The zig-zag encoding of ints and longs is the blob encoding's.
+pub(super) use crate::encoding::varint::{
+    zigzag_decode_int, zigzag_decode_long, zigzag_encode_int, zigzag_encode_long,
+};
 
 /// Appends a string as Hollow stores it: one varint per UTF-16 code unit
 /// (Java's `HollowObjectWriteRecord.setString`).
@@ -301,18 +286,6 @@ mod tests {
             assert_eq!(var_len(v), ours.len());
             assert_eq!(read_var(&ours, &mut 0), v);
         }
-    }
-
-    #[test]
-    fn zigzag_round_trips_at_the_limits() {
-        for v in [0, 1, -1, i32::MAX, i32::MIN + 1, i32::MIN] {
-            assert_eq!(unzigzag_int(zigzag_int(v)), v);
-        }
-        for v in [0, 1, -1, i64::MAX, i64::MIN] {
-            assert_eq!(unzigzag_long(zigzag_long(v)), v);
-        }
-        assert_eq!(zigzag_int(-1), 1);
-        assert_eq!(zigzag_int(1), 2);
     }
 
     #[test]

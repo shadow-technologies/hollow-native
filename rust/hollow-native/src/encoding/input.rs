@@ -152,24 +152,6 @@ impl<R: Read> BlobInput<R> {
         usize::try_from(n).map_err(|_| DecodeError::Corrupt(negative))
     }
 
-    /// Fills `out` with the next bytes.
-    pub(crate) fn read_exact(&mut self, out: &mut [u8]) -> Result<(), DecodeError> {
-        let from_buffer = out.len().min(self.buffered());
-        let (head, rest) = out.split_at_mut(from_buffer);
-        head.copy_from_slice(&self.buf[self.pos..self.pos + from_buffer]);
-        self.pos += from_buffer;
-        if rest.is_empty() {
-            Ok(())
-        } else if rest.len() < self.buf.len() {
-            rest.copy_from_slice(self.peek(rest.len())?);
-            self.pos += rest.len();
-            Ok(())
-        } else {
-            // The buffer is empty; read a large request straight into place.
-            Ok(self.inner.read_exact(rest)?)
-        }
-    }
-
     /// Reads the next `n` bytes into a new vector. Memory beyond
     /// [`EAGER_ALLOC_LIMIT`] is allocated only as the data arrives.
     pub(crate) fn read_bytes(&mut self, n: usize) -> Result<Vec<u8>, DecodeError> {
@@ -260,6 +242,7 @@ impl<R: Read> BlobInput<R> {
     }
 
     /// Reports whether the input is at its end, reading ahead if needed.
+    #[cfg(test)]
     pub(crate) fn at_end(&mut self) -> Result<bool, DecodeError> {
         Ok(self.buffered() == 0 && !self.fill_more()?)
     }
@@ -327,9 +310,7 @@ mod tests {
         assert_eq!(input.read_i64()?, i64::MIN);
         assert_eq!(input.read_vint()?, -1);
         assert_eq!(input.read_vlong()?, 1 << 40);
-        let mut head = [0; 3];
-        input.read_exact(&mut head)?;
-        assert_eq!(head, [0, 37, 74]);
+        assert_eq!(input.read_bytes(3)?, [0, 37, 74]);
         input.skip(5)?;
         let bytes = input.read_bytes(32)?;
         assert_eq!(bytes[0], 8u8.wrapping_mul(37));

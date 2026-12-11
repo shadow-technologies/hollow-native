@@ -64,6 +64,7 @@ impl<W: Write> BlobOutput<W> {
     }
 
     /// Writes a varint `long`.
+    #[cfg(test)]
     pub(crate) fn write_vlong(&mut self, value: i64) -> io::Result<()> {
         varint::push_vlong(&mut self.buf, value);
         self.spill()
@@ -87,19 +88,6 @@ impl<W: Write> BlobOutput<W> {
             for word in chunk {
                 self.buf.extend_from_slice(&word.to_be_bytes());
             }
-            self.spill()?;
-        }
-        Ok(())
-    }
-
-    /// Writes 64-bit words held as little-endian bytes (a multiple of 8),
-    /// each big-endian.
-    pub(crate) fn write_le_words(&mut self, bytes: &[u8]) -> io::Result<()> {
-        debug_assert!(bytes.len() % 8 == 0);
-        for chunk in bytes.chunks(BUFFER_SIZE) {
-            let start = self.buf.len();
-            self.buf.extend_from_slice(chunk);
-            swap_words(&mut self.buf[start..]);
             self.spill()?;
         }
         Ok(())
@@ -152,8 +140,9 @@ mod tests {
             .map(|i| i.wrapping_mul(0x9e37_79b9_7f4a_7c15))
             .collect();
         out.write_words(&words).unwrap();
+        // Read back below as little-endian bytes.
         let le: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
-        out.write_le_words(&le).unwrap();
+        out.write_words(&words).unwrap();
         out.write_bytes(&vec![0x5a; 70_000]).unwrap();
         let bytes = out.finish().unwrap();
 

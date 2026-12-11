@@ -105,12 +105,12 @@ fn encode_object(
         match kind {
             Kind::Int => {
                 if let Some(v) = rec.read_int(j) {
-                    record::push_var(out, u64::from(record::zigzag_int(v)));
+                    record::push_var(out, u64::from(record::zigzag_encode_int(v)));
                 }
             }
             Kind::Long => {
                 if let Some(v) = rec.read_long(j) {
-                    record::push_var(out, record::zigzag_long(v));
+                    record::push_var(out, record::zigzag_encode_long(v));
                 }
             }
             Kind::Reference => {

@@ -171,9 +171,9 @@ fn field_hash(kind: Kind, rec: &[u8], mut pos: usize) -> i32 {
             (bits ^ (bits >> 32)) as i32
         }
         _ if rec[pos] == NULL => 0,
-        Kind::Int => record::unzigzag_int(record::read_var(rec, &mut pos) as u32),
+        Kind::Int => record::zigzag_decode_int(record::read_var(rec, &mut pos) as u32),
         Kind::Long => {
-            let l = record::unzigzag_long(record::read_var(rec, &mut pos)) as u64;
+            let l = record::zigzag_decode_long(record::read_var(rec, &mut pos)) as u64;
             (l ^ (l >> 32)) as i32
         }
         Kind::String => {

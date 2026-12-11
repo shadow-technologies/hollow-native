@@ -33,10 +33,10 @@
 //! one bounds check and no other test. The padding is never written, so it
 //! stays zero and reads at the end of the data return zero bits beyond it.
 
-use std::io::{self, Read, Write};
+use std::io::Read;
 
 use crate::blob::DecodeError;
-use crate::encoding::{BlobInput, BlobOutput, EAGER_ALLOC_LIMIT};
+use crate::encoding::{BlobInput, EAGER_ALLOC_LIMIT};
 
 pub(crate) mod bitset;
 
@@ -188,13 +188,6 @@ impl PackedArray {
         Ok(PackedArray {
             bytes: bytes.into_boxed_slice(),
         })
-    }
-
-    /// Writes the array in its blob form.
-    pub(crate) fn write_to<W: Write>(&self, out: &mut BlobOutput<W>) -> io::Result<()> {
-        let data = self.data();
-        out.write_vlong((data.len() / 8) as i64)?;
-        out.write_le_words(data)
     }
 }
 
@@ -445,6 +438,7 @@ impl PackedArrayMut {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::encoding::BlobOutput;
     use crate::test_util::Rng;
 
     /// A naive model: one byte per bit.
@@ -590,8 +584,13 @@ mod tests {
     fn blob_form_round_trips() {
         let mut rng = Rng::new(13);
         let (array, _) = random_source(&mut rng, 1000);
+        // As the write side writes it: the word count, then the words.
+        let words: Vec<u64> = (0..array.bit_len() / 64)
+            .map(|w| array.get(w * 64, 64))
+            .collect();
         let mut out = BlobOutput::new(Vec::new());
-        array.write_to(&mut out).unwrap();
+        out.write_vlong(words.len() as i64).unwrap();
+        out.write_words(&words).unwrap();
         let bytes = out.finish().unwrap();
         // 16 words: a one-byte count, then 8 bytes each.
         assert_eq!(bytes.len(), 1 + 16 * 8);

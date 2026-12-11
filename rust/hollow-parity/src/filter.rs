@@ -5,7 +5,6 @@
 //! the ordered calls of Hollow's `TypeFilter` builder.
 
 // Removed when the commands that use this module are written.
-#![allow(dead_code)]
 
 use std::path::Path;
 

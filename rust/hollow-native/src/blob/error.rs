@@ -133,7 +133,6 @@ impl From<SchemaError> for DecodeError {
 impl From<VarIntError> for DecodeError {
     fn from(err: VarIntError) -> Self {
         match err {
-            VarIntError::Truncated => DecodeError::UnexpectedEof,
             VarIntError::Null => DecodeError::Corrupt("null varint where a value is required"),
             VarIntError::Overlong => DecodeError::Corrupt("varint longer than its type allows"),
         }

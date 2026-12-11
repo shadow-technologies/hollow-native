@@ -458,14 +458,14 @@ impl Writer<'_> {
     /// Sets an `int` field; the caller refused `i32::MIN`.
     pub(crate) fn mapped_int(&mut self, ty: &ObjectType, level: usize, field: usize, v: i32) {
         self.mapped_set(ty, level, field, Kind::Int, |b| {
-            record::push_var(b, u64::from(record::zigzag_int(v)));
+            record::push_var(b, u64::from(record::zigzag_encode_int(v)));
         });
     }
 
     /// Sets a `long` field; the caller refused `i64::MIN`.
     pub(crate) fn mapped_long(&mut self, ty: &ObjectType, level: usize, field: usize, v: i64) {
         self.mapped_set(ty, level, field, Kind::Long, |b| {
-            record::push_var(b, record::zigzag_long(v));
+            record::push_var(b, record::zigzag_encode_long(v));
         });
     }
 
@@ -746,7 +746,7 @@ impl<'w, 'a> RecordBuilder<'w, 'a> {
             return self.set_null_of(field, Kind::Int);
         }
         self.set(field, Kind::Int, |b| {
-            record::push_var(b, u64::from(record::zigzag_int(value)));
+            record::push_var(b, u64::from(record::zigzag_encode_int(value)));
         })
     }
 
@@ -756,7 +756,7 @@ impl<'w, 'a> RecordBuilder<'w, 'a> {
             return self.set_null_of(field, Kind::Long);
         }
         self.set(field, Kind::Long, |b| {
-            record::push_var(b, record::zigzag_long(value));
+            record::push_var(b, record::zigzag_encode_long(value));
         })
     }
 

@@ -10,7 +10,6 @@
 //! required member that is missing or of the wrong type is an error here.
 
 // Removed when the commands that use this module are written.
-#![allow(dead_code)]
 
 use std::fmt;
 use std::path::Path;
@@ -113,11 +112,6 @@ impl<'a> Members<'a> {
     /// The member, `None` when it is absent or `null`.
     pub(crate) fn get(&self, key: &str) -> Option<&'a Value> {
         self.object.get(key).filter(|v| !v.is_null())
-    }
-
-    /// The member, which must be there.
-    pub(crate) fn required(&self, key: &str) -> Result<&'a Value, InputError> {
-        self.get(key).ok_or_else(|| self.missing(key))
     }
 
     /// An optional string.

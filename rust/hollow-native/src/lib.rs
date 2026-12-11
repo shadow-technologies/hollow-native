@@ -65,18 +65,7 @@ pub mod read;
 pub mod schema;
 pub mod write;
 
-// The crate-private foundations below are what the read engine, the delta
-// applier and the write engine are built from; until those land, parts of
-// them are used only by their own tests.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "foundation for the read and write engines")
-)]
 mod encoding;
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "foundation for the read and write engines")
-)]
 mod packed;
 
 #[cfg(test)]

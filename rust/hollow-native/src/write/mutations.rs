@@ -594,7 +594,7 @@ fn push_int(out: &mut Vec<u8>, v: i32) {
     if v == i32::MIN {
         out.push(NULL);
     } else {
-        record::push_var(out, u64::from(record::zigzag_int(v)));
+        record::push_var(out, u64::from(record::zigzag_encode_int(v)));
     }
 }
 
@@ -603,7 +603,7 @@ fn push_long(out: &mut Vec<u8>, v: i64) {
     if v == i64::MIN {
         out.push(NULL);
     } else {
-        record::push_var(out, record::zigzag_long(v));
+        record::push_var(out, record::zigzag_encode_long(v));
     }
 }
 

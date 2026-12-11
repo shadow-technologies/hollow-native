@@ -1065,7 +1065,7 @@ impl WriteState {
 impl WriteState {
     /// Sets the most threads writing a blob uses (0: the available
     /// parallelism). The bytes written do not depend on it.
-    #[cfg_attr(not(test), allow(dead_code, reason = "tests compare thread counts"))]
+    #[cfg(test)]
     pub(crate) fn set_write_threads(&mut self, threads: usize) {
         self.inner.threads = threads;
     }
