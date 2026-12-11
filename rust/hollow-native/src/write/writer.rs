@@ -461,7 +461,11 @@ impl Writer<'_> {
 
     /// Adds the record of `ty` built at `level` and returns its ordinal; the
     /// level is cleared whether the add succeeds or not.
-    pub(crate) fn mapped_finish(&mut self, ty: &ObjectType, level: usize) -> Result<Ordinal, Error> {
+    pub(crate) fn mapped_finish(
+        &mut self,
+        ty: &ObjectType,
+        level: usize,
+    ) -> Result<Ordinal, Error> {
         let info = &ty.inner;
         let w = &mut self.inner;
         w.depth = level;
@@ -502,7 +506,11 @@ impl Writer<'_> {
 
     /// Adds the set of the ordinals above `start` on the stack, each once,
     /// and pops them.
-    pub(crate) fn mapped_set_record(&mut self, ty: &SetType, start: usize) -> Result<Ordinal, Error> {
+    pub(crate) fn mapped_set_record(
+        &mut self,
+        ty: &SetType,
+        start: usize,
+    ) -> Result<Ordinal, Error> {
         let w = &mut self.inner;
         let result = w.check(&ty.inner).map(|()| {
             let elements = &mut w.stack[start..];

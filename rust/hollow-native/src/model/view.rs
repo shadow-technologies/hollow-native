@@ -229,11 +229,8 @@ impl<T: HollowType> View<T> {
     /// changed one type rebinds that type and the types that reference it,
     /// not the others. `self` is unchanged.
     pub fn updated(&self, next: &ReadState) -> View<T> {
-        let (root, bound) = bind_root::<T>(
-            &self.model.inner,
-            next,
-            Some((&self.state, &self.bound)),
-        );
+        let (root, bound) =
+            bind_root::<T>(&self.model.inner, next, Some((&self.state, &self.bound)));
         View {
             state: next.clone(),
             model: self.model.clone(),

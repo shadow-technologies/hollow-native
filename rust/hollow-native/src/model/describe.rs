@@ -459,7 +459,11 @@ impl DescribeInner {
     /// Checks that every primary key and hash key path of the model leads to
     /// a field.
     fn check_keys(&self) -> Result<(), Error> {
-        let lookup = |name: &str| self.names.get(name).and_then(|&n| self.nodes[n].schema.as_ref());
+        let lookup = |name: &str| {
+            self.names
+                .get(name)
+                .and_then(|&n| self.nodes[n].schema.as_ref())
+        };
         // Each name once, in the order the types were met.
         for (node, n) in self.nodes.iter().enumerate() {
             if self.names.get(&n.name) != Some(&node) {
@@ -675,7 +679,11 @@ impl Describe<'_> {
     pub fn one_field(&mut self, field: &str, field_type: FieldType) -> Result<(), Error> {
         self.check_not_collection()?;
         let name = self.type_name().to_owned();
-        let schema = ObjectSchema::new(name, vec![crate::schema::Field::new(field, field_type)], &[])?;
+        let schema = ObjectSchema::new(
+            name,
+            vec![crate::schema::Field::new(field, field_type)],
+            &[],
+        )?;
         let shape = Shape::Object {
             fields: Box::new([NodeField {
                 name: field.to_owned(),
@@ -696,10 +704,9 @@ impl Describe<'_> {
     pub fn list<T: HollowType>(&mut self) -> Result<(), Error> {
         let o = self.options;
         if o.key_type_name.is_some() || o.value_type_name.is_some() {
-            return Err(self.inner.invalid_option(
-                self.node,
-                "key_type_name and value_type_name apply to maps",
-            ));
+            return Err(self
+                .inner
+                .invalid_option(self.node, "key_type_name and value_type_name apply to maps"));
         }
         if o.hash_key.is_some() {
             return Err(self
@@ -728,10 +735,9 @@ impl Describe<'_> {
     pub fn set<T: HollowType>(&mut self) -> Result<(), Error> {
         let o = self.options;
         if o.key_type_name.is_some() || o.value_type_name.is_some() {
-            return Err(self.inner.invalid_option(
-                self.node,
-                "key_type_name and value_type_name apply to maps",
-            ));
+            return Err(self
+                .inner
+                .invalid_option(self.node, "key_type_name and value_type_name apply to maps"));
         }
         let element = self
             .inner

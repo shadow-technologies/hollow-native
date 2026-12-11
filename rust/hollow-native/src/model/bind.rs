@@ -550,6 +550,17 @@ impl<V> RefView<V> {
         Some((&self.target, ordinal))
     }
 
+    /// The record the field of `record` refers to, read as `T` (whose bound
+    /// view this is): what a reference field's [`Field::get`] returns.
+    #[inline]
+    pub fn get<'a, T>(&'a self, record: ObjectRecord<'a>) -> Option<T::Value<'a>>
+    where
+        T: HollowType<TypeView = V>,
+    {
+        let (target, ordinal) = self.follow(record)?;
+        T::get(target, ordinal)
+    }
+
     /// The referenced type's view.
     pub fn target(&self) -> &V {
         &self.target

@@ -234,7 +234,9 @@ impl<'a, K: HollowType, V: HollowType> MapRef<'a, K, V> {
 
     /// The entries, in bucket order (Java's `entrySet`). Allocates nothing.
     pub fn iter(self) -> impl Iterator<Item = (K::Value<'a>, V::Value<'a>)> + 'a {
-        self.record.iter().filter_map(move |entry| self.entry(entry))
+        self.record
+            .iter()
+            .filter_map(move |entry| self.entry(entry))
     }
 
     /// The value for the key record at `key` (Java's `get`); see

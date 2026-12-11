@@ -86,8 +86,6 @@ pub(crate) struct ActorRef<'a> {
 
 const _: () = {
     use ::hollow_native::model as __model;
-    use ::hollow_native::read::{Ordinal, OrdinalSet};
-    use ::std::borrow::Cow;
 
     impl __model::HollowType for Actor {
         type TypeView = __model::ObjectView<(
@@ -96,11 +94,11 @@ const _: () = {
         )>;
         type Value<'a> = ActorRef<'a>;
 
-        fn type_name() -> Cow<'static, str> {
-            Cow::Borrowed("Actor")
+        fn type_name() -> ::std::borrow::Cow<'static, str> {
+            ::std::borrow::Cow::Borrowed("Actor")
         }
 
-        fn describe(cx: &mut __model::Describe<'_>) -> Result<(), __model::Error> {
+        fn describe(cx: &mut __model::Describe<'_>) -> ::core::result::Result<(), __model::Error> {
             const OPTIONS: __model::ObjectOptions =
                 __model::ObjectOptions::new().with_primary_key(&["actorId"]);
             let mut object = cx.object(&OPTIONS);
@@ -112,7 +110,8 @@ const _: () = {
         fn add(
             &self,
             cx: &mut __model::AddContext<'_, '_>,
-        ) -> Result<Ordinal, ::hollow_native::write::Error> {
+        ) -> ::core::result::Result<::hollow_native::read::Ordinal, ::hollow_native::write::Error>
+        {
             let mut record = cx.object()?;
             <i64 as __model::Field<__model::Standard>>::write(
                 &self.actor_id,
@@ -134,16 +133,21 @@ const _: () = {
             object.finish(fields)
         }
 
-        fn populated_ordinals(view: &Self::TypeView) -> Option<&OrdinalSet> {
+        fn populated_ordinals(
+            view: &Self::TypeView,
+        ) -> ::core::option::Option<&::hollow_native::read::OrdinalSet> {
             view.populated_ordinals()
         }
 
-        fn get(view: &Self::TypeView, ordinal: Ordinal) -> Option<ActorRef<'_>> {
-            Some(ActorRef { view, ordinal })
+        fn get(
+            view: &Self::TypeView,
+            ordinal: ::hollow_native::read::Ordinal,
+        ) -> ::core::option::Option<ActorRef<'_>> {
+            ::core::option::Option::Some(ActorRef { view, ordinal })
         }
 
-        fn read_owned(value: ActorRef<'_>) -> Result<Actor, __model::Error> {
-            Ok(Actor {
+        fn read_owned(value: ActorRef<'_>) -> ::core::result::Result<Actor, __model::Error> {
+            ::core::result::Result::Ok(Actor {
                 actor_id: <i64 as __model::Field<__model::Standard>>::read_owned(value.actor_id())
                     .map_err(|e| e.in_field("Actor", "actorId"))?,
                 actor_name: <String as __model::Field<__model::Inline>>::read_owned(
@@ -159,14 +163,16 @@ const _: () = {
         type View = __model::RefView<<Actor as __model::HollowType>::TypeView>;
         type Value<'a> = ActorRef<'a>;
 
-        fn describe(cx: &mut __model::FieldDescribe<'_>) -> Result<(), __model::Error> {
+        fn describe(
+            cx: &mut __model::FieldDescribe<'_>,
+        ) -> ::core::result::Result<(), __model::Error> {
             cx.reference::<Actor>()
         }
 
         fn write(
             &self,
             out: &mut __model::FieldWriter<'_, '_>,
-        ) -> Result<(), ::hollow_native::write::Error> {
+        ) -> ::core::result::Result<(), ::hollow_native::write::Error> {
             out.set_reference(|cx| __model::HollowType::add(self, cx))
         }
 
@@ -174,13 +180,17 @@ const _: () = {
             cx.reference::<Actor>()
         }
 
-        fn get(view: &Self::View, ordinal: Ordinal) -> Option<ActorRef<'_>> {
-            let (target, referenced) = view.follow(ordinal)?;
-            <Actor as __model::HollowType>::get(target, referenced)
+        fn get<'a>(
+            view: &'a Self::View,
+            record: ::hollow_native::read::ObjectRecord<'a>,
+        ) -> ::core::option::Option<ActorRef<'a>> {
+            view.get::<Actor>(record)
         }
 
-        fn read_owned(value: Option<ActorRef<'_>>) -> Result<Actor, __model::Error> {
-            <Actor as __model::HollowType>::read_owned(value.ok_or(__model::Error::Null)?)
+        fn read_owned(
+            value: ::core::option::Option<ActorRef<'_>>,
+        ) -> ::core::result::Result<Actor, __model::Error> {
+            __model::HollowType::read_owned(value.ok_or(__model::Error::Null)?)
         }
     }
 
@@ -191,33 +201,40 @@ const _: () = {
 
     impl<'a> ActorRef<'a> {
         /// The record's ordinal.
-        pub(crate) fn ordinal(self) -> Ordinal {
+        pub(crate) fn ordinal(self) -> ::hollow_native::read::Ordinal {
             self.ordinal
         }
 
         /// The `actorId` field (`long`).
         pub(crate) fn actor_id(
             self,
-        ) -> Option<<i64 as __model::Field<__model::Standard>>::Value<'a>> {
-            <i64 as __model::Field<__model::Standard>>::get(&self.view.fields().0, self.ordinal)
+        ) -> ::core::option::Option<<i64 as __model::Field<__model::Standard>>::Value<'a>> {
+            <i64 as __model::Field<__model::Standard>>::get(
+                &self.view.fields().0,
+                self.view.record(self.ordinal)?,
+            )
         }
 
         /// The `actorName` field (`string`).
         pub(crate) fn actor_name(
             self,
-        ) -> Option<<String as __model::Field<__model::Inline>>::Value<'a>> {
-            <String as __model::Field<__model::Inline>>::get(&self.view.fields().1, self.ordinal)
+        ) -> ::core::option::Option<<String as __model::Field<__model::Inline>>::Value<'a>>
+        {
+            <String as __model::Field<__model::Inline>>::get(
+                &self.view.fields().1,
+                self.view.record(self.ordinal)?,
+            )
         }
 
         /// Reads the record into an owned `Actor` (Java's
         /// `HollowObjectMapper.readHollowRecord`).
-        pub(crate) fn read_owned(self) -> Result<Actor, __model::Error> {
+        pub(crate) fn read_owned(self) -> ::core::result::Result<Actor, __model::Error> {
             <Actor as __model::HollowType>::read_owned(self)
         }
     }
 
-    impl ::std::fmt::Debug for ActorRef<'_> {
-        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+    impl ::core::fmt::Debug for ActorRef<'_> {
+        fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
             f.debug_struct("ActorRef")
                 .field("ordinal", &self.ordinal)
                 .field("actor_id", &self.actor_id())
@@ -239,9 +256,6 @@ pub(crate) struct MovieRef<'a> {
 
 const _: () = {
     use ::hollow_native::model as __model;
-    use ::hollow_native::read::{Ordinal, OrdinalSet};
-    use ::std::borrow::Cow;
-    use ::std::collections::HashSet;
 
     impl __model::HollowType for Movie {
         type TypeView = __model::ObjectView<(
@@ -252,11 +266,11 @@ const _: () = {
         )>;
         type Value<'a> = MovieRef<'a>;
 
-        fn type_name() -> Cow<'static, str> {
-            Cow::Borrowed("Movie")
+        fn type_name() -> ::std::borrow::Cow<'static, str> {
+            ::std::borrow::Cow::Borrowed("Movie")
         }
 
-        fn describe(cx: &mut __model::Describe<'_>) -> Result<(), __model::Error> {
+        fn describe(cx: &mut __model::Describe<'_>) -> ::core::result::Result<(), __model::Error> {
             const OPTIONS: __model::ObjectOptions =
                 __model::ObjectOptions::new().with_primary_key(&["id"]);
             let mut object = cx.object(&OPTIONS);
@@ -273,7 +287,8 @@ const _: () = {
         fn add(
             &self,
             cx: &mut __model::AddContext<'_, '_>,
-        ) -> Result<Ordinal, ::hollow_native::write::Error> {
+        ) -> ::core::result::Result<::hollow_native::read::Ordinal, ::hollow_native::write::Error>
+        {
             let mut record = cx.object()?;
             <i64 as __model::Field<__model::Standard>>::write(&self.id, &mut record.field(0))?;
             <String as __model::Field<__model::Inline>>::write(&self.title, &mut record.field(1))?;
@@ -299,16 +314,21 @@ const _: () = {
             object.finish(fields)
         }
 
-        fn populated_ordinals(view: &Self::TypeView) -> Option<&OrdinalSet> {
+        fn populated_ordinals(
+            view: &Self::TypeView,
+        ) -> ::core::option::Option<&::hollow_native::read::OrdinalSet> {
             view.populated_ordinals()
         }
 
-        fn get(view: &Self::TypeView, ordinal: Ordinal) -> Option<MovieRef<'_>> {
-            Some(MovieRef { view, ordinal })
+        fn get(
+            view: &Self::TypeView,
+            ordinal: ::hollow_native::read::Ordinal,
+        ) -> ::core::option::Option<MovieRef<'_>> {
+            ::core::option::Option::Some(MovieRef { view, ordinal })
         }
 
-        fn read_owned(value: MovieRef<'_>) -> Result<Movie, __model::Error> {
-            Ok(Movie {
+        fn read_owned(value: MovieRef<'_>) -> ::core::result::Result<Movie, __model::Error> {
+            ::core::result::Result::Ok(Movie {
                 id: <i64 as __model::Field<__model::Standard>>::read_owned(value.id())
                     .map_err(|e| e.in_field("Movie", "id"))?,
                 title: <String as __model::Field<__model::Inline>>::read_owned(value.title())
@@ -330,14 +350,16 @@ const _: () = {
         type View = __model::RefView<<Movie as __model::HollowType>::TypeView>;
         type Value<'a> = MovieRef<'a>;
 
-        fn describe(cx: &mut __model::FieldDescribe<'_>) -> Result<(), __model::Error> {
+        fn describe(
+            cx: &mut __model::FieldDescribe<'_>,
+        ) -> ::core::result::Result<(), __model::Error> {
             cx.reference::<Movie>()
         }
 
         fn write(
             &self,
             out: &mut __model::FieldWriter<'_, '_>,
-        ) -> Result<(), ::hollow_native::write::Error> {
+        ) -> ::core::result::Result<(), ::hollow_native::write::Error> {
             out.set_reference(|cx| __model::HollowType::add(self, cx))
         }
 
@@ -345,13 +367,17 @@ const _: () = {
             cx.reference::<Movie>()
         }
 
-        fn get(view: &Self::View, ordinal: Ordinal) -> Option<MovieRef<'_>> {
-            let (target, referenced) = view.follow(ordinal)?;
-            <Movie as __model::HollowType>::get(target, referenced)
+        fn get<'a>(
+            view: &'a Self::View,
+            record: ::hollow_native::read::ObjectRecord<'a>,
+        ) -> ::core::option::Option<MovieRef<'a>> {
+            view.get::<Movie>(record)
         }
 
-        fn read_owned(value: Option<MovieRef<'_>>) -> Result<Movie, __model::Error> {
-            <Movie as __model::HollowType>::read_owned(value.ok_or(__model::Error::Null)?)
+        fn read_owned(
+            value: ::core::option::Option<MovieRef<'_>>,
+        ) -> ::core::result::Result<Movie, __model::Error> {
+            __model::HollowType::read_owned(value.ok_or(__model::Error::Null)?)
         }
     }
 
@@ -362,49 +388,62 @@ const _: () = {
 
     impl<'a> MovieRef<'a> {
         /// The record's ordinal.
-        pub(crate) fn ordinal(self) -> Ordinal {
+        pub(crate) fn ordinal(self) -> ::hollow_native::read::Ordinal {
             self.ordinal
         }
 
         /// The `id` field (`long`).
-        pub(crate) fn id(self) -> Option<<i64 as __model::Field<__model::Standard>>::Value<'a>> {
-            <i64 as __model::Field<__model::Standard>>::get(&self.view.fields().0, self.ordinal)
+        pub(crate) fn id(
+            self,
+        ) -> ::core::option::Option<<i64 as __model::Field<__model::Standard>>::Value<'a>> {
+            <i64 as __model::Field<__model::Standard>>::get(
+                &self.view.fields().0,
+                self.view.record(self.ordinal)?,
+            )
         }
 
         /// The `title` field (`string`).
         pub(crate) fn title(
             self,
-        ) -> Option<<String as __model::Field<__model::Inline>>::Value<'a>> {
-            <String as __model::Field<__model::Inline>>::get(&self.view.fields().1, self.ordinal)
+        ) -> ::core::option::Option<<String as __model::Field<__model::Inline>>::Value<'a>>
+        {
+            <String as __model::Field<__model::Inline>>::get(
+                &self.view.fields().1,
+                self.view.record(self.ordinal)?,
+            )
         }
 
         /// The `releaseYear` field (`int`).
         pub(crate) fn release_year(
             self,
-        ) -> Option<<i32 as __model::Field<__model::Standard>>::Value<'a>> {
-            <i32 as __model::Field<__model::Standard>>::get(&self.view.fields().2, self.ordinal)
+        ) -> ::core::option::Option<<i32 as __model::Field<__model::Standard>>::Value<'a>> {
+            <i32 as __model::Field<__model::Standard>>::get(
+                &self.view.fields().2,
+                self.view.record(self.ordinal)?,
+            )
         }
 
         /// The `actors` field (a reference to `SetOfActor`), as the set's
         /// handle.
         pub(crate) fn actors(
             self,
-        ) -> Option<<HashSet<Actor> as __model::Field<__model::Standard>>::Value<'a>> {
+        ) -> ::core::option::Option<<HashSet<Actor> as __model::Field<__model::Standard>>::Value<'a>>
+        {
             <HashSet<Actor> as __model::Field<__model::Standard>>::get(
                 &self.view.fields().3,
-                self.ordinal,
+                self.view.record(self.ordinal)?,
             )
         }
 
         /// Reads the record, and the records it references, into an owned
         /// `Movie`.
-        pub(crate) fn read_owned(self) -> Result<Movie, __model::Error> {
+        pub(crate) fn read_owned(self) -> ::core::result::Result<Movie, __model::Error> {
             <Movie as __model::HollowType>::read_owned(self)
         }
     }
 
-    impl ::std::fmt::Debug for MovieRef<'_> {
-        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+    impl ::core::fmt::Debug for MovieRef<'_> {
+        fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
             f.debug_struct("MovieRef")
                 .field("ordinal", &self.ordinal)
                 .field("id", &self.id())

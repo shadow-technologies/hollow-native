@@ -207,8 +207,15 @@ scalars! {
 // `u8` is an inline `int` field, and its `Option` a reference to `Integer`,
 // as Go maps `uint8`; it is not a `HollowType`, so that `Vec<u8>` is
 // `bytes` and not a list of `Integer`.
-inline_scalar!(u8, FieldType::Int, i32, i32,
-    write |out, v| out.set_int(i32::from(v)), read |r| u8::try_from(r).map_err(|_| out_of_range(r)));
+inline_scalar!(
+    u8,
+    FieldType::Int,
+    i32,
+    i32,
+    write | out,
+    v | out.set_int(i32::from(v)),
+    read | r | u8::try_from(r).map_err(|_| out_of_range(r))
+);
 
 impl Field for Option<u8> {
     type View = RefView<BoxedView<i32>>;
@@ -234,8 +241,7 @@ impl Field for Option<u8> {
 
     #[inline]
     fn get<'a>(view: &'a RefView<BoxedView<i32>>, record: ObjectRecord<'a>) -> Option<i32> {
-        let (target, referenced) = view.follow(record)?;
-        target.get(referenced)
+        view.get::<i32>(record)
     }
 
     fn read_owned(value: Option<i32>) -> Result<Option<u8>, Error> {
@@ -338,9 +344,11 @@ impl Field for String {
     }
 
     #[inline]
-    fn get<'a>(view: &'a RefView<BoxedView<str>>, record: ObjectRecord<'a>) -> Option<HollowStr<'a>> {
-        let (target, referenced) = view.follow(record)?;
-        target.get(referenced)
+    fn get<'a>(
+        view: &'a RefView<BoxedView<str>>,
+        record: ObjectRecord<'a>,
+    ) -> Option<HollowStr<'a>> {
+        view.get::<String>(record)
     }
 
     fn read_owned(value: Option<HollowStr<'_>>) -> Result<String, Error> {
@@ -485,8 +493,7 @@ impl KeyField for Vec<u8> {
 /// The milliseconds since the epoch of `time`, or why a `Date` cannot hold
 /// it.
 fn millis_of(time: SystemTime) -> Result<i64, &'static str> {
-    const SUB_MILLIS: &str =
-        "a SystemTime with a part below the millisecond does not fit a Date, which holds milliseconds";
+    const SUB_MILLIS: &str = "a SystemTime with a part below the millisecond does not fit a Date, which holds milliseconds";
     const RANGE: &str = "a SystemTime beyond i64 milliseconds from the epoch does not fit a Date";
     let (duration, before) = match time.duration_since(SystemTime::UNIX_EPOCH) {
         Ok(after) => (after, false),
@@ -572,8 +579,7 @@ impl Field for SystemTime {
 
     #[inline]
     fn get<'a>(view: &'a RefView<BoxedView<i64>>, record: ObjectRecord<'a>) -> Option<SystemTime> {
-        let (target, referenced) = view.follow(record)?;
-        <SystemTime as HollowType>::get(target, referenced)
+        view.get::<SystemTime>(record)
     }
 
     fn read_owned(value: Option<SystemTime>) -> Result<SystemTime, Error> {
@@ -615,8 +621,7 @@ impl<T: HollowType> Field for Option<T> {
 
     #[inline]
     fn get<'a>(view: &'a RefView<T::TypeView>, record: ObjectRecord<'a>) -> Option<T::Value<'a>> {
-        let (target, referenced) = view.follow(record)?;
-        T::get(target, referenced)
+        view.get::<T>(record)
     }
 
     fn read_owned(value: Option<T::Value<'_>>) -> Result<Option<T>, Error> {
@@ -725,8 +730,7 @@ macro_rules! referenced_collection {
 
             #[inline]
             fn get<'a>(view: &'a Self::View, record: ObjectRecord<'a>) -> Option<Self::Value<'a>> {
-                let (target, referenced) = view.follow(record)?;
-                <$ty as HollowType>::get(target, referenced)
+                view.get::<$ty>(record)
             }
 
             fn read_owned(value: Option<Self::Value<'_>>) -> Result<$ty, Error> {

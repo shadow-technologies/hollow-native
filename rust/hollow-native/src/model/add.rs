@@ -65,7 +65,12 @@ impl<'c, 'a> AddContext<'c, 'a> {
 
     /// Adds `value` as a record of the type at `node`, part `part` of the
     /// collection being added.
-    fn add_part<T: HollowType>(&mut self, node: usize, part: &str, value: &T) -> Result<Ordinal, Error> {
+    fn add_part<T: HollowType>(
+        &mut self,
+        node: usize,
+        part: &str,
+        value: &T,
+    ) -> Result<Ordinal, Error> {
         let plan = self.plan;
         value
             .add(&mut AddContext::new(self.writer, plan, node))
@@ -430,8 +435,8 @@ impl<'a> FieldWriter<'_, 'a> {
         self.writer.mapped_nest(self.level);
         let added = add(&mut AddContext::new(self.writer, self.plan, target));
         self.writer.mapped_unnest(self.level);
-        let ordinal =
-            added.map_err(|err| renamed(err, self.plan, target, self.ty.name(), &self.field.name))?;
+        let ordinal = added
+            .map_err(|err| renamed(err, self.plan, target, self.ty.name(), &self.field.name))?;
         self.writer
             .mapped_ref(self.ty, self.level, self.position, ordinal);
         Ok(())

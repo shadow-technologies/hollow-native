@@ -375,8 +375,8 @@ pub use bind::{
     BindContext, BoxedView, FieldBind, InlineView, ListView, MapView, ObjectBind, ObjectView,
     RefView, SetView,
 };
-pub(crate) use describe::{Described, Shape};
 pub use describe::{Describe, FieldDescribe, FieldOptions, ObjectDescribe, ObjectOptions};
+pub(crate) use describe::{Described, Shape};
 pub use error::Error;
 pub use handles::{EnumRef, ListRef, MapRef, SetRef};
 pub use index::{HashIndex, PrimaryKeyIndex, UniqueIndex};
