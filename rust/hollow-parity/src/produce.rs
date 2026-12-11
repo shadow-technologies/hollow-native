@@ -9,10 +9,9 @@
 //! as the Java and Go drivers configure theirs: a filesystem publisher (and
 //! announcer) into `DIR`, the scenario's versions from a version minter, a
 //! snapshot for every state (`withNumStatesBetweenSnapshots(0)`), the
-//! integrity check (off when `HOLLOW_NO_INTEGRITY` is set, as for the Go
-//! driver), and the scenario's shard settings. `--restore-version` restores
-//! through [`Producer::restore`] from `DIR`, as an application restores
-//! from its blob store. Adding a scenario's records is the business of
+//! integrity check, and the scenario's shard settings.
+//! `--restore-version` restores through [`Producer::restore`] from `DIR`,
+//! as an application restores from its blob store. Adding a scenario's records is the business of
 //! [`crate::ingest`]; `--incremental true` is [`crate::incremental`]'s.
 
 use std::error::Error;
@@ -137,7 +136,7 @@ pub(crate) fn producer_builder(
         .announcer(FilesystemAnnouncer::new(out))
         .blob_stager(FilesystemBlobStager::new(staging))
         .num_states_between_snapshots(0)
-        .integrity_check(std::env::var_os("HOLLOW_NO_INTEGRITY").is_none())
+        .integrity_check(true)
         .version_minter(minter);
     if let Some(target) = scenario.target_max_type_shard_size {
         builder = builder.target_max_type_shard_size(target);
