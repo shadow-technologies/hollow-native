@@ -172,6 +172,7 @@
 //! finder (deprecated in Java).
 
 mod blob;
+mod compact;
 mod error;
 mod flat;
 mod hash_key;

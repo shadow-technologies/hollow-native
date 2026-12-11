@@ -170,6 +170,7 @@ pub use collection::{
 };
 pub use error::Error;
 pub use filter::TypeFilter;
+pub(crate) use collection::CollShard;
 pub(crate) use hash_key::bind_hash_keys;
 pub(crate) use key::Converted;
 pub use key::{Key, KeyValue};

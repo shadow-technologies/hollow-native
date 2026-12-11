@@ -15,6 +15,7 @@ use super::blob::{self, BlobKind, TypeJob};
 use super::hash_key::KeyHasher;
 use super::plan::{Plan, TypeKind, shards_for};
 use super::types::{TypeInfo, TypeState, TypeTable};
+use super::compact;
 use super::flat::{self, FlatRecord};
 use super::mutations::{Change, ChangeKind, KeyEncoder};
 use super::ordinal_map::Full;
@@ -149,7 +150,7 @@ fn mint_tag(previous: i64) -> i64 {
 
 impl StateInner {
     /// The number of registered types.
-    fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize {
         lock(&self.registry).len()
     }
 
@@ -987,9 +988,8 @@ impl WriteState {
     /// Whether a type of the previous state is a compaction candidate a
     /// cycle can make progress on (Java's `HollowCompactor.needsCompaction`);
     /// `prior` is the previous state's read state.
-    #[allow(unused_variables, reason = "implemented with compaction")]
     pub fn needs_compaction(&self, prior: &ReadState, config: &CompactionConfig) -> bool {
-        todo!()
+        !compact::plan(&self.inner, prior, config).is_empty()
     }
 
     /// Populates this cycle with the previous state compacted (Java's
@@ -1007,9 +1007,11 @@ impl WriteState {
     ///
     /// [`Error::PriorState`] when `prior` does not hold the previous state
     /// or records were added in this cycle, [`Error::CycleWritten`].
-    #[allow(unused_variables, reason = "implemented with compaction")]
     pub fn compact(&mut self, prior: &ReadState, config: &CompactionConfig) -> Result<bool, Error> {
-        todo!()
+        if self.inner.closed {
+            return Err(Error::CycleWritten);
+        }
+        compact::compact(&mut self.inner, prior, config)
     }
 }
 
