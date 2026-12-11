@@ -117,14 +117,16 @@ const MAX_DELTA_LOAD: f64 = 0.85;
 /// of the records indexed (Java's `shouldPerformDeltaUpdate`).
 const MAX_DELTA_REMOVED: f64 = 0.1;
 /// The most records an incremental update removes and adds together, as a
-/// fraction of the records indexed: beyond it, a rebuild costs less. A
-/// rebuild reads every key once, in ordinal order; an update reads, per
-/// record removed or added, its key and, at random, the keys of the records
-/// after it that a removal may move back. On the performance dataset
-/// (40,000 `Title` records keyed by `id`, 3,200 removed and 3,200 added per
-/// delta), an update took 200 ns per record changed and a rebuild 22 ns per
-/// record: they break even near a tenth of the records changed.
-const MAX_DELTA_CHANGED: f64 = 0.1;
+/// fraction of the records indexed: beyond it, a rebuild costs less.
+///
+/// A rebuild reads every key once, in ordinal order. An update reads, at
+/// random, the key of each record removed or added and of the records after
+/// a removed one that may move back: on the performance dataset (40,000
+/// `Title` records keyed by `id`, 3,200 removed and 3,200 added per delta)
+/// 15,000 keys, 2.3 per record changed, at twice a rebuild's cost per key
+/// (0.7 ms against 0.9 ms for a rebuild). They break even near a fifth of
+/// the records changed.
+const MAX_DELTA_CHANGED: f64 = 0.2;
 /// The most fingerprint bits a bucket holds.
 const MAX_FP_BITS: u32 = 4;
 
@@ -368,9 +370,9 @@ impl UniqueKeyIndex {
     /// - Otherwise it is built from scratch over `next`: after a snapshot,
     ///   and when an update is not worthwhile or not possible: more than a
     ///   tenth of the records were removed (Java's rule), or more than a
-    ///   tenth removed and added together, or the update would read more
-    ///   keys than a rebuild (long runs of duplicate keys), all of which
-    ///   make a rebuild cheaper; the table would be fuller than 85% or
+    ///   fifth removed and added together, or the update would read more
+    ///   than half as many keys as a rebuild (long runs of duplicate keys),
+    ///   all of which make a rebuild cheaper; the table would be fuller than 85% or
     ///   emptier than 30%, or larger than a table built for its records may
     ///   be; the ordinals need another number of bits; or the key reads
     ///   other fields in `next`. A key that reads through
@@ -631,13 +633,18 @@ impl Table {
             return Err(Rebuild::Costly);
         }
         let mut slots = self.slots.copy_mut();
-        // An update may read no more keys than a rebuild: long runs of
-        // duplicate keys make each removal move, and each insertion pass,
-        // many records (Title.name on the performance dataset, 30,000 of
-        // whose 40,000 records share 84 names, took 500 ms to update and 50
-        // ms to rebuild before this bound).
+        // An update reads keys at twice a rebuild's cost: past half as
+        // many as a rebuild reads, it gives up. Long runs of duplicate keys
+        // make each removal move, and each insertion pass, many records:
+        // Title.name on the performance dataset, 30,000 of whose 40,000
+        // records share 84 names, reads 7 million keys in 500 ms to update,
+        // against 50 ms to rebuild.
         let mut reads = Reads {
-            left: if cost::ignored() { usize::MAX } else { count },
+            left: if cost::ignored() {
+                usize::MAX
+            } else {
+                count / 2
+            },
         };
         // Removals first, read in this table's state, which holds every
         // record the table does; then the additions, read in the new one,

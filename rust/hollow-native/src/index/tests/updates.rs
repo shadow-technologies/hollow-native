@@ -590,11 +590,11 @@ fn a_hash_index_keeps_its_tables_when_only_a_hash_key_type_changed() {
 /// findable, the lowest ordinal first, and duplicates exactly counted.
 #[test]
 fn removing_a_duplicate_keeps_the_others() {
-    // Every movie has one of forty ids: runs of duplicates, short enough
+    // Every movie has one of a hundred ids: runs of duplicates, short enough
     // for an update to cost less than a rebuild.
     let mut catalog = Catalog::new(7, 200);
     for m in &mut catalog.movies {
-        m.id %= 40;
+        m.id %= 100;
     }
     let mut state = WriteState::new();
     for s in crate::schema::parse_all(MODEL).unwrap() {
@@ -609,7 +609,7 @@ fn removing_a_duplicate_keeps_the_others() {
     let mut incremental = 0;
     for step in 0..6 {
         // Remove a few movies, the lowest ordinals of their key included.
-        for _ in 0..8 {
+        for _ in 0..4 {
             let i = catalog.rng.index(catalog.movies.len());
             catalog.movies.remove(i);
         }
@@ -622,7 +622,7 @@ fn removing_a_duplicate_keeps_the_others() {
         incremental += usize::from(how == Update::Incremental);
         let fresh = UniqueKeyIndex::new(&read, "Movie", ["id"]).unwrap();
         assert_same(&updated, &fresh, &index, &format!("step {step}"));
-        for id in 0..40i64 {
+        for id in 0..100i64 {
             assert_eq!(updated.find(id), fresh.find(id), "step {step}, id {id}");
         }
         index = updated;

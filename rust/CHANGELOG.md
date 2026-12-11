@@ -135,9 +135,9 @@ The Rust implementation is under construction and has not been released.
   (`ReadState::changes_since`, across one delta or several, reverse deltas
   included), as Java's delta update of a listening index does, and
   rebuilds after a snapshot or when that is not worthwhile or not sound:
-  more than a tenth of the records removed, or removed and added
-  together, or more keys to read than a rebuild reads (a rebuild is then
-  cheaper), the table outside a load of 0.3 to 0.85 or larger than a fresh
+  more than a tenth of the records removed, more than a fifth removed and
+  added together, or more than half as many keys to read as a rebuild reads
+  (a rebuild is then cheaper), the table outside a load of 0.3 to 0.85 or larger than a fresh
   table may be, the ordinals needing
   another width, or a record that a key reaches through a reference
   replaced by another at its ordinal. The result answers every lookup, the

@@ -191,8 +191,8 @@ pub(crate) enum Rebuild {
     Load,
     /// The table would be larger than one built from scratch may be.
     Memory,
-    /// The update would cost more than a rebuild: more than a tenth of the
-    /// records removed and added together, or more key reads than a
+    /// The update would cost more than a rebuild: more than a fifth of the
+    /// records removed and added together, or more key reads than half a
     /// rebuild's (long runs of duplicate keys).
     Costly,
     /// The records a hash index reads changed: it is not updated
