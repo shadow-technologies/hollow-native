@@ -191,6 +191,12 @@ impl<T> fmt::Debug for Attachment<T> {
 /// particular order. Neither may call back into the consumer's refresh or
 /// attach methods (they panic).
 ///
+/// An error is the value's result for that version (see
+/// [`Attach::Error`]); a panic is not: it propagates out of the refresh
+/// call, as a [`RefreshListener`](super::RefreshListener)'s does. The
+/// version is not published, the refresh lock is released as the panic
+/// unwinds, and the consumer stays on the bundle it had.
+///
 /// Any `Fn(&ReadState) -> Result<T, E>` closure implements it, building
 /// from scratch every time. Implement it on a type of your own to update
 /// incrementally; the typed views a derive macro generates do, reusing the
@@ -201,7 +207,9 @@ impl<T> fmt::Debug for Attachment<T> {
 /// use std::sync::Arc;
 ///
 /// use hollow_native::consumer::Attach;
-/// use hollow_native::read::{self, Column, ObjectState, ReadState};
+/// use hollow_native::read::{Column, ObjectState, ReadState};
+///
+/// type Error = Box<dyn std::error::Error + Send + Sync>;
 ///
 /// /// The columns of `Movie` that requests read.
 /// struct MovieView {
@@ -213,16 +221,14 @@ impl<T> fmt::Debug for Attachment<T> {
 ///
 /// impl Attach for Movies {
 ///     type Value = MovieView;
-///     type Error = read::Error;
+///     type Error = Error;
 ///
-///     fn build(&self, state: &ReadState) -> Result<MovieView, read::Error> {
-///         let movies = state.object_type("Movie").ok_or(
-///             read::Error::NoSuchField { type_name: "Movie".into(), field: "title".into() },
-///         )?;
+///     fn build(&self, state: &ReadState) -> Result<MovieView, Error> {
+///         let movies = state.object_type("Movie").ok_or("the state has no type Movie")?;
 ///         Ok(MovieView { movies: Arc::clone(movies), title: Column::new(movies, "title")? })
 ///     }
 ///
-///     fn update(&self, previous: &MovieView, _: &ReadState, state: &ReadState) -> Result<MovieView, read::Error> {
+///     fn update(&self, previous: &MovieView, _: &ReadState, state: &ReadState) -> Result<MovieView, Error> {
 ///         match state.object_type("Movie") {
 ///             // Movie did not change: keep the columns.
 ///             Some(movies) if Arc::ptr_eq(movies, &previous.movies) => Ok(MovieView {

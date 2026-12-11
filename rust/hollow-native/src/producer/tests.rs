@@ -11,10 +11,10 @@ use std::sync::{Arc, Mutex};
 
 use super::validation::{self, Outcome, ValidationStatus};
 use super::*;
-use crate::blob::{CompressWriter, Compressor};
+use crate::blob::{CompressWriter, Compressor, header_tags};
 use crate::consumer::Consumer;
 use crate::read::{KeyValue, ReadState};
-use crate::schema::{self, Schema};
+use crate::schema::{self, Field, FieldType, ObjectSchema, Schema};
 use crate::test_util::Rng;
 use crate::write::{CompactionConfig, ObjectType, Writer};
 
@@ -881,4 +881,185 @@ fn compaction_with_a_budget_converges_over_cycles() {
             t.name()
         );
     }
+}
+
+/// A listener that panics once, at the event it is armed with.
+#[derive(Default)]
+struct PanicsAt(Mutex<Option<&'static str>>);
+
+impl PanicsAt {
+    fn event(&self, name: &'static str) {
+        let mut armed = self.0.lock().unwrap();
+        if *armed == Some(name) {
+            *armed = None;
+            drop(armed);
+            panic!("listener panics at {name}");
+        }
+    }
+}
+
+impl Listener for PanicsAt {
+    fn blob_published(&self, _: &BlobStatus<'_>) {
+        self.event("blob_published");
+    }
+    fn publish_completed(&self, _: &Status<'_>) {
+        self.event("publish_completed");
+    }
+    fn integrity_check_completed(&self, _: &Status<'_>, _: Option<&ProducedState<'_>>) {
+        self.event("integrity_check_completed");
+    }
+    fn validation_completed(&self, _: &ValidationStatus, _: i64, _: std::time::Duration) {
+        self.event("validation_completed");
+    }
+    fn announcement_started(&self, _: i64) {
+        self.event("announcement_started");
+    }
+    fn announcement_completed(&self, _: &Status<'_>, _: Option<&ProducedState<'_>>) {
+        self.event("announcement_completed");
+    }
+    fn cycle_completed(&self, _: &Status<'_>, _: Option<&ProducedState<'_>>) {
+        self.event("cycle_completed");
+    }
+}
+
+/// A listener that panics propagates the panic, and the producer stays
+/// consistent with what it published and announced: before the
+/// announcement, the cycle's blobs are withdrawn and the producer stays on
+/// its last version; after it, the producer is on the announced version
+/// (it stayed one behind its consumers, and published `delta-1-3` after
+/// announcing 2).
+#[test]
+fn a_panicking_listener_leaves_the_producer_consistent() {
+    let before_announcement = [
+        "blob_published",
+        "publish_completed",
+        "integrity_check_completed",
+        "validation_completed",
+        "announcement_started",
+    ];
+    let after_announcement = ["announcement_completed", "cycle_completed"];
+    for event in before_announcement.into_iter().chain(after_announcement) {
+        let store = InMemoryPublisher::new();
+        let panics = Arc::new(PanicsAt::default());
+        let announced = Arc::new(Announced::default());
+        let mut p = producer(&store)
+            .listener(panics.clone())
+            .announcer(announced.clone())
+            .validator(validation::from_fn("ok", |_| Ok::<(), String>(())))
+            .build()
+            .unwrap();
+        p.initialize_data_model(&schemas()).unwrap();
+        run(&mut p, &[(1, "a", 10, "x")]).unwrap();
+        let published = names(&store);
+        *panics.0.lock().unwrap() = Some(event);
+        let v2 = [(1, "a", 10, "x"), (2, "b", 11, "y")];
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&mut p, &v2)));
+        assert!(result.is_err(), "{event}: the panic propagates");
+        let announced_2 = after_announcement.contains(&event);
+        if announced_2 {
+            assert_eq!(*announced.0.lock().unwrap(), [1, 2], "{event}");
+            assert_eq!(p.version(), Some(2), "{event}");
+            assert_eq!(movies(p.read_state().unwrap()).len(), 2, "{event}");
+        } else {
+            assert_eq!(*announced.0.lock().unwrap(), [1], "{event}");
+            assert_eq!(names(&store), published, "{event}: withdrawn");
+            assert_eq!(p.version(), Some(1), "{event}");
+        }
+        // The next cycle continues from what consumers were told.
+        let v3 = [(1, "a", 10, "x"), (2, "b", 11, "y"), (3, "c", 12, "z")];
+        assert_eq!(run(&mut p, &v3).unwrap(), Some(3), "{event}");
+        let from = if announced_2 { 2 } else { 1 };
+        assert!(
+            names(&store).contains(&format!("delta-{from}-3")),
+            "{event}: {:?}",
+            names(&store)
+        );
+        let consumer = Consumer::builder(store.clone()).build();
+        consumer.refresh_to(from).unwrap();
+        let bundle = consumer.refresh_to(3).unwrap();
+        assert_eq!(movies(bundle.state()).len(), 3, "{event}");
+        assert_eq!(movies(bundle.state()), movies(p.read_state().unwrap()));
+    }
+}
+
+/// A cycle starts from a clean slate: records added through
+/// `write_state()` outside a cycle (here before the first cycle, after a
+/// cycle that changed nothing, and after a failed one) are discarded when
+/// the next cycle starts, as `run_cycle` says ("a record not added again is
+/// removed"). They used to show up in the next version.
+#[test]
+fn records_added_between_cycles_are_discarded() {
+    let store = InMemoryPublisher::new();
+    let mut p = producer(&store).build().unwrap();
+    p.initialize_data_model(&schemas()).unwrap();
+    let movie = p.write_state().object_type("Movie").unwrap();
+    let actor = p.write_state().object_type("Actor").unwrap();
+    let stray = |p: &Producer, id: i64| {
+        let mut w = p.write_state().writer();
+        add_movie(&mut w, &movie, &actor, (id, "stray"), (id, "stray")).unwrap();
+    };
+    stray(&p, 90);
+    run(&mut p, &[(1, "a", 10, "x")]).unwrap();
+    assert_eq!(
+        movies(p.read_state().unwrap()),
+        [(1, "a".to_owned(), "x".to_owned())]
+    );
+    // After a cycle that changed nothing.
+    assert_eq!(run(&mut p, &[(1, "a", 10, "x")]).unwrap(), Some(1));
+    stray(&p, 91);
+    assert_eq!(run(&mut p, &[(1, "a", 10, "x")]).unwrap(), Some(1));
+    // After a failed cycle.
+    let err = p.run_cycle(|_| Err::<(), String>("source down".into()));
+    assert!(err.is_err());
+    stray(&p, 92);
+    run(&mut p, &[(1, "a", 10, "x"), (2, "b", 11, "y")]).unwrap();
+    assert_eq!(
+        movies(p.read_state().unwrap()),
+        [
+            (1, "a".to_owned(), "x".to_owned()),
+            (2, "b".to_owned(), "y".to_owned())
+        ]
+    );
+    // After a published cycle the state refuses records until the next.
+    let mut w = p.write_state().writer();
+    assert!(matches!(
+        add_movie(&mut w, &movie, &actor, (93, "s"), (93, "s")),
+        Err(crate::write::Error::CycleWritten)
+    ));
+}
+
+/// The schema hash orders type names as Java's `TreeMap<String, _>` does,
+/// by UTF-16 code units: U+10000 (the surrogates D800 DC00) before
+/// U+E000, where `str`'s order (by UTF-8 bytes, or code points) puts it
+/// after. The producer wrote a hash neither Java nor the consumer
+/// computes for such names.
+#[test]
+fn the_schema_hash_orders_names_as_java() {
+    let low = ObjectSchema::new("T\u{E000}", vec![Field::new("x", FieldType::Int)], &[]).unwrap();
+    let high =
+        ObjectSchema::new("T\u{10000}", vec![Field::new("y", FieldType::Long)], &[]).unwrap();
+    let java_order = format!("{high}{low}");
+    let str_order = format!("{low}{high}");
+    let expected = crate::encoding::hash::hash_string(&java_order);
+    assert_ne!(expected, crate::encoding::hash::hash_string(&str_order));
+
+    let store = InMemoryPublisher::new();
+    let mut p = producer(&store).build().unwrap();
+    p.initialize_data_model(&[low.clone().into(), high.into()])
+        .unwrap();
+    let t = p.write_state().object_type(low.name()).unwrap();
+    p.run_cycle(|c| {
+        c.writer().object(&t).set_int(0, 1).add()?;
+        Ok::<(), crate::write::Error>(())
+    })
+    .unwrap();
+    let state = p.read_state().unwrap();
+    assert_eq!(
+        state.header_tags().get(header_tags::SCHEMA_HASH),
+        Some(&expected.to_string())
+    );
+    assert_eq!(
+        crate::schema::schema_hash(state.types().iter().map(|t| t.schema())),
+        expected
+    );
 }

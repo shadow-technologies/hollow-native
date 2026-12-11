@@ -87,6 +87,7 @@ use crate::encoding::mutf8;
 
 mod binary;
 mod evolution;
+pub(crate) mod path;
 mod text;
 
 #[cfg(test)]
@@ -258,6 +259,34 @@ impl Schema {
             Schema::Map(_) => SchemaKind::Map,
         }
     }
+
+    /// The names of the types the type refers to, in field order (a map's
+    /// key type, then its value type), repeated as often as they appear.
+    pub(crate) fn referenced_types(&self) -> impl Iterator<Item = &str> {
+        let (fields, others): (&[Field], [Option<&str>; 2]) = match self {
+            Schema::Object(o) => (o.fields(), [None, None]),
+            Schema::List(l) => (&[], [Some(l.element_type()), None]),
+            Schema::Set(s) => (&[], [Some(s.element_type()), None]),
+            Schema::Map(m) => (&[], [Some(m.key_type()), Some(m.value_type())]),
+        };
+        fields
+            .iter()
+            .filter_map(|f| f.field_type().referenced_type())
+            .chain(others.into_iter().flatten())
+    }
+}
+
+/// Java's `HollowSchemaHash`: Hollow's string hash of the schemas' text
+/// (their `Display`, Java's `toString`), concatenated in name order. The
+/// order is Java's `TreeMap<String, _>`'s, by UTF-16 code units, which
+/// differs from `str`'s for names mixing characters U+E000 to U+FFFF with
+/// characters above U+FFFF. The producer writes it in the header tag
+/// `hollow.schema.hash`; a consumer compares it to detect a schema change.
+pub(crate) fn schema_hash<'s>(schemas: impl IntoIterator<Item = &'s Schema>) -> i32 {
+    let mut sorted: Vec<&Schema> = schemas.into_iter().collect();
+    sorted.sort_by(|a, b| a.name().encode_utf16().cmp(b.name().encode_utf16()));
+    let text: String = sorted.iter().map(|s| s.to_string()).collect();
+    crate::encoding::hash::hash_string(&text)
 }
 
 impl From<ObjectSchema> for Schema {

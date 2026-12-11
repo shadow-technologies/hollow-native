@@ -177,6 +177,12 @@ fn a_change_of_an_unregistered_type_is_refused() {
             .add_or_modify(&movie(1, "The Matrix", 1999, &[]))
     });
     let error = result.expect_err("Movie is not registered");
-    let text = error.to_string();
+    // Each error of the chain says its own part: the cause is a source.
+    let mut text = error.to_string();
+    let mut cause = std::error::Error::source(&error);
+    while let Some(err) = cause {
+        text = format!("{text}: {err}");
+        cause = err.source();
+    }
     assert!(text.contains("Movie"), "the error names the type: {text}");
 }

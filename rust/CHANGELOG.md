@@ -10,7 +10,7 @@ the API; a patch release never does. The release policy is in
 
 ## [Unreleased]
 
-The Rust implementation is under construction and has not been released.
+The Rust implementation has not been released yet.
 
 ### Added
 
@@ -202,7 +202,7 @@ The Rust implementation is under construction and has not been released.
 - `write`: the write state works (Java's `HollowWriteStateEngine` and
   `HollowBlobWriter`). `WriteState` registers types (`add_type`,
   `add_type_with_shards`), takes records from any number of threads through
-  per-thread `Writer`s (`object` with `ObjectRecord`'s setters, `add_list`,
+  per-thread `Writer`s (`object` with `RecordBuilder`'s setters, `add_list`,
   `add_set`, `add_map`), carries records over (`add_all_objects_from_previous_cycle`,
   `add_ordinal_from_previous_cycle`, `remove_ordinal_from_this_cycle`),
   writes snapshots, deltas, reverse deltas and header blobs that Java reads,
@@ -220,7 +220,7 @@ The Rust implementation is under construction and has not been released.
   `HollowSetWriteRecord` does (the draft said once). New
   `Error::InvalidHashKey`, which a write returns for a set or map whose hash
   key names a field path that does not lead to a value, as Java fails it.
-  `ObjectRecord::set_ref` refuses an ordinal above 2^29 - 1 with
+  `RecordBuilder::set_ref` refuses an ordinal above 2^29 - 1 with
   `Error::OrdinalOutOfRange`.
 - `index`: `UniqueKeyIndex::updated` updates a copy of its table with the
   records removed and added since the index's state
@@ -245,3 +245,89 @@ The Rust implementation is under construction and has not been released.
   load stays forced. The documentation now says that attachments are built
   in parallel on scoped threads when there are several (not in
   registration order on the refreshing thread).
+
+- `write::ObjectRecord`, the builder of an object record, is now
+  `write::RecordBuilder`: `read::ObjectRecord`, a view of a stored record,
+  had the same name with the opposite role.
+- `consumer::Blob` is gone: `blob::Blob` is the one path to the type.
+- `Mutations::counts` returns a `MutationCounts` with named fields
+  (`deleted`, `added_or_modified`) instead of a pair.
+- `index::HashIndex::new(state, type, match_paths)` indexes the matching
+  records themselves, and `HashIndex::with_select(state, type, select_path,
+  match_paths)` selects through a path: `new` took a select path that was
+  `""` for "the matched record itself".
+- `consumer::BundleReader` (`Consumer::reader`): a per-thread reader of
+  the current bundle whose `current` reads one shared counter and takes the
+  lock only after a new bundle was published, for hot paths on many
+  threads, where `Consumer::current`'s lock and reference count contend.
+
+### Fixed
+
+Defects found by an independent review of the library:
+
+- Key paths (set and map hash keys, primary and unique keys, `Mutations`)
+  are resolved by one iterative, budgeted resolver on the read and write
+  sides: a hash key that expands forever (a type that refers to itself, or
+  two single-field primary keys naming each other) is
+  `write::Error::InvalidHashKey` (it looped allocating without bound, or
+  overflowed the stack), and a snapshot declaring a chain of 100,000
+  single-field primary keys loads (it overflowed the stack).
+- Nothing recurses once per type of a blob's data model: the type filter's
+  recursive rules and the write side's dependency order walk with
+  worklists (a header with a chain of 100,000 types aborted the process).
+- A type's max ordinal is limited, as Java's: above 2^29 - 1 (2^31 - 1 for
+  a blob whose header tag `hollow.partitioned.ordinal.map` is `true`) a
+  snapshot or delta is refused with the new `DecodeError::MaxOrdinalLimit`;
+  `ReadOptions::max_ordinal` lowers or raises the limit for the snapshot
+  and every state derived from it. The documentation of `ReadState`,
+  `read_snapshot` and `apply_delta` says what bounds a state's memory (its
+  max ordinals times its record widths, which a producer chooses). A
+  sparse delta costs what its data holds: a 103-byte delta adding ordinal
+  2^29 - 1 to an empty type took 6.6 s and 1.2 GB, now 0.3 ms and 3 MB.
+  Memory the allocator refuses for the next state's populated ordinals is
+  a `DecodeError` instead of an abort.
+- Decoding errors in a type's data name the type and shard
+  (`DecodeError::InType`; `DecodeError::root` is what was wrong).
+- `Producer`: a listener that panics leaves the producer consistent with
+  what it published and announced. The producer moves to the announced
+  version and closes its cycle before `announcement_completed`, and
+  updates its metrics before `cycle_completed` (it stayed one version
+  behind its consumers and published `delta-1-3` after announcing 2); a
+  panic between the first published blob and the announcement withdraws
+  what the cycle published. `Listener` documents each event's case.
+- `Producer`: records added through `write_state()` outside a cycle are
+  discarded when the next cycle starts; they leaked into the next version.
+- `Producer`: the schema hash (header tag `hollow.schema.hash`) orders type
+  names by UTF-16 code units, as Java's `HollowSchemaHash` and the
+  consumer do; for names mixing U+E000 to U+FFFF with characters above
+  U+FFFF the producer wrote a hash neither computes.
+- Every error prints its cause once: an error's `Display` describes its own
+  layer when `source()` returns the cause, and a transparent wrapper
+  (`read::Error::Decode`, `producer::Error::Write` and `Validation`,
+  `write::Error::Mapping`) delegates both. To print a whole chain, walk
+  `source()`.
+- `WriteState::restore_from` (and so `Producer::restore`) refuses a state
+  holding a record at an ordinal above 2^29 - 1 (Java's partitioned ordinal
+  map produces them) with `Error::PriorState`: the write state allocated
+  gigabytes for it, and a record added again at such an ordinal vanished
+  from the next version.
+- Durability: `blob::write_announcement` writes a temporary file of a
+  unique name and syncs it before renaming it (two announcers raced on one
+  fixed name, and a crash could leave an empty announcement), then syncs
+  the directory; `FilesystemPublisher` syncs a hard-linked blob and the
+  directory; `FilesystemRetriever`'s cache syncs a blob saved from its
+  fallback before giving it the blob's name, so a file under a blob's
+  name is always complete.
+- `Follower`: a failing announcement watcher (a corrupt announcement file)
+  is reported at every check through the new
+  `RefreshListener::watch_failed` and `Metrics::failed_watches` (as is a
+  failing watcher in `Consumer::refresh`); the follower dropped the error
+  and stopped updating without telling anyone. A panic in a refresh is
+  counted in the new `Metrics::follower_panics` and the follower keeps
+  following, as its documentation now says.
+- Costs bounded by the input: applying a delta maps its fields to the
+  state's in linear time (it compared every pair, 5 x 10^8 comparisons for
+  a 32,767-field schema); `Consumer` reads a blob's stream at most 64 KiB
+  past its data (it drained every stream to its end, so a stream that did
+  not end hung the refresh); a record whose encoding passes 4 GiB is the
+  new `write::Error::RecordTooLarge` (its spans were truncated).

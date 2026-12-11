@@ -8,7 +8,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::flat::FlatRecord;
-use super::hash_key::{self, PathError};
+use super::hash_key;
 use super::mapped::WritePlan;
 use super::record::{self, Kind};
 use super::types::TypeInfo;
@@ -17,6 +17,18 @@ use crate::encoding::varint::NULL;
 use crate::model::HollowType;
 use crate::read::{Key, KeyValue};
 use crate::schema::Schema;
+use crate::schema::path::PathError;
+
+/// The number of keys a [`Mutations`] changes, by kind of change
+/// ([`Mutations::counts`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct MutationCounts {
+    /// Keys deleted.
+    pub deleted: usize,
+    /// Keys added or modified.
+    pub added_or_modified: usize,
+}
 
 /// The changes an incremental cycle makes to the previous state, keyed by
 /// type and primary key: the event map of Java's
@@ -140,15 +152,18 @@ impl Mutations {
         (changes.list, encoders)
     }
 
-    /// The number of keys deleted, and of keys added or modified.
-    pub fn counts(&self) -> (usize, usize) {
+    /// How many keys the mutations delete, and how many they add or modify.
+    pub fn counts(&self) -> MutationCounts {
         let changes = lock(&self.inner.changes);
         let deleted = changes
             .list
             .iter()
             .filter(|c| c.kind == ChangeKind::Delete)
             .count();
-        (deleted, changes.list.len() - deleted)
+        MutationCounts {
+            deleted,
+            added_or_modified: changes.list.len() - deleted,
+        }
     }
 
     /// The key encoder of `type_name`.
@@ -159,6 +174,7 @@ impl Mutations {
         let types = &self.inner.types;
         let enc = Arc::new(KeyEncoder::new(
             &|name: &str| types.get(name).map(|t| &t.schema),
+            types.len(),
             type_name,
         )?);
         lock(&self.inner.encoders).insert(type_name.to_owned(), enc.clone());
@@ -280,7 +296,7 @@ impl Mutations {
     /// time: `build` adds the record and the records it refers to through
     /// the writer it is given (with the type handles of
     /// [`WriteState::object_type`](super::WriteState::object_type) and the
-    /// like) and returns the ordinal [`ObjectRecord::add`](super::ObjectRecord::add)
+    /// like) and returns the ordinal [`RecordBuilder::add`](super::RecordBuilder::add)
     /// gave the record that is changed. The writer encodes into the
     /// mutation, not into the state.
     ///
@@ -373,6 +389,7 @@ impl KeyEncoder {
     /// into the referenced type's only field or single-field key).
     fn new<'s>(
         lookup: &impl Fn(&str) -> Option<&'s Schema>,
+        type_count: usize,
         type_name: &str,
     ) -> Result<KeyEncoder, Error> {
         let schema = lookup(type_name).ok_or_else(|| Error::UnknownType {
@@ -395,18 +412,19 @@ impl KeyEncoder {
         };
         let mut paths = Vec::with_capacity(key.len());
         for path in key {
-            let steps = hash_key::resolve(lookup, type_name, path).map_err(|err| {
-                let reason = match err {
-                    PathError::NotBindable => {
-                        format!("primary key {path} crosses a type that is not registered")
+            let steps =
+                hash_key::resolve_key(lookup, type_count, type_name, path).map_err(|err| {
+                    let reason = match err {
+                        PathError::NotBindable(_) => {
+                            format!("primary key {path} crosses a type that is not registered")
+                        }
+                        PathError::Invalid(why) => why,
+                    };
+                    Error::KeyMismatch {
+                        type_name: type_name.to_owned(),
+                        reason,
                     }
-                    PathError::Invalid(why) => why,
-                };
-                Error::KeyMismatch {
-                    type_name: type_name.to_owned(),
-                    reason,
-                }
-            })?;
+                })?;
             let steps = steps
                 .into_iter()
                 .map(|(name, field)| {
@@ -571,12 +589,12 @@ fn encode_value(out: &mut Vec<u8>, kind: Kind, value: KeyValue<'_>) -> Result<()
 }
 
 /// An `int` as a record stores it; `i32::MIN` is Hollow's null, as
-/// [`ObjectRecord::set_int`](super::ObjectRecord::set_int) stores it.
+/// [`RecordBuilder::set_int`](super::RecordBuilder::set_int) stores it.
 fn push_int(out: &mut Vec<u8>, v: i32) {
     if v == i32::MIN {
         out.push(NULL);
     } else {
-        record::push_var(out, u64::from(record::zigzag_int(v)));
+        record::push_var(out, u64::from(record::zigzag_encode_int(v)));
     }
 }
 
@@ -585,7 +603,7 @@ fn push_long(out: &mut Vec<u8>, v: i64) {
     if v == i64::MIN {
         out.push(NULL);
     } else {
-        record::push_var(out, record::zigzag_long(v));
+        record::push_var(out, record::zigzag_encode_long(v));
     }
 }
 

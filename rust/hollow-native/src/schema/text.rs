@@ -130,7 +130,7 @@ impl fmt::Display for ParseError {
             ParseErrorKind::Expected { expected, found } => {
                 write!(f, "expected {expected}, found {found}")
             }
-            ParseErrorKind::Invalid(err) => err.fmt(f),
+            ParseErrorKind::Invalid(_) => f.write_str("invalid schema"),
         }
     }
 }
@@ -659,7 +659,8 @@ mod tests {
             (
                 "\n\n  Movie { long id; int id; }",
                 (3, 3),
-                "object schema Movie has two fields named id",
+                // The schema's own error is the source.
+                "invalid schema: object schema Movie has two fields named id",
             ),
         ];
         for &(text, (line, column), message) in cases {
@@ -669,8 +670,9 @@ mod tests {
                 (line, column),
                 "{text:?}: {err}"
             );
+            let source = std::error::Error::source(&err).map(|e| format!(": {e}"));
             assert_eq!(
-                err.to_string(),
+                format!("{err}{}", source.unwrap_or_default()),
                 format!("line {line}, column {column}: {message}")
             );
         }

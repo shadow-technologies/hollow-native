@@ -530,3 +530,33 @@ fn hash_spreads_over_stripes_and_buckets() {
     );
     assert!(low.iter().all(|&n| (150..350).contains(&n)), "{low:?}");
 }
+
+/// Compaction moves a record to a lower ordinal (`relocate`), keeping the
+/// old slot's bytes, unindexed, for the reverse delta. A map split after
+/// that (by records added concurrently in the same cycle) must index what
+/// the map indexed: it re-put stripe 0's slots in slot order, so the old
+/// slot, stored first, was indexed again, and the record added again went
+/// back to its old ordinal, which the cycle had removed, beside its copy
+/// at the new one.
+#[test]
+fn a_split_after_a_relocation_keeps_the_moved_records() {
+    // Records at ordinals 0 to 39 but 3, a hole (as a restored state has).
+    let mut m = OrdinalMap::default();
+    let records: Vec<Vec<u8>> = (0..40).map(record).collect();
+    for (i, r) in records.iter().enumerate().filter(|&(i, _)| i != 3) {
+        m.put(i as u32, r);
+    }
+    m.finish_puts();
+    // Compaction moves the highest record into the hole.
+    m.relocate(&[(39, 3)]);
+    assert_eq!(m.get(&records[39]), Some(3));
+    assert!(!m.is_split());
+    m.split();
+    assert!(m.is_split());
+    assert_eq!(m.get(&records[39]), Some(3), "after the split");
+    for (i, r) in records.iter().enumerate().take(39).filter(|&(i, _)| i != 3) {
+        assert_eq!(m.get(r), Some(i as u32), "record {i}");
+    }
+    // Adding the moved record again finds it where it moved.
+    assert_eq!(assign(&m, &records[39]), (3, false));
+}

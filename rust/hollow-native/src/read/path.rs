@@ -17,7 +17,8 @@
 use std::sync::Arc;
 
 use super::{MapState, ObjectRecord, ObjectState, Ordinal, TypeState};
-use crate::schema::{Field, FieldType};
+use crate::schema::path::StepKind;
+use crate::schema::{self, Field, FieldType};
 
 /// The type state named `name` in `types`, sorted by name.
 pub(crate) fn find_type<'t>(types: &'t [TypeState], name: &str) -> Option<&'t TypeState> {
@@ -75,184 +76,37 @@ impl<'t> Segment<'t> {
     }
 }
 
-/// Why a path cannot be bound.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum PathError {
-    /// A type the path crosses is not in the state: filtered out, or absent
-    /// from the data model (Java's `NOT_BINDABLE`).
-    NotBindable(String),
-    /// The path does not name a field, steps into a value, or cannot be
-    /// expanded.
-    Invalid(String),
-}
+pub(crate) use crate::schema::path::{PathError, PathRules};
 
-impl PathError {
-    /// What is wrong, for an error message.
-    pub(crate) fn reason(&self) -> &str {
-        match self {
-            PathError::NotBindable(reason) | PathError::Invalid(reason) => reason,
-        }
-    }
-}
-
-/// How a path is bound.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct PathRules {
-    /// Expand a path that ends at a reference (keys); a trailing `!` on the
-    /// path turns it off.
-    pub(crate) auto_expand: bool,
-    /// Allow `element`, `key` and `value` segments (hash indexes).
-    pub(crate) traverse: bool,
-}
-
-impl PathRules {
-    /// The rules of unique keys and set and map hash keys.
-    pub(crate) const KEY: PathRules = PathRules {
-        auto_expand: true,
-        traverse: false,
-    };
-    /// The rules of hash index paths.
-    pub(crate) const HASH_INDEX: PathRules = PathRules {
-        auto_expand: false,
-        traverse: true,
-    };
-}
-
-/// Binds `path`, from the type `root`, to `types` (sorted by name). With
-/// [`PathRules::KEY`], a trailing `!` stops the expansion.
+/// Binds `path`, from the type `root`, to `types` (sorted by name), by the
+/// rules of [`crate::schema::path`]. With [`PathRules::KEY`], a trailing `!`
+/// stops the expansion.
 pub(crate) fn resolve<'t>(
     types: &'t [TypeState],
     root: &str,
     path: &str,
     rules: PathRules,
 ) -> Result<Vec<Segment<'t>>, PathError> {
-    let (path, auto_expand) = match path.strip_suffix('!') {
-        Some(path) if rules.auto_expand => (path, false),
-        _ => (path, rules.auto_expand),
-    };
-    let mut segments = Vec::new();
-    // Expansion steps into a new type each time; a data model has fewer
-    // types than this unless a type refers to itself, which would expand
-    // forever.
-    let mut budget = types.len() + 1;
-    resolve_into(
-        types,
-        root,
-        path,
-        auto_expand,
-        rules.traverse,
-        &mut segments,
-        &mut budget,
-    )?;
-    Ok(segments)
-}
-
-fn resolve_into<'t>(
-    types: &'t [TypeState],
-    root: &str,
-    path: &str,
-    auto_expand: bool,
-    traverse: bool,
-    segments: &mut Vec<Segment<'t>>,
-    budget: &mut usize,
-) -> Result<(), PathError> {
-    let names: Vec<&str> = if path.is_empty() {
-        Vec::new()
-    } else {
-        path.split('.').collect()
-    };
-    let mut leads_to = Some(root);
-    for (i, &name) in names.iter().enumerate() {
-        let type_name = leads_to.unwrap_or_default();
-        let Some(t) = find_type(types, type_name) else {
-            return Err(PathError::NotBindable(format!(
-                "type {type_name} is not in the state"
-            )));
-        };
-        let segment = match t {
-            TypeState::Object(state) => {
-                let fields = state.schema().fields();
-                let Some(index) = fields.iter().position(|f| f.name() == name) else {
-                    return Err(PathError::Invalid(format!(
-                        "no field {name} in {type_name}"
-                    )));
-                };
-                Segment::Field {
-                    state,
-                    index,
-                    field: &fields[index],
-                }
-            }
-            _ if !traverse => {
-                return Err(PathError::Invalid(format!(
-                    "{type_name} is a {} type, which a key path cannot step into",
-                    t.kind()
-                )));
-            }
-            TypeState::List(_) | TypeState::Set(_) if name == "element" => Segment::Element(t),
-            TypeState::Map(map) if name == "key" => Segment::MapKey(map),
-            TypeState::Map(map) if name == "value" => Segment::MapValue(map),
-            TypeState::Map(_) => {
-                return Err(PathError::Invalid(format!(
-                    "map {type_name} has no {name:?}, only \"key\" and \"value\""
-                )));
-            }
-            _ => {
-                return Err(PathError::Invalid(format!(
-                    "{} {type_name} has no {name:?}, only \"element\"",
-                    t.kind()
-                )));
-            }
-        };
-        leads_to = segment.leads_to();
-        segments.push(segment);
-        if i + 1 < names.len() && leads_to.is_none() {
-            return Err(PathError::Invalid(format!(
-                "{type_name}.{name} is a value, which a path cannot step into"
-            )));
-        }
-    }
-    if !auto_expand {
-        return Ok(());
-    }
-    while let Some(type_name) = leads_to {
-        *budget = budget
-            .checked_sub(1)
-            .ok_or_else(|| PathError::Invalid(format!("expanding into {type_name} never ends")))?;
-        let Some(t) = find_type(types, type_name) else {
-            return Err(PathError::NotBindable(format!(
-                "type {type_name} is not in the state"
-            )));
-        };
-        let TypeState::Object(state) = t else {
-            return Err(PathError::Invalid(format!(
-                "the path cannot be expanded into {} type {type_name}",
-                t.kind()
-            )));
-        };
-        let schema = state.schema();
-        match (schema.fields(), schema.primary_key()) {
-            ([field], _) => {
-                let segment = Segment::Field {
-                    state,
-                    index: 0,
-                    field,
-                };
-                leads_to = segment.leads_to();
-                segments.push(segment);
-            }
-            (_, Some([key])) => {
-                return resolve_into(types, type_name, key, true, false, segments, budget);
-            }
-            _ => {
-                return Err(PathError::Invalid(format!(
-                    "the path cannot be expanded into {type_name}, which has more than one \
-                     field and no single-field primary key"
-                )));
-            }
-        }
-    }
-    Ok(())
+    let lookup = |name: &str| find_type(types, name).map(TypeState::schema);
+    let steps = schema::path::resolve(lookup, types.len(), root, path, rules)?;
+    let segments = steps.iter().map(|step| {
+        // Every step was resolved over these types' schemas.
+        let t = find_type(types, step.type_name())?;
+        Some(match (t, step.kind) {
+            (TypeState::Object(state), StepKind::Field(index)) => Segment::Field {
+                state,
+                index,
+                field: &state.schema().fields()[index],
+            },
+            (TypeState::List(_) | TypeState::Set(_), StepKind::Element) => Segment::Element(t),
+            (TypeState::Map(map), StepKind::MapKey) => Segment::MapKey(map),
+            (TypeState::Map(map), StepKind::MapValue) => Segment::MapValue(map),
+            _ => return None,
+        })
+    });
+    segments
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| PathError::Invalid(format!("{root}.{path} does not bind")))
 }
 
 /// A resolved path through references to one field: what a key field

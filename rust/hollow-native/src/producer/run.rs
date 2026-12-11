@@ -4,6 +4,7 @@
 //! `AbstractHollowProducer.runCycle` and `restore`, and the listeners and
 //! validators they report to.
 
+use std::collections::HashSet;
 use std::io::{self, Read, Write};
 use std::panic::{self, AssertUnwindSafe};
 use std::thread;
@@ -13,14 +14,12 @@ use super::cycle::{Config, ProducerInner};
 use super::validation::{ValidationResult, ValidationStatus, Validator};
 use super::{
     BlobStatus, Error, Listener, ListenerId, ProducedState, RestoreStatus, StagedBlob, Status,
-    header_tags,
 };
-use crate::blob::{Blob, Compressor};
+use crate::blob::{Blob, Compressor, header_tags};
 use crate::consumer::plan::{Planner, destination};
 use crate::consumer::{self, BlobRetriever, CancelToken};
-use crate::encoding::hash::hash_string;
 use crate::read::{self, ReadState};
-use crate::schema::Schema;
+use crate::schema::{self, Schema};
 use crate::write::{self, WriteState};
 
 /// A registered listener or validator.
@@ -117,6 +116,9 @@ impl ProducerInner {
         self.listeners.each(|l| l.cycle_started(version));
         let start = Instant::now();
         let result = self.cycle(version, populate);
+        // The producer's own state, the metrics included, is complete before
+        // a listener hears of it: a listener's panic loses nothing.
+        self.update_metrics(&result);
         let status = Status {
             version,
             elapsed: start.elapsed(),
@@ -129,7 +131,9 @@ impl ProducerInner {
         });
         self.listeners
             .each(|l| l.cycle_completed(&status, produced.as_ref()));
-        self.update_metrics(&result);
+        if let Some(collector) = &self.config.collector {
+            collector.collect(&self.metrics);
+        }
         result.map(|_| self.current.as_ref().map(|&(v, _)| v))
     }
 
@@ -152,16 +156,15 @@ impl ProducerInner {
                 });
             }
         }
-        if let Some(collector) = &self.config.collector {
-            collector.collect(&self.metrics);
-        }
     }
 
     /// The stages of a cycle; returns whether it published a state. Any
     /// error rolls the write state back.
     fn cycle(&mut self, version: i64, populate: &mut Populate<'_>) -> Result<bool, Error> {
-        if self.in_cycle {
-            // A panic interrupted the last cycle: discard what it added.
+        if self.in_cycle || self.state.has_unwritten_records() {
+            // A cycle starts from a clean slate: discard what a cycle a
+            // panic interrupted added, or what was added through
+            // `write_state()` since the last cycle ended.
             self.state.reset_to_last_prepare_for_next_cycle();
         }
         self.in_cycle = true;
@@ -192,18 +195,81 @@ impl ProducerInner {
             .is_some_and(|(_, s)| !same_schemas(&self.state.schemas(), s));
         self.update_header_tags(version, schema_changed);
 
+        // From the first blob published until the announcement, a failure,
+        // or a listener's panic, withdraws what the cycle published.
         let mut art = Artifacts::default();
-        if let Err(err) = self.publish(version, &mut art) {
-            return Err(self.withdraw(&art, err));
-        }
-        let checked = if self.config.integrity_check {
-            self.check_integrity(version, &art, schema_changed)
-        } else {
-            self.read_without_check(&art, schema_changed)
-        };
+        let checked = panic::catch_unwind(AssertUnwindSafe(|| {
+            self.publish_check_validate(version, &mut art, schema_changed)
+        }));
         let (pending, continues) = match checked {
-            Ok(checked) => checked,
-            Err(err) => return Err(self.withdraw(&art, err)),
+            Ok(Ok(checked)) => checked,
+            Ok(Err(err)) => return Err(self.withdraw(&art, err)),
+            Err(panic) => {
+                self.withdraw_published(&art);
+                panic::resume_unwind(panic);
+            }
+        };
+        let Some(announcer) = &self.config.announcer else {
+            self.current = Some((version, pending));
+            return Ok(true);
+        };
+        // The announcement. A failed one keeps the blobs: consumers may
+        // have been told of them; the producer stays on its last version.
+        let start = Instant::now();
+        let result = announcer
+            .announce(version, &self.state.header_tags())
+            .map_err(|source| Error::Announce { version, source });
+        let elapsed = start.elapsed();
+        if let Err(err) = result {
+            let status = Status {
+                version,
+                elapsed,
+                error: Some(&err),
+            };
+            self.listeners
+                .each(|l| l.announcement_completed(&status, None));
+            return Err(err);
+        }
+        let status = Status {
+            version,
+            elapsed,
+            error: None,
+        };
+        // Announced: the producer is on the new version, and its cycle is
+        // over, before any listener hears of it, so that a listener's panic
+        // cannot leave it behind what consumers were told.
+        let previous = self.current.replace((version, pending));
+        self.in_cycle = false;
+        let Some((_, state)) = &self.current else {
+            unreachable!("the state was just set")
+        };
+        let produced = ProducedState {
+            version,
+            state,
+            previous: previous
+                .as_ref()
+                .filter(|_| continues)
+                .map(|(v, s)| (*v, s)),
+        };
+        self.listeners
+            .each(|l| l.announcement_completed(&status, Some(&produced)));
+        Ok(true)
+    }
+
+    /// Publishes the cycle's blobs, checks and validates the new state, and
+    /// starts the announcement; returns the new state, and whether it was
+    /// derived from the previous one.
+    fn publish_check_validate(
+        &mut self,
+        version: i64,
+        art: &mut Artifacts,
+        schema_changed: bool,
+    ) -> Result<(ReadState, bool), Error> {
+        self.publish(version, art)?;
+        let (pending, continues) = if self.config.integrity_check {
+            self.check_integrity(version, art, schema_changed)?
+        } else {
+            self.read_without_check(art, schema_changed)?
         };
         let previous = self
             .current
@@ -215,12 +281,11 @@ impl ProducerInner {
             state: &pending,
             previous,
         };
-        if let Err(err) = validate(&self.config, &self.listeners, &produced) {
-            return Err(self.withdraw(&art, err));
+        validate(&self.config, &self.listeners, &produced)?;
+        if self.config.announcer.is_some() {
+            self.listeners.each(|l| l.announcement_started(version));
         }
-        announce(&self.config, &self.listeners, &self.state, &produced)?;
-        self.current = Some((version, pending));
-        Ok(true)
+        Ok((pending, continues))
     }
 
     fn populate(&mut self, version: i64, populate: &mut Populate<'_>) -> Result<(), Error> {
@@ -247,7 +312,7 @@ impl ProducerInner {
         let state = &self.state;
         state.set_header_tag(
             header_tags::SCHEMA_HASH,
-            schema_hash(&state.schemas()).to_string(),
+            schema::schema_hash(&state.schemas()).to_string(),
         );
         if schema_changed {
             state.set_header_tag(header_tags::SCHEMA_CHANGE, "true");
@@ -273,12 +338,18 @@ impl ProducerInner {
     /// Withdraws the blobs a failed cycle published, newest first, where
     /// the publisher can; returns the cycle's error.
     fn withdraw(&self, art: &Artifacts, err: Error) -> Error {
+        self.withdraw_published(art);
+        err
+    }
+
+    /// Withdraws the blobs a failed cycle published, newest first, where
+    /// the publisher can.
+    fn withdraw_published(&self, art: &Artifacts) {
         for blob in art.published.iter().rev() {
             // A blob that cannot be withdrawn stays; the others are still
             // withdrawn, and the cycle fails with its own error.
             let _ = self.config.publisher.withdraw(blob);
         }
-        err
     }
 
     /// Stages and publishes the cycle's blobs, in Java's order
@@ -525,35 +596,23 @@ impl ProducerInner {
 /// the data model lacks (Go's `restoredSchemas`).
 fn restored_schemas(model: &WriteState, state: &ReadState) -> Vec<Schema> {
     let mut schemas = model.schemas();
+    let mut known: HashSet<String> = schemas.iter().map(|s| s.name().to_owned()).collect();
+    // A worklist: `schemas` grows as it is walked.
     let mut i = 0;
     while i < schemas.len() {
-        let missing: Vec<Schema> = references(&schemas[i])
-            .into_iter()
-            .filter(|dep| !schemas.iter().any(|s| s.name() == *dep))
+        let missing: Vec<Schema> = schemas[i]
+            .referenced_types()
+            .filter(|dep| !known.contains(*dep))
             .filter_map(|dep| state.type_state(dep).map(|t| t.schema().clone()))
             .collect();
         for schema in missing {
-            if !schemas.iter().any(|s| s.name() == schema.name()) {
+            if known.insert(schema.name().to_owned()) {
                 schemas.push(schema);
             }
         }
         i += 1;
     }
     schemas
-}
-
-/// The types a schema refers to.
-fn references(schema: &Schema) -> Vec<&str> {
-    match schema {
-        Schema::Object(o) => o
-            .fields()
-            .iter()
-            .filter_map(|f| f.field_type().referenced_type())
-            .collect(),
-        Schema::List(l) => vec![l.element_type()],
-        Schema::Set(s) => vec![s.element_type()],
-        Schema::Map(m) => vec![m.key_type(), m.value_type()],
-    }
 }
 
 /// Loads `version` from a blob store, from the nearest snapshot at or
@@ -789,41 +848,6 @@ fn run_validator(v: &dyn Validator, produced: &ProducedState<'_>) -> ValidationR
     }
 }
 
-/// The announcement stage.
-fn announce(
-    config: &Config,
-    listeners: &Listeners,
-    state: &WriteState,
-    produced: &ProducedState<'_>,
-) -> Result<(), Error> {
-    let Some(announcer) = &config.announcer else {
-        return Ok(());
-    };
-    let version = produced.version;
-    listeners.each(|l| l.announcement_started(version));
-    let start = Instant::now();
-    let result = announcer
-        .announce(version, &state.header_tags())
-        .map_err(|source| Error::Announce { version, source });
-    let status = Status {
-        version,
-        elapsed: start.elapsed(),
-        error: result.as_ref().err(),
-    };
-    let announced = result.is_ok().then_some(produced);
-    listeners.each(|l| l.announcement_completed(&status, announced));
-    result
-}
-
-/// Java's `HollowSchemaHash`: Hollow's string hash of the schemas' text, in
-/// name order.
-pub(super) fn schema_hash(schemas: &[Schema]) -> i32 {
-    let mut sorted: Vec<&Schema> = schemas.iter().collect();
-    sorted.sort_by(|a, b| a.name().cmp(b.name()));
-    let text: String = sorted.iter().map(|s| s.to_string()).collect();
-    hash_string(&text)
-}
-
 /// Whether a read state holds exactly `schemas` (Java's
 /// `hasIdenticalSchemas`).
 fn same_schemas(schemas: &[Schema], state: &ReadState) -> bool {
@@ -835,7 +859,7 @@ fn same_schemas(schemas: &[Schema], state: &ReadState) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::encoding::hash::hash_string;
 
     /// `HashCodes.hashCode("Movie")` in Java, which the schema hash is
     /// built on.

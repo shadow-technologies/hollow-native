@@ -26,7 +26,6 @@
 //! driver), so outputs compare byte for byte across drivers.
 
 // Removed when the commands that use this module are written.
-#![allow(dead_code)]
 
 use std::collections::HashMap;
 use std::fmt::{self, Write as _};
@@ -144,16 +143,19 @@ pub(crate) struct Object {
 
 impl Object {
     /// An empty object.
+    #[cfg(test)]
     pub(crate) fn new() -> Object {
         Object::default()
     }
 
     /// The number of members.
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }
 
     /// Whether the object has no members.
+    #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -164,12 +166,14 @@ impl Object {
     }
 
     /// Whether the object has a member of that name.
+    #[cfg(test)]
     pub(crate) fn contains_key(&self, key: &str) -> bool {
         self.get(key).is_some()
     }
 
     /// Sets a member. A key that is already present keeps its position and
     /// takes the new value, so the last of several duplicates wins.
+    #[cfg(test)]
     pub(crate) fn insert(&mut self, key: String, value: Value) {
         match self.entries.iter_mut().find(|(k, _)| *k == key) {
             Some(entry) => entry.1 = value,
@@ -334,6 +338,7 @@ pub(crate) fn write_quoted(out: &mut String, s: &str) {
 }
 
 /// `s` as a quoted string, see [`write_quoted`].
+#[cfg(test)]
 pub(crate) fn quoted(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     write_quoted(&mut out, s);
@@ -403,17 +408,20 @@ impl fmt::Display for JsonError {
 impl std::error::Error for JsonError {}
 
 /// Parses a JSON document held in a string.
+#[cfg(test)]
 pub(crate) fn parse(text: &str) -> Result<Value, JsonError> {
     parse_bytes(text.as_bytes())
 }
 
 /// Parses a JSON document held in bytes, which must be UTF-8 inside
 /// strings (an invalid sequence is an error; Go's decoder would replace it).
+#[cfg(test)]
 pub(crate) fn parse_bytes(input: &[u8]) -> Result<Value, JsonError> {
     parse_with(input, Options::default())
 }
 
-/// [`parse_bytes`] with explicit options.
+/// Parses a JSON document held in bytes, which must be UTF-8 inside
+/// strings, with explicit options.
 pub(crate) fn parse_with(input: &[u8], options: Options) -> Result<Value, JsonError> {
     let mut p = Parser {
         input,

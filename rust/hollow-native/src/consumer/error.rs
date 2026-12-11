@@ -78,14 +78,14 @@ impl fmt::Display for Error {
                     "update plan contains a transition that failed before: {blob}"
                 )
             }
-            Error::Watcher(err) => write!(f, "reading the announcement: {err}"),
-            Error::Retriever(err) => write!(f, "querying the blob store: {err}"),
-            Error::Open { blob, source } => write!(f, "opening {blob}: {source}"),
-            Error::Read { blob, source } => write!(f, "loading {blob}: {source}"),
+            Error::Watcher(_) => f.write_str("reading the announcement failed"),
+            Error::Retriever(_) => f.write_str("querying the blob store failed"),
+            Error::Open { blob, .. } => write!(f, "opening {blob} failed"),
+            Error::Read { blob, .. } => write!(f, "loading {blob} failed"),
             Error::Cancelled => f.write_str("refresh cancelled"),
-            Error::AttachmentFailed { version, source } => match version {
-                Some(version) => write!(f, "attachment for version {version} failed: {source}"),
-                None => write!(f, "attachment failed: {source}"),
+            Error::AttachmentFailed { version, .. } => match version {
+                Some(version) => write!(f, "attachment for version {version} failed"),
+                None => f.write_str("attachment failed"),
             },
             Error::NotAttached => f.write_str("the bundle carries no value for this attachment"),
         }

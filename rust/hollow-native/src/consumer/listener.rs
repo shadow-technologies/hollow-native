@@ -15,11 +15,15 @@ use crate::read::ReadState;
 /// Listeners run on the refreshing thread, in registration order, and must
 /// not call the consumer's refresh or attach methods (they would wait for
 /// the refresh that called them). A slow listener delays the refresh, never
-/// readers. A listener that panics does not fail the refresh as an error
-/// would: the panic propagates out of the refresh call, and the consumer
-/// remains usable, on the bundle it had (or, for a panic in
-/// [`refresh_successful`](RefreshListener::refresh_successful), on the one
-/// just published).
+/// readers.
+///
+/// A listener that panics does not fail the refresh as an error would: the
+/// panic propagates out of the refresh call. Nothing of the interrupted
+/// refresh is published (but for a panic in
+/// [`refresh_successful`](RefreshListener::refresh_successful), which comes
+/// after the new bundle is published), the refresh lock is released as the
+/// panic unwinds (it is held by a guard), and the consumer remains usable,
+/// on the bundle it had: its next refresh plans from that bundle's version.
 ///
 /// Versions are `None` for a consumer with no state. `requested` is
 /// [`LATEST_VERSION`](super::LATEST_VERSION) for a refresh to the newest
@@ -44,6 +48,10 @@ use crate::read::ReadState;
 ///    bundle is published, or
 ///    [`refresh_failed`](RefreshListener::refresh_failed) at the point of
 ///    failure.
+///
+/// Outside that order, [`watch_failed`](RefreshListener::watch_failed)
+/// tells of an announcement watcher that could not say which version to be
+/// on.
 ///
 /// The states given to listeners are the states reached; the consumer
 /// publishes only the last ([`Consumer::refresh_with`](super::Consumer::refresh_with)).
@@ -110,6 +118,15 @@ pub trait RefreshListener: Send + Sync {
         error: &Error,
     ) {
     }
+
+    /// The consumer's [`AnnouncementWatcher`](super::AnnouncementWatcher)
+    /// failed (`error` is an [`Error::Watcher`]): a refresh to the
+    /// announced version ([`Consumer::refresh`](super::Consumer::refresh))
+    /// fails with it, and a [`Follower`](super::Follower) skips the check
+    /// and tries again at the next one. The consumer stays on its version;
+    /// [`Metrics::failed_watches`](super::Metrics::failed_watches) counts
+    /// these failures. No other event of a refresh comes with it.
+    fn watch_failed(&self, error: &Error) {}
 }
 
 /// A shared listener is a listener, so that the code that registers one can
@@ -117,6 +134,10 @@ pub trait RefreshListener: Send + Sync {
 impl<L: RefreshListener + ?Sized> RefreshListener for Arc<L> {
     fn version_detected(&self, info: &VersionInfo) {
         (**self).version_detected(info);
+    }
+
+    fn watch_failed(&self, error: &Error) {
+        (**self).watch_failed(error);
     }
 
     fn refresh_started(&self, current: Option<i64>, requested: i64) {

@@ -229,13 +229,22 @@ impl Builder {
                 Some(map) => self.copy_run_slow(old, map, lo, end),
             }
         }
-        // A hole is all zeros but for its end offsets, so a shard without
-        // variable-length fields needs no loop over its holes.
-        if !self.var_fields.is_empty() {
-            for o in lo.max(end)..hi {
-                self.write_empty(o);
-            }
+        self.write_holes(lo.max(end), hi);
+    }
+
+    /// Writes holes at the ordinals `lo..hi`. A hole is all zeros but for
+    /// its end offsets, which are the bytes written so far: nothing to
+    /// write in the zeroed array while those are 0 (a shard without
+    /// variable-length fields, or a sparse one before its first bytes), and
+    /// otherwise the same record repeated, written word-wise.
+    fn write_holes(&mut self, lo: u32, hi: u32) {
+        if lo >= hi || self.var_fields.iter().all(|&f| self.written(f) == 0) {
+            return;
         }
+        self.write_empty(lo);
+        let bpr = self.bits_per_record;
+        self.fixed
+            .repeat(u64::from(lo) * bpr, bpr, u64::from(hi - lo - 1));
     }
 
     /// Copies `old`'s records `lo..hi` to the same ordinals when every

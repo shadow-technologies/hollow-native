@@ -355,4 +355,93 @@ fn the_follower_survives_a_panicking_listener() {
     let _follower = Follower::spawn(Arc::clone(&consumer), Duration::from_millis(10)).unwrap();
     assert!(consumer.wait_for_initial_load(Duration::from_secs(10)));
     assert_eq!(consumer.current().version(), Some(4));
+    // The panic is counted.
+    assert_eq!(consumer.metrics().follower_panics, 1);
+}
+
+/// A watcher that fails (a corrupt announcement file) is reported at every
+/// check, to the listeners and the metrics, and the follower goes on once
+/// it is readable again. It used to drop the error: refreshes stopped for
+/// good, and nothing said so.
+#[test]
+fn the_follower_reports_a_failing_watcher() {
+    #[derive(Default)]
+    struct Watches(AtomicUsize);
+    impl RefreshListener for Watches {
+        fn watch_failed(&self, error: &Error) {
+            assert!(matches!(error, Error::Watcher(_)), "{error}");
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    let dir = TempDir::new("follower-watch");
+    RESHARD.write_to(dir.path());
+    std::fs::write(
+        dir.path().join(crate::blob::ANNOUNCEMENT_FILE),
+        "not a version",
+    )
+    .unwrap();
+    let watches = Arc::new(Watches::default());
+    let consumer = Arc::new(
+        Consumer::builder(FilesystemRetriever::new(dir.path()))
+            .announcement_watcher(FilesystemAnnouncementWatcher::new(dir.path()))
+            .listener(Arc::clone(&watches))
+            .build(),
+    );
+    let follower = Follower::spawn(Arc::clone(&consumer), Duration::from_millis(10)).unwrap();
+    assert!(eventually(|| watches.0.load(Ordering::Relaxed) >= 2));
+    assert!(consumer.metrics().failed_watches >= 2);
+    assert_eq!(consumer.current().version(), None);
+    // A refresh to the announced version fails alike.
+    assert!(matches!(consumer.refresh(), Err(Error::Watcher(_))));
+    write_announcement(dir.path(), 2).unwrap();
+    assert!(consumer.wait_for_initial_load(Duration::from_secs(10)));
+    assert_eq!(consumer.current().version(), Some(2));
+    drop(follower);
+}
+
+/// A reader returns the bundle it holds until the consumer publishes
+/// another (a refresh, or a value attached), and then the new one; one per
+/// thread, they follow refreshes made on another thread.
+#[test]
+fn readers_follow_the_current_bundle() {
+    let consumer = Arc::new(Consumer::builder(COLLECTIONS.store()).build());
+    let mut reader = consumer.reader();
+    assert_eq!(reader.current().version(), None);
+    consumer.refresh_to(1).unwrap();
+    let first = Arc::clone(reader.current());
+    assert_eq!(first.version(), Some(1));
+    assert!(Arc::ptr_eq(&first, &consumer.current()));
+    assert!(Arc::ptr_eq(reader.current(), &first), "nothing published");
+    // A new bundle of the same version.
+    let _versions = consumer.attach(|state: &ReadState| Ok::<_, Error>(state.types().len()));
+    assert!(!Arc::ptr_eq(reader.current(), &first));
+    assert!(Arc::ptr_eq(reader.current(), &consumer.current()));
+
+    let stop = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let readers: Vec<_> = (0..3)
+            .map(|_| {
+                let mut reader = consumer.reader();
+                let stop = &stop;
+                scope.spawn(move || {
+                    let mut seen = std::collections::HashSet::new();
+                    while !stop.load(Ordering::Relaxed) {
+                        seen.insert(reader.current().version());
+                    }
+                    seen.insert(reader.current().version());
+                    seen
+                })
+            })
+            .collect();
+        for v in [2, 3, 4] {
+            consumer.refresh_to(v).unwrap();
+            thread::sleep(Duration::from_millis(5));
+        }
+        stop.store(true, Ordering::Relaxed);
+        for r in readers {
+            let seen = r.join().unwrap();
+            assert!(seen.contains(&Some(4)), "{seen:?}");
+            assert!(seen.iter().all(|v| matches!(v, Some(1..=4))), "{seen:?}");
+        }
+    });
 }

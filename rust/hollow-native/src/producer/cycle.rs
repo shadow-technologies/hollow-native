@@ -204,8 +204,10 @@ impl Producer {
     /// `populate` receives the [`Cycle`], which is `Sync`: it may add from
     /// scoped threads, which must all have finished when it returns (the
     /// borrow checker sees to it). It returns its own error type, which the
-    /// producer boxes into [`Error::Populate`]. A record not added again is
-    /// removed from the new state.
+    /// producer boxes into [`Error::Populate`]. The new state holds what
+    /// `populate` adds and nothing else: a record not added again is removed
+    /// from it, and records added outside the cycle (through
+    /// [`write_state`](Producer::write_state)) are discarded.
     ///
     /// # Errors
     ///
@@ -217,6 +219,12 @@ impl Producer {
     /// announcing failed (see [`Publisher::withdraw`]), and stays on the last
     /// announced state, from which the next cycle continues the delta chain.
     /// Listeners are told of the failure.
+    ///
+    /// # Panics
+    ///
+    /// A panic in `populate` or in a listener propagates; the producer is
+    /// left consistent with what it published and announced, as
+    /// [`Listener`](super::Listener#panics) says event by event.
     pub fn run_cycle<F, E>(&mut self, populate: F) -> Result<Option<i64>, Error>
     where
         F: FnOnce(&Cycle<'_>) -> Result<(), E>,
@@ -291,10 +299,16 @@ impl Producer {
         self.inner.current.as_ref().map(|(_, s)| s)
     }
 
-    /// The write state cycles populate (Java's `getWriteEngine`): to pin a
-    /// type's shard count before initializing the data model
-    /// ([`WriteState::add_type_with_shards`]), or set header tags. Cycle-level
-    /// operations are the producer's own.
+    /// The write state cycles populate (Java's `getWriteEngine`): for the
+    /// handles of its types ([`WriteState::object_type`] and the others),
+    /// to pin a type's shard count before initializing the data model
+    /// ([`WriteState::add_type_with_shards`]), and to set header tags.
+    /// Cycle-level operations are the producer's own.
+    ///
+    /// Records belong in a cycle: those added through this state outside
+    /// one are discarded when the next cycle starts (and after a cycle
+    /// that published, the state refuses them with
+    /// [`CycleWritten`](crate::write::Error::CycleWritten) until then).
     pub fn write_state(&self) -> &WriteState {
         &self.inner.state
     }

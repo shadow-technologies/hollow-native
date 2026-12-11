@@ -35,7 +35,7 @@ use crate::schema::{ListSchema, MapSchema, ObjectSchema, Schema, SetSchema};
 ///   every record it references, depth first, and returns its ordinal:
 ///   Java's object mapper.
 /// - [`object`](Writer::object) starts a record of an object type, whose
-///   fields are set by position and which [`ObjectRecord::add`] adds: the
+///   fields are set by position and which [`RecordBuilder::add`] adds: the
 ///   low-level way, for data models known only at run time (Java's
 ///   `HollowObjectWriteRecord`).
 /// - [`add_list`](Writer::add_list), [`add_set`](Writer::add_set) and
@@ -76,8 +76,8 @@ struct WriterInner<'a> {
     /// The level the next object record started takes. Only the records of
     /// one chain can be open at once (each borrows the writer through the
     /// one before it), so it is the level below the innermost record that
-    /// handed out the writer: [`ObjectRecord::writer`] sets it to its own
-    /// level plus one, [`ObjectRecord::add`] back to its own level. A
+    /// handed out the writer: [`RecordBuilder::writer`] sets it to its own
+    /// level plus one, [`RecordBuilder::add`] back to its own level. A
     /// record dropped without being added leaves it where it was, which
     /// costs at most a level that is not reused.
     depth: usize,
@@ -115,6 +115,17 @@ struct Level {
 struct Span {
     start: u32,
     end: u32,
+}
+
+impl Span {
+    /// The span of the bytes `start..end` of a record being built, or
+    /// `None` past 4 GiB.
+    fn new(start: usize, end: usize) -> Option<Span> {
+        Some(Span {
+            start: u32::try_from(start).ok()?,
+            end: u32::try_from(end).ok()?,
+        })
+    }
 }
 
 const NULL_SPAN: Span = Span {
@@ -294,19 +305,19 @@ impl<'a> Writer<'a> {
     /// Starts a record of the object type `ty`, with every field null. Set
     /// its fields by position (the positions of
     /// [`ObjectType::schema`]'s fields, looked up once with
-    /// [`ObjectType::field_index`]) and add it with [`ObjectRecord::add`],
+    /// [`ObjectType::field_index`]) and add it with [`RecordBuilder::add`],
     /// which clears it for the next record; dropping it discards what was
     /// set since the last add.
     ///
-    /// While the record is open, [`ObjectRecord::writer`] adds the records
+    /// While the record is open, [`RecordBuilder::writer`] adds the records
     /// it refers to, through this writer.
-    pub fn object<'w>(&'w mut self, ty: &'w ObjectType) -> ObjectRecord<'w, 'a> {
+    pub fn object<'w>(&'w mut self, ty: &'w ObjectType) -> RecordBuilder<'w, 'a> {
         let level = self.inner.depth;
         if self.inner.levels.len() <= level {
             self.inner.levels.resize_with(level + 1, Level::default);
         }
         self.inner.levels[level].reset(ty.inner.kinds.len());
-        ObjectRecord {
+        RecordBuilder {
             writer: self,
             ty,
             level,
@@ -381,7 +392,7 @@ impl<'a> Writer<'a> {
 
 /// The object mapper's access to a writer ([`crate::model`]'s
 /// `AddContext` and the writers it hands out): object records built in the
-/// writer's levels as [`ObjectRecord`] builds them, by a level index rather
+/// writer's levels as [`RecordBuilder`] builds them, by a level index rather
 /// than a borrow, with each value's kind checked against the field's; and
 /// collections added from the writer's stacks of element ordinals.
 impl Writer<'_> {
@@ -434,23 +445,27 @@ impl Writer<'_> {
         }
         let start = level.buf.len();
         encode(&mut level.buf);
-        level.spans[field] = Span {
-            start: start as u32,
-            end: level.buf.len() as u32,
-        };
+        match Span::new(start, level.buf.len()) {
+            Some(span) => level.spans[field] = span,
+            None => {
+                level.error = Some(Error::RecordTooLarge {
+                    type_name: ty.name().to_owned(),
+                });
+            }
+        }
     }
 
     /// Sets an `int` field; the caller refused `i32::MIN`.
     pub(crate) fn mapped_int(&mut self, ty: &ObjectType, level: usize, field: usize, v: i32) {
         self.mapped_set(ty, level, field, Kind::Int, |b| {
-            record::push_var(b, u64::from(record::zigzag_int(v)));
+            record::push_var(b, u64::from(record::zigzag_encode_int(v)));
         });
     }
 
     /// Sets a `long` field; the caller refused `i64::MIN`.
     pub(crate) fn mapped_long(&mut self, ty: &ObjectType, level: usize, field: usize, v: i64) {
         self.mapped_set(ty, level, field, Kind::Long, |b| {
-            record::push_var(b, record::zigzag_long(v));
+            record::push_var(b, record::zigzag_encode_long(v));
         });
     }
 
@@ -636,7 +651,7 @@ impl fmt::Debug for Writer<'_> {
 /// Fields start null; each setter sets one, by its position in the type's
 /// schema, and returns the record so that setters chain. A setter given a
 /// position the schema does not have, or a value of another type than the
-/// field's, records an error that [`add`](ObjectRecord::add) returns (the
+/// field's, records an error that [`add`](RecordBuilder::add) returns (the
 /// setters after it do nothing), so that building a record needs one `?`:
 ///
 /// ```
@@ -661,25 +676,25 @@ impl fmt::Debug for Writer<'_> {
 /// it, so that a record built from the same values is the same record in
 /// both.
 ///
-/// - [`set_int`](ObjectRecord::set_int) with `i32::MIN` and
-///   [`set_long`](ObjectRecord::set_long) with `i64::MIN` set the field to
+/// - [`set_int`](RecordBuilder::set_int) with `i32::MIN` and
+///   [`set_long`](RecordBuilder::set_long) with `i64::MIN` set the field to
 ///   null: those values cannot be stored.
-/// - [`set_float`](ObjectRecord::set_float) and
-///   [`set_double`](ObjectRecord::set_double) store NaN as Java's canonical
+/// - [`set_float`](RecordBuilder::set_float) and
+///   [`set_double`](RecordBuilder::set_double) store NaN as Java's canonical
 ///   NaN (`Float.floatToIntBits`), which is a value; null has a bit pattern
 ///   of its own that no value produces.
 ///
 /// The object mapper ([`Writer::add`]) refuses `i32::MIN` and `i64::MIN`
 /// instead of storing null, since a Rust value that is not an `Option`
 /// cannot read back as null.
-pub struct ObjectRecord<'w, 'a> {
+pub struct RecordBuilder<'w, 'a> {
     writer: &'w mut Writer<'a>,
     ty: &'w ObjectType,
     /// The writer's level holding this record's fields.
     level: usize,
 }
 
-impl<'w, 'a> ObjectRecord<'w, 'a> {
+impl<'w, 'a> RecordBuilder<'w, 'a> {
     /// The level of the record, if no error was recorded and `field` is a
     /// field of kind `kind` (`None` for any kind); records the error
     /// otherwise.
@@ -709,13 +724,18 @@ impl<'w, 'a> ObjectRecord<'w, 'a> {
     /// Sets `field`, of kind `kind`, to the value `encode` appends.
     #[inline]
     fn set(&mut self, field: usize, kind: Kind, encode: impl FnOnce(&mut Vec<u8>)) -> &mut Self {
+        let ty = self.ty;
         if let Some(level) = self.slot(field, Some(kind)) {
             let start = level.buf.len();
             encode(&mut level.buf);
-            level.spans[field] = Span {
-                start: start as u32,
-                end: level.buf.len() as u32,
-            };
+            match Span::new(start, level.buf.len()) {
+                Some(span) => level.spans[field] = span,
+                None => {
+                    level.error = Some(Error::RecordTooLarge {
+                        type_name: ty.name().to_owned(),
+                    });
+                }
+            }
         }
         self
     }
@@ -726,7 +746,7 @@ impl<'w, 'a> ObjectRecord<'w, 'a> {
             return self.set_null_of(field, Kind::Int);
         }
         self.set(field, Kind::Int, |b| {
-            record::push_var(b, u64::from(record::zigzag_int(value)));
+            record::push_var(b, u64::from(record::zigzag_encode_int(value)));
         })
     }
 
@@ -736,7 +756,7 @@ impl<'w, 'a> ObjectRecord<'w, 'a> {
             return self.set_null_of(field, Kind::Long);
         }
         self.set(field, Kind::Long, |b| {
-            record::push_var(b, record::zigzag_long(value));
+            record::push_var(b, record::zigzag_encode_long(value));
         })
     }
 
@@ -876,7 +896,7 @@ impl<'w, 'a> ObjectRecord<'w, 'a> {
     }
 }
 
-impl fmt::Debug for ObjectRecord<'_, '_> {
+impl fmt::Debug for RecordBuilder<'_, '_> {
     /// The type and the fields set.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let level = &self.writer.inner.levels[self.level];
@@ -889,7 +909,7 @@ impl fmt::Debug for ObjectRecord<'_, '_> {
             .filter(|(_, span)| span.start != u32::MAX)
             .map(|(field, _)| field.name())
             .collect();
-        f.debug_struct("ObjectRecord")
+        f.debug_struct("RecordBuilder")
             .field("type", &self.ty.name())
             .field("set", &set)
             .field("error", &level.error)
@@ -920,7 +940,7 @@ impl ObjectType {
     }
 
     /// The type's schema: its fields, at the positions the setters of
-    /// [`ObjectRecord`] take.
+    /// [`RecordBuilder`] take.
     pub fn schema(&self) -> &ObjectSchema {
         match &self.inner.schema {
             Schema::Object(o) => o,

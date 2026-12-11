@@ -8,7 +8,11 @@
 //! (`godriver/dump.go`) drivers write them.
 //!
 //! A step that fails writes `step-<i>.error` and ends the command, which
-//! still succeeds: the failure is the step's result.
+//! still succeeds when the library refused the step with an error: the
+//! failure is the step's result. When the library panicked, the command
+//! fails too (after writing the error file): a panic is a defect, and must
+//! never pass for a refusal where the reference implementation refuses the
+//! same blob.
 //!
 //! With `--api generated`, [`crate::generated`] builds a program around the
 //! typed API `hollow_native::codegen` generates for the data model, and that
@@ -74,10 +78,7 @@ pub(crate) fn run_with(args: &Args, api: Option<&dyn GeneratedApi>) -> Result<()
     for (i, step) in args.positional().iter().enumerate() {
         let state = match session.apply(step) {
             Ok(state) => state,
-            Err(message) => {
-                fs::write(out.join(format!("step-{i}.error")), message)?;
-                return Ok(());
-            }
+            Err(err) => return step_failed(out, i, step, err),
         };
         if mode.ordinal {
             let consumer = session.consumer_lines();
@@ -96,6 +97,43 @@ pub(crate) fn run_with(args: &Args, api: Option<&dyn GeneratedApi>) -> Result<()
         }
     }
     Ok(())
+}
+
+/// Why a step failed.
+#[derive(Debug)]
+pub(crate) enum StepError {
+    /// The library refused the step with an error, or the step cannot run
+    /// (a missing blob, a malformed step): the step's result.
+    Refused(String),
+    /// The library panicked: a defect, never a result.
+    Panicked(String),
+}
+
+impl From<String> for StepError {
+    fn from(message: String) -> StepError {
+        StepError::Refused(message)
+    }
+}
+
+impl std::fmt::Display for StepError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StepError::Refused(message) => f.write_str(message),
+            StepError::Panicked(message) => write!(f, "panic: {message}"),
+        }
+    }
+}
+
+/// Ends the command after step `i` failed: writes `step-<i>.error`, and
+/// fails the command when the library panicked.
+fn step_failed(out: &Path, i: usize, step: &str, err: StepError) -> Result<(), Box<dyn Error>> {
+    fs::write(out.join(format!("step-{i}.error")), err.to_string())?;
+    match err {
+        StepError::Refused(_) => Ok(()),
+        StepError::Panicked(message) => {
+            Err(format!("step {i} ({step}): the library panicked: {message}").into())
+        }
+    }
 }
 
 /// Which dumps to write after each step.
@@ -177,9 +215,9 @@ impl<'a> Session<'a> {
     }
 
     /// Applies one step and returns the state it leads to, or why it
-    /// failed. A panic of the library is the step's failure too. A failed
+    /// failed; a panic of the library is a [`StepError::Panicked`]. A failed
     /// step leaves the session's state as it was.
-    pub(crate) fn apply(&mut self, step: &str) -> Result<ReadState, String> {
+    pub(crate) fn apply(&mut self, step: &str) -> Result<ReadState, StepError> {
         let (kind, arg) = step
             .split_once(':')
             .ok_or_else(|| format!("malformed step {step:?}"))?;
@@ -206,7 +244,7 @@ impl<'a> Session<'a> {
                     .map_err(|e| format!("refresh step {step:?}: {e}"))?;
                 return self.refresh(version);
             }
-            _ => return Err(format!("unknown step {step:?}")),
+            _ => return Err(format!("unknown step {step:?}").into()),
         };
         self.state = Some(next.clone());
         Ok(next)
@@ -214,7 +252,7 @@ impl<'a> Session<'a> {
 
     /// Moves the consumer to `version`, creating it first if no refresh
     /// step ran yet, and returns the state it publishes.
-    fn refresh(&mut self, version: i64) -> Result<ReadState, String> {
+    fn refresh(&mut self, version: i64) -> Result<ReadState, StepError> {
         let (blobs, options, recorder) = (self.blobs, &self.options, &self.recorder);
         let consumer = self.consumer.get_or_insert_with(|| {
             Consumer::builder(FilesystemRetriever::new(blobs))
@@ -247,15 +285,16 @@ impl<'a> Session<'a> {
     }
 }
 
-/// Runs `f`, turning a panic into an error that says where it happened.
-fn catch_panic<T>(f: impl FnOnce() -> T) -> Result<T, String> {
+/// Runs `f`, turning a panic into a [`StepError::Panicked`] with its
+/// message.
+fn catch_panic<T>(f: impl FnOnce() -> T) -> Result<T, StepError> {
     panic::catch_unwind(AssertUnwindSafe(f)).map_err(|payload| {
         let message = payload
             .downcast_ref::<&str>()
             .map(|s| (*s).to_owned())
             .or_else(|| payload.downcast_ref::<String>().cloned())
             .unwrap_or_else(|| "unknown panic".to_owned());
-        format!("panic: {message}")
+        StepError::Panicked(message)
     })
 }
 
@@ -710,6 +749,31 @@ mod tests {
         argv.extend(steps.iter().map(|s| (*s).to_owned()));
         run(&Args::parse(argv).unwrap()).unwrap();
         out
+    }
+
+    /// A step the library refuses is the step's result: the command
+    /// succeeds. A panic writes the error file too, but fails the command:
+    /// the harness passes a check where both sides refused a step, and a
+    /// panic must not pass for Java's refusal.
+    #[test]
+    fn a_panic_fails_the_command() {
+        let out =
+            std::env::temp_dir().join(format!("hollow-parity-dump-panic-{}", std::process::id()));
+        fs::create_dir_all(&out).unwrap();
+        let refused = StepError::Refused("corrupt".into());
+        assert!(step_failed(&out, 0, "snapshot:1", refused).is_ok());
+        let panicked = catch_panic(|| panic!("index out of bounds")).unwrap_err();
+        let err = step_failed(&out, 1, "delta:1-2", panicked).unwrap_err();
+        assert!(err.to_string().contains("index out of bounds"), "{err}");
+        assert_eq!(
+            fs::read_to_string(step_file(&out, 1, "error")).unwrap(),
+            "panic: index out of bounds"
+        );
+        assert_eq!(
+            fs::read_to_string(step_file(&out, 0, "error")).unwrap(),
+            "corrupt"
+        );
+        fs::remove_dir_all(&out).unwrap();
     }
 
     /// Every step leaves its dumps or an error file; a failed step ends the

@@ -9,10 +9,9 @@
 //! as the Java and Go drivers configure theirs: a filesystem publisher (and
 //! announcer) into `DIR`, the scenario's versions from a version minter, a
 //! snapshot for every state (`withNumStatesBetweenSnapshots(0)`), the
-//! integrity check (off when `HOLLOW_NO_INTEGRITY` is set, as for the Go
-//! driver), and the scenario's shard settings. `--restore-version` restores
-//! through [`Producer::restore`] from `DIR`, as an application restores
-//! from its blob store. Adding a scenario's records is the business of
+//! integrity check, and the scenario's shard settings.
+//! `--restore-version` restores through [`Producer::restore`] from `DIR`,
+//! as an application restores from its blob store. Adding a scenario's records is the business of
 //! [`crate::ingest`]; `--incremental true` is [`crate::incremental`]'s.
 
 use std::error::Error;
@@ -63,8 +62,8 @@ pub(crate) fn run(args: &Args) -> Result<(), Box<dyn Error>> {
                 .map_err(|_| format!("--restore-version: not an integer: {v}"))
         })
         .transpose()?;
-    let schemas =
-        schema::parse_all(scenario.schema_at(from)).map_err(|e| format!("parse schema: {e}"))?;
+    let schemas = schema::parse_all(scenario.schema_at(from))
+        .map_err(|e| format!("parse schema: {}", crate::chain(&e)))?;
     fs::create_dir_all(out)?;
     let staging = staging_dir(out);
     let builder = producer_builder(&scenario, out, &staging, from);
@@ -93,14 +92,14 @@ fn produce(
     if let Some(version) = restore {
         producer
             .restore(version, &FilesystemRetriever::new(out))
-            .map_err(|e| format!("restore {version}: {e}"))?;
+            .map_err(|e| format!("restore {version}: {}", crate::chain(&e)))?;
     }
     // After the restore: restoring replaces the write state.
     let ingest = Ingest::new(producer.write_state(), schemas)?;
     for cycle in &scenario.cycles[from..to] {
         producer
             .run_cycle(|c| populate(c.state(), &ingest, cycle).map_err(|e| e.to_string()))
-            .map_err(|e| format!("cycle {}: {e}", cycle.version))?;
+            .map_err(|e| format!("cycle {}: {}", cycle.version, crate::chain(&e)))?;
     }
     Ok(())
 }
@@ -137,7 +136,7 @@ pub(crate) fn producer_builder(
         .announcer(FilesystemAnnouncer::new(out))
         .blob_stager(FilesystemBlobStager::new(staging))
         .num_states_between_snapshots(0)
-        .integrity_check(std::env::var_os("HOLLOW_NO_INTEGRITY").is_none())
+        .integrity_check(true)
         .version_minter(minter);
     if let Some(target) = scenario.target_max_type_shard_size {
         builder = builder.target_max_type_shard_size(target);
@@ -177,7 +176,7 @@ pub(crate) fn populate(
         let record = record?;
         ingest
             .add_record(&mut writer, &mut scratch, &record.type_name, &record.data)
-            .map_err(|e| format!("add {}: {e}", record.type_name))?;
+            .map_err(|e| format!("add {}: {}", record.type_name, crate::chain(&e)))?;
     }
     Ok(())
 }

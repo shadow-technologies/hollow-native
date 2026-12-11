@@ -17,9 +17,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::blob::header_tags::SCHEMA_HASH;
 use crate::blob::{CompressWriter, Compressor, write_announcement};
 use crate::index::UniqueKeyIndex;
-use crate::producer::header_tags::SCHEMA_HASH;
 use crate::read::tests::data;
 use crate::read::{ReadOptions, ReadState, TypeFilter};
 

@@ -38,7 +38,7 @@ pub enum Error {
         position: usize,
     },
     /// A field was set with a value of another type than the field's, such
-    /// as [`ObjectRecord::set_int`](super::ObjectRecord::set_int) on a
+    /// as [`RecordBuilder::set_int`](super::RecordBuilder::set_int) on a
     /// `long` field.
     WrongFieldType {
         /// The type's name.
@@ -63,6 +63,12 @@ pub enum Error {
     /// (2^29) and a new one was added. Nothing was stored. Java's
     /// partitioned ordinal map, which lifts the limit, is not ported.
     TooManyRecords {
+        /// The type's name.
+        type_name: String,
+    },
+    /// A record's encoding passed 4 GiB (a string or bytes field that
+    /// large): the record was not added.
+    RecordTooLarge {
         /// The type's name.
         type_name: String,
     },
@@ -189,6 +195,9 @@ impl fmt::Display for Error {
             Error::TooManyRecords { type_name } => {
                 write!(f, "type {type_name} already holds 2^29 records")
             }
+            Error::RecordTooLarge { type_name } => {
+                write!(f, "a record of type {type_name} is larger than 4 GiB")
+            }
             Error::SchemaConflict {
                 type_name,
                 registered,
@@ -237,7 +246,7 @@ impl fmt::Display for Error {
                 f.write_str("a type handle, writer or mutations of another write state")
             }
             Error::PriorState { reason } => write!(f, "previous state: {reason}"),
-            Error::Io(err) => write!(f, "writing a blob: {err}"),
+            Error::Io(_) => f.write_str("writing a blob failed"),
         }
     }
 }
@@ -245,7 +254,9 @@ impl fmt::Display for Error {
 impl error::Error for Error {
     fn source(&self) -> Option<&(dyn error::Error + 'static)> {
         match self {
-            Error::Mapping(err) => Some(err),
+            // Transparent: displayed as the mapping error, whose source is
+            // this one's.
+            Error::Mapping(err) => err.source(),
             Error::Io(err) => Some(err),
             _ => None,
         }

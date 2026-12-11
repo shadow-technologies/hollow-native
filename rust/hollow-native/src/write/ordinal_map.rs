@@ -424,13 +424,25 @@ impl OrdinalMap {
         }
         let old = mem::take(&mut *s0);
         let mut rest: Box<[Padded]> = (1..STRIPES).map(|_| Padded::default()).collect();
-        for slot in &old.slots {
+        // The stripes index exactly the slots stripe 0 indexed: after a
+        // relocation, a record's old slot comes before its new one and is
+        // not indexed, so re-putting the slots in order would index the
+        // old ordinal. The other slots are stored, in their order.
+        let mut indexed = vec![false; old.slots.len()];
+        for &e in old.buckets.iter().filter(|&&e| e != 0) {
+            indexed[(e as u32 - 1) as usize] = true;
+        }
+        for (slot, indexed) in old.slots.iter().zip(indexed) {
             let (tag, bytes) = old.arena.get(slot);
             let dest = match stripe_of(tag) {
                 0 => &mut *s0,
                 i => get_mut(&mut rest[i - 1].0),
             };
-            dest.put(bytes, tag, slot.ordinal);
+            if indexed {
+                dest.put(bytes, tag, slot.ordinal);
+            } else {
+                dest.store(bytes, tag, slot.ordinal);
+            }
         }
         // `rest` is unset while the map is unsplit (thaw resets both).
         let _ = self.rest.set(rest);
@@ -497,7 +509,7 @@ impl OrdinalMap {
     }
 
     /// The ordinal of a record identical to `bytes`, if the map holds one.
-    #[cfg_attr(not(test), allow(dead_code, reason = "lookups of the mutations phase"))]
+    #[cfg(test)]
     pub(super) fn get(&self, bytes: &[u8]) -> Option<u32> {
         let tag = hash(bytes);
         let (stripe, _) = self.lock_stripe(tag);

@@ -74,7 +74,7 @@ fn answer(out: &mut String, state: &ReadState, n: usize, q: &Query) -> Result<()
             }
         }
         QueryKind::Hash => {
-            let index = HashIndex::new(state, &q.type_name, &q.select, &q.fields)?;
+            let index = HashIndex::with_select(state, &q.type_name, &q.select, &q.fields)?;
             for key in &q.keys {
                 let ordinals = with_key(key, &types, |key| {
                     let found: Vec<String> = index
@@ -328,8 +328,8 @@ mod tests {
         let maps = shelves.map_type("MapOfTagToBook").unwrap();
         let by_id = UniqueKeyIndex::new(&edge, "Rec", ["id"]).unwrap();
         let by_text = UniqueKeyIndex::new(&edge, "Rec", ["i", "s"]).unwrap();
-        let by_tag = HashIndex::new(&edge, "Rec", "", ["tags.element.label.value"]).unwrap();
-        let by_pair = HashIndex::new(&edge, "Rec", "", ["i", "s"]).unwrap();
+        let by_tag = HashIndex::new(&edge, "Rec", ["tags.element.label.value"]).unwrap();
+        let by_pair = HashIndex::new(&edge, "Rec", ["i", "s"]).unwrap();
         let dynamic = [KeyValue::Int(1), KeyValue::String("h\u{e9}llo")];
         let mut found = 0u64;
         let mut count = |hit: bool| found += u64::from(hit);

@@ -93,12 +93,12 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Populate(err) => write!(f, "populating the cycle: {err}"),
+            Error::Populate(_) => f.write_str("populating the cycle failed"),
             Error::Write(err) => fmt::Display::fmt(err, f),
-            Error::Stage { blob, source } => write!(f, "staging {blob}: {source}"),
-            Error::Publish { blob, source } => write!(f, "publishing {blob}: {source}"),
-            Error::ReadBack { blob, source } => {
-                write!(f, "reading back {blob} for the integrity check: {source}")
+            Error::Stage { blob, .. } => write!(f, "staging {blob} failed"),
+            Error::Publish { blob, .. } => write!(f, "publishing {blob} failed"),
+            Error::ReadBack { blob, .. } => {
+                write!(f, "reading back {blob} for the integrity check failed")
             }
             Error::IntegrityCheck {
                 blob,
@@ -109,12 +109,8 @@ impl fmt::Display for Error {
                 "integrity check failed: {blob} leads to a state with checksum {applied}, the snapshot's is {expected}"
             ),
             Error::Validation(status) => fmt::Display::fmt(status, f),
-            Error::Announce { version, source } => {
-                write!(f, "announcing version {version}: {source}")
-            }
-            Error::Restore { version, source } => {
-                write!(f, "restoring version {version}: {source}")
-            }
+            Error::Announce { version, .. } => write!(f, "announcing version {version} failed"),
+            Error::Restore { version, .. } => write!(f, "restoring version {version} failed"),
             Error::RestoreVersion {
                 requested,
                 reached: Some(reached),
@@ -138,10 +134,12 @@ impl error::Error for Error {
     fn source(&self) -> Option<&(dyn error::Error + 'static)> {
         match self {
             Error::Populate(err) => Some(&**err),
-            Error::Write(err) => Some(err),
+            // Transparent: displayed as the write error, whose source is
+            // this one's.
+            Error::Write(err) => err.source(),
             Error::Stage { source, .. } | Error::Publish { source, .. } => Some(source),
             Error::ReadBack { source, .. } => Some(&**source),
-            Error::Validation(status) => Some(status),
+            Error::Validation(status) => status.source(),
             Error::Announce { source, .. } => Some(source),
             Error::Restore { source, .. } => Some(&**source),
             _ => None,

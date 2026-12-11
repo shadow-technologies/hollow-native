@@ -50,6 +50,7 @@ pub(crate) fn read_snapshot<R: Read>(
     let mut input = BlobInput::new(reader);
     let header = BlobHeader::decode(&mut input)?;
     let filter = options.type_filter().resolve(&header.schemas);
+    let limit = options.ordinal_limit(&header.tags);
     let count = input.read_count("negative type count")?;
     let mut types = Vec::with_capacity(count.min(EAGER_ENTRIES));
     let mut names = HashSet::with_capacity(count.min(EAGER_ENTRIES));
@@ -58,14 +59,22 @@ pub(crate) fn read_snapshot<R: Read>(
         if !names.insert(schema.name().to_owned()) {
             return Err(DecodeError::Corrupt("a type appears twice"));
         }
-        let shards = read_shard_count(&mut input)?;
+        let shards =
+            read_shard_count(&mut input).map_err(|err| err.in_type(schema.name(), None))?;
         if filter
             .as_ref()
             .is_some_and(|f| !f.includes_type(schema.name()))
         {
-            skip_type(&mut input, &schema, shards, Blob::Snapshot)?;
+            skip_type(&mut input, &schema, shards, Blob::Snapshot)
+                .map_err(|err| err.in_type(schema.name(), None))?;
         } else {
-            types.push(read_type(&mut input, schema, shards, filter.as_ref())?);
+            types.push(read_type(
+                &mut input,
+                schema,
+                shards,
+                filter.as_ref(),
+                limit,
+            )?);
         }
     }
     types.sort_unstable_by(|a, b| a.name().cmp(b.name()));
@@ -104,6 +113,29 @@ pub(super) fn read_max_ordinal<R: Read>(
     }
 }
 
+/// Checks the max ordinal `max` of a type, or of the shard `shard` of
+/// `shard_count`, against the reader's `limit` on the type's max ordinal.
+pub(super) fn check_ordinal_limit(
+    max: Option<Ordinal>,
+    shard: usize,
+    shard_count: usize,
+    limit: u32,
+) -> Result<(), DecodeError> {
+    let Some(max) = max else {
+        return Ok(());
+    };
+    // The type's ordinal of the shard's last record: at most 2^31 - 1
+    // shifted, which fits in a u64.
+    let global = u64::from(max) << shard_count.trailing_zeros() | shard as u64;
+    if global > u64::from(limit) {
+        return Err(DecodeError::MaxOrdinalLimit {
+            max_ordinal: u32::try_from(global).unwrap_or(u32::MAX),
+            limit,
+        });
+    }
+    Ok(())
+}
+
 /// The number of records up to `max_ordinal`: at most 2^31.
 pub(super) fn record_count(max_ordinal: Option<Ordinal>) -> u32 {
     max_ordinal.map_or(0, |m| m + 1)
@@ -126,30 +158,48 @@ pub(super) fn read_length<R: Read>(input: &mut BlobInput<R>) -> Result<u64, Deco
 }
 
 /// Reads the shards and populated ordinals of one type.
+///
+/// Errors name the type, and the shard when the failure is in a shard's
+/// data; the context is built only on failure.
 fn read_type<R: Read>(
     input: &mut BlobInput<R>,
     schema: Schema,
     shard_count: usize,
     filter: Option<&Resolved>,
+    limit: u32,
 ) -> Result<TypeState, DecodeError> {
+    let in_type = |shard: Option<usize>| {
+        let name = schema.name();
+        move |err: DecodeError| err.in_type(name, shard.map(|s| s as u32))
+    };
     let type_max = if shard_count > 1 {
-        Some(read_max_ordinal(input)?)
+        let max = read_max_ordinal(input).map_err(in_type(None))?;
+        check_ordinal_limit(max, 0, 1, limit).map_err(in_type(None))?;
+        Some(max)
     } else {
         None
     };
+    let read_shard_max = |input: &mut BlobInput<R>, i: usize| {
+        let max = read_max_ordinal(input)?;
+        check_ordinal_limit(max, i, shard_count, limit)?;
+        Ok::<_, DecodeError>(max)
+    };
     // Shards are added as their data arrives: the count is unchecked.
     let mut shard_max = Vec::with_capacity(shard_count.min(EAGER_ENTRIES));
-    let state = match schema {
-        Schema::Object(schema) => {
-            let kept = kept_fields(&schema, filter);
-            let target = filtered_schema(&schema, kept.as_deref())?;
+    let state = match &schema {
+        Schema::Object(object) => {
+            let kept = kept_fields(object, filter);
+            let target = filtered_schema(object, kept.as_deref()).map_err(in_type(None))?;
             let mut shards = Vec::with_capacity(shard_count.min(EAGER_ENTRIES));
-            for _ in 0..shard_count {
-                let (max, shard) = read_object_shard(input, &schema, kept.as_deref())?;
+            for i in 0..shard_count {
+                let max = read_shard_max(input, i).map_err(in_type(Some(i)))?;
+                let shard = read_object_shard(input, object, max, kept.as_deref())
+                    .map_err(in_type(Some(i)))?;
                 shard_max.push(max);
                 shards.push(Arc::new(shard));
             }
-            let (populated, max) = read_populated(input, type_max, &shard_max)?;
+            let (populated, max) =
+                read_populated(input, type_max, &shard_max).map_err(in_type(None))?;
             TypeState::Object(Arc::new(ObjectState::new(
                 target,
                 shards.into(),
@@ -157,14 +207,16 @@ fn read_type<R: Read>(
                 max,
             )))
         }
-        schema => {
+        _ => {
             let mut shards = Vec::with_capacity(shard_count.min(EAGER_ENTRIES));
-            for _ in 0..shard_count {
-                let (max, shard) = read_coll_shard(input, &schema)?;
+            for i in 0..shard_count {
+                let max = read_shard_max(input, i).map_err(in_type(Some(i)))?;
+                let shard = read_coll_shard(input, &schema, max).map_err(in_type(Some(i)))?;
                 shard_max.push(max);
                 shards.push(Arc::new(shard));
             }
-            let (populated, max) = read_populated(input, type_max, &shard_max)?;
+            let (populated, max) =
+                read_populated(input, type_max, &shard_max).map_err(in_type(None))?;
             let kind = schema.kind();
             let coll = CollState::new(schema, shards.into(), populated, max);
             match kind {
@@ -216,14 +268,14 @@ fn filtered_schema(
     ObjectSchema::new(schema.name(), fields, &key).map_err(DecodeError::InvalidSchema)
 }
 
-/// Reads one object shard and returns its max ordinal with it, keeping the
+/// Reads one object shard, whose max ordinal is `max`, keeping the
 /// fields `kept` keeps (all when `None`).
 fn read_object_shard<R: Read>(
     input: &mut BlobInput<R>,
     schema: &ObjectSchema,
+    max: Option<Ordinal>,
     kept: Option<&[bool]>,
-) -> Result<(Option<Ordinal>, ObjectShard), DecodeError> {
-    let max = read_max_ordinal(input)?;
+) -> Result<ObjectShard, DecodeError> {
     let records = u64::from(record_count(max));
     let fields = schema.fields();
     let mut widths = Vec::with_capacity(fields.len());
@@ -273,7 +325,7 @@ fn read_object_shard<R: Read>(
         var_data: var_data.into(),
     };
     check_var_offsets(&shard, records)?;
-    Ok((max, shard))
+    Ok(shard)
 }
 
 /// Rewrites the fixed-length records keeping only the fields `kept` keeps,
@@ -397,12 +449,12 @@ pub(super) fn read_coll_widths<R: Read>(
     })
 }
 
-/// Reads one list, set or map shard and returns its max ordinal with it.
+/// Reads one list, set or map shard, whose max ordinal is `max`.
 fn read_coll_shard<R: Read>(
     input: &mut BlobInput<R>,
     schema: &Schema,
-) -> Result<(Option<Ordinal>, CollShard), DecodeError> {
-    let max = read_max_ordinal(input)?;
+    max: Option<Ordinal>,
+) -> Result<CollShard, DecodeError> {
     let records = u64::from(record_count(max));
     let w = read_coll_widths(input, schema)?;
     let total_units = read_length(input)?;
@@ -424,7 +476,7 @@ fn read_coll_shard<R: Read>(
     // Headers of 0 bits hold only empty records, valid however many there
     // are: their count costs no data, so it must not cost a loop either.
     if header_bits == 0 {
-        return Ok((max, shard));
+        return Ok(shard);
     }
     // The pointers must not decrease and must stay within the units; the
     // declared total describes this shard's data.
@@ -450,7 +502,7 @@ fn read_coll_shard<R: Read>(
         }
         prev = end;
     }
-    Ok((max, shard))
+    Ok(shard)
 }
 
 /// Reads the populated ordinals that end a type's snapshot: a 4-byte word

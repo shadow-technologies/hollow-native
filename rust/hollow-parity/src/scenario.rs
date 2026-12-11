@@ -10,7 +10,6 @@
 //! a write state, which does not live here.
 
 // Removed when the commands that use this module are written.
-#![allow(dead_code)]
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -265,6 +264,7 @@ impl Cycle {
 
     /// The records file, resolved against the scenario's directory, when
     /// the cycle's records are in one.
+    #[cfg(test)]
     pub(crate) fn records_file(&self) -> Option<&Path> {
         match &self.records {
             RecordSource::File(path) => Some(path),

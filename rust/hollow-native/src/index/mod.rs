@@ -114,7 +114,7 @@
 //! let by_title_and_year = UniqueKeyIndex::new(state, "Movie", ["title", "releaseYear"])?;
 //! let matrix = by_title_and_year.find(("The Matrix", 1999));
 //!
-//! let by_actor = HashIndex::new(state, "Movie", "", ["actors.element.actorId"])?;
+//! let by_actor = HashIndex::new(state, "Movie", ["actors.element.actorId"])?;
 //! for movie in by_actor.find_matches(102i64) {
 //!     println!("actor 102 is in movie {movie}");
 //! }

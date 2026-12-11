@@ -9,7 +9,7 @@
 //! [`Producer`](crate::producer::Producer) drives one through its cycles;
 //! this module is for code that manages blobs itself (tests, tools,
 //! pipelines) and for the pieces producers hand out: the [`Writer`] records
-//! are added through, the low-level [`ObjectRecord`] and type handles, and
+//! are added through, the low-level [`RecordBuilder`] and type handles, and
 //! [`Mutations`].
 //!
 //!
@@ -132,7 +132,7 @@
 //! Java's `HollowObjectWriteRecord`: `i32::MIN` and `i64::MIN` set a field
 //! to null, and NaN is stored as Java's canonical NaN, a value. The object
 //! mapper ([`Writer::add`]) refuses `i32::MIN` and `i64::MIN` instead; see
-//! [`ObjectRecord`] and [`crate::model`].
+//! [`RecordBuilder`] and [`crate::model`].
 //!
 //! # Limits
 //!
@@ -155,7 +155,7 @@
 //! | `addHeaderTag`, `getHeaderTags` | [`WriteState::set_header_tag`], [`header_tags`](WriteState::header_tags) |
 //! | `addTypeState`, `HollowWriteStateCreator.createWithSchemas` | [`WriteState::add_type`] |
 //! | `HollowObjectMapper.add`, `initializeTypeState` | [`Writer::add`], [`WriteState::register`] |
-//! | `HollowObjectWriteRecord` | [`ObjectRecord`] from [`Writer::object`] |
+//! | `HollowObjectWriteRecord` | [`RecordBuilder`] from [`Writer::object`] |
 //! | `HollowList/Set/MapWriteRecord` | [`Writer::add_list`], [`add_set`](Writer::add_set), [`add_map`](Writer::add_map) with ordinals |
 //! | `HollowIncrementalCyclePopulator`, `RecordPrimaryKey` | [`Mutations`], [`WriteState::apply_mutations`], keys as [`read::Key`](crate::read::Key) |
 //! | `FlatRecord`, `FlatRecordWriter` | internal: [`Mutations::add_or_modify_with`] builds one through a [`Writer`] |
@@ -183,9 +183,9 @@ mod types;
 mod writer;
 
 pub use error::Error;
-pub use mutations::Mutations;
+pub use mutations::{MutationCounts, Mutations};
 pub use state::{CompactionConfig, WriteState};
-pub use writer::{ListType, MapType, ObjectRecord, ObjectType, SetType, Writer};
+pub use writer::{ListType, MapType, ObjectType, RecordBuilder, SetType, Writer};
 
 /// The identifier of a record within its type, as in [`crate::read`]: a
 /// write state assigns them, and references and collections hold them.

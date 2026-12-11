@@ -33,10 +33,10 @@
 //! one bounds check and no other test. The padding is never written, so it
 //! stays zero and reads at the end of the data return zero bits beyond it.
 
-use std::io::{self, Read, Write};
+use std::io::Read;
 
 use crate::blob::DecodeError;
-use crate::encoding::{BlobInput, BlobOutput, EAGER_ALLOC_LIMIT};
+use crate::encoding::{BlobInput, EAGER_ALLOC_LIMIT};
 
 pub(crate) mod bitset;
 
@@ -189,13 +189,6 @@ impl PackedArray {
             bytes: bytes.into_boxed_slice(),
         })
     }
-
-    /// Writes the array in its blob form.
-    pub(crate) fn write_to<W: Write>(&self, out: &mut BlobOutput<W>) -> io::Result<()> {
-        let data = self.data();
-        out.write_vlong((data.len() / 8) as i64)?;
-        out.write_le_words(data)
-    }
 }
 
 impl PackedArray {
@@ -242,6 +235,24 @@ pub(crate) struct PackedArrayMut {
     bytes: Box<[u8]>,
 }
 
+/// A vector of `len` zeros, or `None` when the memory cannot be had: the
+/// allocation behind [`PackedArrayMut::try_new`], for any integer type.
+///
+/// The vector is allocated zeroed: the allocator hands out pages that are
+/// zero until written, so the parts of a sparse array that stay zero cost
+/// no time and no resident memory. Safe Rust has no fallible zeroed
+/// allocation, so a size above [`EAGER_ALLOC_LIMIT`] bytes is first
+/// reserved fallibly and released, so that a size read from untrusted data
+/// that the allocator refuses outright is `None` rather than an abort.
+/// (Memory another thread takes in between can still make the allocation
+/// abort, as any allocation does when memory runs out.)
+pub(crate) fn try_zeroed<T: Copy + Default>(len: usize) -> Option<Vec<T>> {
+    if len.checked_mul(size_of::<T>())? > EAGER_ALLOC_LIMIT {
+        Vec::<T>::new().try_reserve_exact(len).ok()?;
+    }
+    Some(vec![T::default(); len])
+}
+
 impl PackedArrayMut {
     /// A zeroed array able to hold `bit_len` bits (rounded up to whole
     /// words).
@@ -254,23 +265,16 @@ impl PackedArrayMut {
     }
 
     /// A zeroed array able to hold `bit_len` bits, or `None` when the
-    /// memory cannot be had. Up to [`EAGER_ALLOC_LIMIT`] bytes it is
-    /// [`new`](PackedArrayMut::new) (an allocation of zeroed pages); a larger
-    /// one is reserved fallibly and then zeroed, so that a size read from
-    /// untrusted data cannot abort the process.
+    /// memory cannot be had.
+    ///
+    /// The array is allocated zeroed, as [`new`](PackedArrayMut::new) does,
+    /// and fallibly ([`try_zeroed`]): the parts of a sparse array that stay
+    /// zero cost no time and no resident memory.
     pub(crate) fn try_new(bit_len: u64) -> Option<Self> {
         let data_bytes = usize::try_from(bit_len.div_ceil(64).checked_mul(8)?).ok()?;
         let len = data_bytes.checked_add(PADDING_BYTES)?;
-        if len <= EAGER_ALLOC_LIMIT {
-            return Some(PackedArrayMut {
-                bytes: vec![0; len].into_boxed_slice(),
-            });
-        }
-        let mut bytes = Vec::new();
-        bytes.try_reserve_exact(len).ok()?;
-        bytes.resize(len, 0);
         Some(PackedArrayMut {
-            bytes: bytes.into_boxed_slice(),
+            bytes: try_zeroed(len)?.into_boxed_slice(),
         })
     }
 
@@ -316,16 +320,6 @@ impl PackedArrayMut {
         w[8] = (w[8] & !spill(mask)) | spill(value);
     }
 
-    /// Stores `value` in `count` consecutive values of `width` bits, the
-    /// first at bit `off`.
-    pub(crate) fn fill(&mut self, off: u64, width: u32, count: u64, value: u64) {
-        let width = u64::from(width);
-        self.check_range(off, width * count);
-        for k in 0..count {
-            self.set(off + k * width, width as u32, value);
-        }
-    }
-
     /// Adds `delta` (wrapping within the width) to `count` values of `width`
     /// bits, the first at bit `off` and the others every `stride` bits. This
     /// shifts the end offsets of variable-length data when data before them
@@ -353,6 +347,30 @@ impl PackedArrayMut {
             let value = self.get(at, width).wrapping_add(delta as u64);
             self.set(at, width, value);
             at += stride;
+        }
+    }
+
+    /// Repeats the `len` bits at bit `from` `times` more times right after
+    /// them: a run of identical records written from the first one. It
+    /// costs a read and a write per 64 bits of the run, whatever `len`,
+    /// by doubling the part already written. The run must lie within the
+    /// data.
+    pub(crate) fn repeat(&mut self, from: u64, len: u64, times: u64) {
+        let total = len * (times + 1);
+        self.check_range(from, total);
+        let mut done = len;
+        while done < total {
+            // Copy the first `n` bits written to the end of what is written:
+            // the two ranges do not overlap.
+            let n = done.min(total - done);
+            let mut i = 0;
+            while i < n {
+                let k = (n - i).min(64) as u32;
+                let v = self.get(from + i, k);
+                self.set(from + done + i, k, v);
+                i += u64::from(k);
+            }
+            done += n;
         }
     }
 
@@ -420,6 +438,7 @@ impl PackedArrayMut {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::encoding::BlobOutput;
     use crate::test_util::Rng;
 
     /// A naive model: one byte per bit.
@@ -504,11 +523,16 @@ mod tests {
                         }
                     }
                     _ if width > 0 => {
-                        let count = rng.below((size - off) / u64::from(width) + 1);
-                        let value = rng.next_u64();
-                        array.fill(off, width, count, value);
-                        for k in 0..count {
-                            model.set(off + k * u64::from(width), width, value);
+                        // `len` may be wider than a word: records of any
+                        // width.
+                        let len =
+                            u64::from(width) + rng.below(100).min(size - off - u64::from(width));
+                        let times = rng.below((size - off) / len);
+                        array.repeat(off, len, times);
+                        for k in 1..=times {
+                            for i in 0..len {
+                                model.0[(off + k * len + i) as usize] = model.0[(off + i) as usize];
+                            }
                         }
                     }
                     _ => {}
@@ -560,8 +584,13 @@ mod tests {
     fn blob_form_round_trips() {
         let mut rng = Rng::new(13);
         let (array, _) = random_source(&mut rng, 1000);
+        // As the write side writes it: the word count, then the words.
+        let words: Vec<u64> = (0..array.bit_len() / 64)
+            .map(|w| array.get(w * 64, 64))
+            .collect();
         let mut out = BlobOutput::new(Vec::new());
-        array.write_to(&mut out).unwrap();
+        out.write_vlong(words.len() as i64).unwrap();
+        out.write_words(&words).unwrap();
         let bytes = out.finish().unwrap();
         // 16 words: a one-byte count, then 8 bytes each.
         assert_eq!(bytes.len(), 1 + 16 * 8);

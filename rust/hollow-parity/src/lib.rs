@@ -61,8 +61,22 @@ pub fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("hollow-parity: {err}");
+            eprintln!("hollow-parity: {}", chain(&*err));
             ExitCode::FAILURE
         }
     }
+}
+
+/// An error and its causes, outermost first, joined by `": "`: the
+/// library's errors each describe their own layer, and give the cause as
+/// their `source()`.
+pub(crate) fn chain(err: &dyn std::error::Error) -> String {
+    let mut text = err.to_string();
+    let mut next = err.source();
+    while let Some(cause) = next {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        next = cause.source();
+    }
+    text
 }

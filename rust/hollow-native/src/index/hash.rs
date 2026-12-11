@@ -40,12 +40,13 @@ use crate::schema::FieldType;
 /// independently. Paths are never expanded: one that ends at a reference
 /// matches the referenced ordinal.
 ///
-/// The select path picks what a match returns: `""` the matching record
-/// itself, a path through references and collections the records it
-/// reaches, of the type it leads to (`actors.element` selects actors from
-/// movies); a path that ends at a value field selects the record holding
-/// the field. Each key returns each selected ordinal once, in ascending
-/// order.
+/// A match returns the matching records ([`new`](HashIndex::new)), or the
+/// records a select path reaches from them
+/// ([`with_select`](HashIndex::with_select)): a path through references and
+/// collections selects the records of the type it leads to
+/// (`actors.element` selects actors from movies); a path that ends at a
+/// value field selects the record holding the field. Each key returns each
+/// selected ordinal once, in ascending order.
 ///
 /// The index groups selected ordinals by key in packed tables and reads
 /// key values from the state it holds ([`state`](HashIndex::state)), whose
@@ -59,13 +60,13 @@ use crate::schema::FieldType;
 /// # let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/edge-dedup-snapshot-1.blob");
 /// let state = ReadState::read_snapshot(std::fs::File::open(path)?)?;
 /// // Movie @PrimaryKey(id) { long id; String title; ListOfString tags; }
-/// let by_tag = HashIndex::new(&state, "Movie", "", ["tags.element.value"])?;
+/// let by_tag = HashIndex::new(&state, "Movie", ["tags.element.value"])?;
 /// let movies = state.object_type("Movie").ok_or("no Movie type")?;
 /// for movie in by_tag.find_matches("a") {
 ///     assert!(movies.read_long(movie, 0).is_some());
 /// }
 /// // Select the titles of the movies with a given id.
-/// let titles = HashIndex::new(&state, "Movie", "title", ["id"])?;
+/// let titles = HashIndex::with_select(&state, "Movie", "title", ["id"])?;
 /// assert_eq!(titles.find_matches(1i64).len(), 1);
 /// assert!(titles.find_matches(99i64).is_empty());
 /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -168,11 +169,10 @@ struct MatchField {
 }
 
 impl HashIndex {
-    /// Indexes the object type `type_name` of `state` by `match_paths`,
-    /// selecting along `select_path` (`""` for the matching records
-    /// themselves): Java's `HollowHashIndex(engine, type, selectField,
-    /// matchFields...)`. A match path `""` matches the record's own
-    /// ordinal.
+    /// Indexes the object type `type_name` of `state` by `match_paths`: a
+    /// match returns the matching records themselves (Java's
+    /// `HollowHashIndex(engine, type, "", matchFields...)`). A match path
+    /// `""` matches the record's own ordinal.
     ///
     /// O(records of the type, and of the collections the paths cross).
     ///
@@ -180,9 +180,29 @@ impl HashIndex {
     ///
     /// [`Error::NoSuchType`], [`Error::NotAnObjectType`],
     /// [`Error::NoFieldPaths`] (no match path),
-    /// [`Error::InvalidFieldPath`] (a match or select path does not
-    /// resolve), or [`Error::TooManyMatches`].
-    pub fn new<I>(
+    /// [`Error::InvalidFieldPath`] (a match path does not resolve), or
+    /// [`Error::TooManyMatches`].
+    pub fn new<I>(state: &ReadState, type_name: &str, match_paths: I) -> Result<HashIndex, Error>
+    where
+        I: IntoIterator,
+        I::Item: AsRef<str>,
+    {
+        HashIndex::with_select(state, type_name, "", match_paths)
+    }
+
+    /// Indexes the object type `type_name` of `state` by `match_paths`,
+    /// selecting along `select_path`: a match returns the records the path
+    /// reaches from the matching ones (Java's `HollowHashIndex(engine,
+    /// type, selectField, matchFields...)`). An empty select path selects
+    /// the matching records, as [`new`](HashIndex::new) does.
+    ///
+    /// O(records of the type, and of the collections the paths cross).
+    ///
+    /// # Errors
+    ///
+    /// As [`new`](HashIndex::new); [`Error::InvalidFieldPath`] also when
+    /// the select path does not resolve.
+    pub fn with_select<I>(
         state: &ReadState,
         type_name: &str,
         select_path: &str,

@@ -317,6 +317,29 @@ fn a_corrupt_initial_snapshot_fails() {
     assert_eq!(consumer.metrics().failed_snapshot_transitions, 1);
 }
 
+/// Each error of a chain describes its own layer: walking `source()` from a
+/// failed refresh of a corrupt blob, no message repeats the one after it
+/// (each printed its cause, which `source()` returned again).
+#[test]
+fn an_error_chain_says_each_thing_once() {
+    let consumer = Consumer::builder(COLLECTIONS.store().corrupt("snapshot-1")).build();
+    let err = consumer.refresh_to(1).unwrap_err();
+    let mut messages = vec![err.to_string()];
+    let mut next = std::error::Error::source(&err);
+    while let Some(err) = next {
+        messages.push(err.to_string());
+        next = err.source();
+    }
+    assert!(messages.len() >= 3, "{messages:?}");
+    assert_eq!(messages[0], "loading snapshot-1 failed");
+    assert!(messages[1].starts_with("in "), "the type: {messages:?}");
+    for pair in messages.windows(2) {
+        assert!(!pair[0].contains(&pair[1]), "{messages:?}");
+    }
+    let joined = messages.join(": ");
+    assert!(joined.contains("hollow blob"), "{joined}");
+}
+
 /// A failure mid-blob, at the first delta of a plan, leaves the consumer
 /// on the bundle it had: nothing of the partial work is visible.
 #[test]
@@ -409,7 +432,8 @@ fn a_schema_change_loads_a_snapshot() {
         if !filtered {
             // The hash of the schemas is Java's HollowSchemaHash.
             assert_eq!(
-                crate::consumer::client::schema_hash(bundle.state()),
+                crate::schema::schema_hash(bundle.state().types().iter().map(|t| t.schema()))
+                    .to_string(),
                 *recorded
             );
         }
@@ -791,4 +815,37 @@ fn a_refresh_cancelled_after_its_last_blob_publishes_nothing() {
     consumer2.add_listener(Arc::clone(&recorder));
     assert_version(&consumer2.refresh_to(4).unwrap(), &COLLECTIONS, 4);
     assert!(transitions(&recorder.take()).starts_with("snapshot:"));
+}
+
+/// A blob stream that does not end where the blob does (here, never)
+/// does not hang a refresh: the consumer reads on past a blob's data only
+/// a little, for a caching retriever to see its stream's end. It drained
+/// every stream to its end.
+#[test]
+fn a_stream_that_does_not_end_with_its_blob_does_not_hang_a_refresh() {
+    struct EndlessTail(MemStore);
+    impl BlobRetriever for EndlessTail {
+        fn snapshot(&self, desired: i64) -> io::Result<Option<Blob>> {
+            self.0.snapshot(desired)
+        }
+        fn delta(&self, current: i64, desired: i64) -> io::Result<Option<Blob>> {
+            self.0.delta(current, desired)
+        }
+        fn reverse_delta(&self, current: i64, desired: i64) -> io::Result<Option<Blob>> {
+            self.0.reverse_delta(current, desired)
+        }
+        fn open(&self, blob: &Blob) -> io::Result<Box<dyn Read + Send>> {
+            Ok(Box::new(self.0.open(blob)?.chain(io::repeat(0))))
+        }
+    }
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let consumer = Consumer::builder(EndlessTail(COLLECTIONS.store())).build();
+        let reached = consumer.refresh_to(1).map(|b| b.version());
+        let _ = done.send(reached.map_err(|e| e.to_string()));
+    });
+    let reached = finished
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the refresh ends");
+    assert_eq!(reached, Ok(Some(1)));
 }
