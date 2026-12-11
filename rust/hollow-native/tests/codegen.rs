@@ -21,27 +21,36 @@ use hollow_native::model::{FieldOptions, HollowType, Model};
 use hollow_native::schema::Schema;
 
 #[path = "generated/inputs.rs"]
+#[rustfmt::skip]
 mod inputs;
 
 use inputs::{config, dir, schemas};
 
 #[path = "generated/awkward.rs"]
+#[rustfmt::skip]
 mod awkward;
 #[path = "generated/catalog.rs"]
+#[rustfmt::skip]
 mod catalog;
 #[path = "generated/collections.rs"]
+#[rustfmt::skip]
 mod collections;
 #[path = "generated/edge-dedup.rs"]
+#[rustfmt::skip]
 mod edge_dedup;
 #[path = "generated/edge-empty-types.rs"]
+#[rustfmt::skip]
 mod edge_empty_types;
 #[path = "generated/edge-null-sentinels.rs"]
+#[rustfmt::skip]
 mod edge_null_sentinels;
 #[path = "generated/mapped.rs"]
+#[rustfmt::skip]
 mod mapped;
 #[path = "../examples/models/mapped.rs"]
 mod mapped_model;
 #[path = "generated/movie.rs"]
+#[rustfmt::skip]
 mod movie;
 
 /// The object mapper's model, as schemas: the golden's input is what the

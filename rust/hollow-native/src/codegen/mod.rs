@@ -384,14 +384,16 @@ pub fn generate(schemas: &[Schema], config: &Config) -> Result<String, Error> {
 }
 
 /// Appends `#[hollow(...)]` with `options`, if any, indented by `indent`:
-/// on one line, or one option per line when that is longer than rustfmt's
-/// 100 columns, as rustfmt writes it.
+/// on one line, or one option per line when they are longer than rustfmt
+/// keeps on one (70 columns, its `attr_fn_like_width`), as rustfmt writes
+/// it.
 fn push_options(out: &mut String, indent: &str, options: &[String]) {
     if options.is_empty() {
         return;
     }
-    let line = format!("{indent}#[hollow({})]", options.join(", "));
-    if line.len() <= 100 {
+    let joined = options.join(", ");
+    let line = format!("{indent}#[hollow({joined})]");
+    if joined.len() <= 70 && line.len() <= 100 {
         out.push_str(&line);
         out.push('\n');
         return;
