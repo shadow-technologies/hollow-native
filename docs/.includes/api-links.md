@@ -163,6 +163,7 @@
 [hollow_native::index::UniqueKeyIndex::primary_key]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.UniqueKeyIndex.html#method.primary_key
 [hollow_native::index::Updatable]: https://docs.rs/hollow-native/latest/hollow_native/index/trait.Updatable.html
 [hollow_native::model]: https://docs.rs/hollow-native/latest/hollow_native/model/index.html
+[hollow_native::model::AttachIndex]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.AttachIndex.html
 [hollow_native::model::EnumRef]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.EnumRef.html
 [hollow_native::model::Error]: https://docs.rs/hollow-native/latest/hollow_native/model/enum.Error.html
 [hollow_native::model::HashIndex]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.HashIndex.html

@@ -22,7 +22,9 @@ Some general rules of the translation:
   without `with`.
 * Exceptions become `Result`s whose errors are enums (`producer::Error`,
   `consumer::Error`, ...) implementing `std::error::Error`; a corrupt blob or
-  a bad key is an error or a miss, never a panic.
+  a bad key is an error or a miss, never a panic. An error's message
+  describes its own layer, and `source()` is Java's `getCause()`: walk it
+  to log the whole chain ([how](production.md#when-things-fail)).
 * Null is `Option`: every read returns one, and lookups that can miss
   return `None` instead of null or `-1`. Ordinals are never `-1`.
 * Getters drop the `get` prefix and use snake case (`release_year()`).
@@ -149,7 +151,7 @@ the two mappers store differently, are in
 | `HollowConsumer.withBlobRetriever(r)...build()` | [`Consumer::builder(r)...build()`][hollow_native::consumer::Consumer::builder]; every option is on [Consume](consume.md#creating-a-consumer) |
 | `triggerRefresh()`, `triggerRefreshTo(v)`, `triggerRefreshTo(VersionInfo)` | `refresh()`, `refresh_to(v)`, `refresh_with(target, &cancel)` |
 | `triggerAsyncRefresh()`, `triggerAsyncRefreshWithDelay(ms)` | a [`Follower`][hollow_native::consumer::Follower], or a thread of yours calling `refresh` |
-| `getCurrentVersionId()`, `getStateEngine()` | `consumer.current()`, then `bundle.version()`, `bundle.state()` |
+| `getCurrentVersionId()`, `getStateEngine()` | `consumer.current()`, then `bundle.version()`, `bundle.state()`; on a hot path of many threads, a [`BundleReader`][hollow_native::consumer::BundleReader] per thread (`consumer.reader()`) |
 | `withGeneratedAPIClass(MovieAPI.class)`, `getAPI()` | `consumer.attach(Model::<Movie>::new()?)`, then `bundle.get(&attachment)` |
 | `getInitialLoad()` | `wait_for_initial_load(timeout)` |
 | `addRefreshListener`, `removeRefreshListener` | `add_listener`, `remove_listener` |
@@ -186,15 +188,15 @@ The derive generates the typed API from the Rust types, and
 | `MovieAPI` (a `HollowAPI`), `new MovieAPI(engine)` | [`View<Movie>`][hollow_native::model::View], `Model::<Movie>::new()?.bind(&state)` |
 | `getMovie(ordinal)`, `getAllMovie()` | `view.get(ordinal)`, `view.all()` |
 | `getMovieTypeAPI()` | the `View` itself |
-| `Movie` (a `HollowObject`) | `MovieRef<'a>`, a `Copy` handle |
+| `Movie` (a `HollowObject`) | `MovieRef<'a>`, a `Copy` handle; `located()` to read several fields of one found by ordinal ([Record handles](read-data.md#record-handles)) |
 | `movie.getTitle()`, boxed getters returning null | `movie.title()` returning an `Option` |
 | `movie.getTitle().getValue()` (a referenced `String`) | `movie.title()` returns the text for a `String` field; for a generated `HString` reference, read its `value()` through the handle |
 | `isTitleEqual(s)` | `movie.title() == Some(s)`, or `==` on the `HollowStr` |
 | `HollowList`: `size()`, `get(i)`, iterator | [`ListRef`][hollow_native::model::ListRef]: `len()`, `get(i)`, `iter()` |
 | `HollowSet`: iterator, `contains`, `findElement` | [`SetRef`][hollow_native::model::SetRef]: `iter()`, `contains`, `find` |
 | `HollowMap`: `entrySet`, `get`, `findKey`, `findValue`, `findEntry` | [`MapRef`][hollow_native::model::MapRef]: `iter()`, `get`, `find` |
-| `Movie.uniqueIndex(consumer)`, `MoviePrimaryKeyIndex` | [`PrimaryKeyIndex<Movie>`][hollow_native::model::PrimaryKeyIndex], attached with `attach_index` |
-| `UniqueKeyIndex.from(...)`, `HashIndex.from(...)`, `HashIndexSelect` | `UniqueIndex<Movie>`, `model::HashIndex<Movie>`, `model::HashIndex<Movie, Actor>` |
+| `Movie.uniqueIndex(consumer)`, `MoviePrimaryKeyIndex` | [`PrimaryKeyIndex<Movie>`][hollow_native::model::PrimaryKeyIndex], attached with `consumer.attach(movies.primary_key_index())`; it indexes the model's key |
+| `UniqueKeyIndex.from(...)`, `HashIndex.from(...)`, `HashIndexSelect` | `UniqueIndex<Movie>`, `model::HashIndex<Movie>`, `model::HashIndex<Movie, Actor>`, attached with `movies.unique_index(paths)`, `movies.hash_index(paths)`, `movies.hash_index_with_select(&actors, path, paths)` |
 | `setGetterPrefix`, `setUseBooleanFieldErgonomics`, `withHollowPrimitiveTypes` | Not generated: getters are the snake-case field names |
 
 </div>
@@ -208,9 +210,9 @@ The derive generates the typed API from the Rust types, and
 | `HollowPrimaryKeyIndex(engine, type, fields...)` | [`UniqueKeyIndex::new(&state, type, paths)`][hollow_native::index::UniqueKeyIndex::new], or [`UniqueKeyIndex::primary_key`][hollow_native::index::UniqueKeyIndex::primary_key] for the schema's key |
 | `getMatchingOrdinal(keys...)` | `find(key)` returning `Option<Ordinal>`; a compound key is a tuple |
 | `containsDuplicates()`, `getDuplicateKeys()` | `contains_duplicates()`, `duplicate_keys()` |
-| `HollowHashIndex(engine, type, select, match...)` | [`index::HashIndex::new`][hollow_native::index::HashIndex::new], `HashIndex::with_select` |
+| `HollowHashIndex(engine, type, "", match...)`, `HollowHashIndex(engine, type, select, match...)` | [`index::HashIndex::new(&state, type, match_paths)`][hollow_native::index::HashIndex::new], [`HashIndex::with_select(&state, type, select, match_paths)`][hollow_native::index::HashIndex::with_select] |
 | `findMatches(...)`, `HollowHashIndexResult`, `HollowOrdinalIterator` | `find_matches(key)`, [`Matches`][hollow_native::index::Matches] (`len`, `iter`, `get`) |
-| `listenForDeltaUpdates()`, `detachFromDeltaUpdates()` | `consumer.attach_index(...)`, and dropping the `Attachment`; `updated(&next)` by hand |
+| `listenForDeltaUpdates()`, `detachFromDeltaUpdates()` | `consumer.attach(model.primary_key_index())` for a typed index, `consumer.attach_index(...)` for any other, and dropping the `Attachment`; `updated(&next)` by hand |
 | `approxHeapFootprintInBytes()` | `approx_heap_size()` |
 | `GenericHollowObject`, `GenericHollowList`, ... | The type states of [`read`][hollow_native::read]: `ObjectState::read_str(ordinal, field)`, `SetState::record(ordinal)`, ... |
 | `findElement`, `findKey`, `findValue`, `findEntry` | `SetRecord::find`, `MapRecord::find` |

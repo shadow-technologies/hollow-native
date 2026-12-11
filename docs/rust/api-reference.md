@@ -62,7 +62,7 @@ the Rust type or function behind it.
 | --- | --- |
 | Announcement watcher | [`consumer::AnnouncementWatcher`][hollow_native::consumer::AnnouncementWatcher] |
 | Announcer | [`producer::Announcer`][hollow_native::producer::Announcer] |
-| Attachment (no Java term) | [`consumer::Attachment`][hollow_native::consumer::Attachment], [`consumer::Attach`][hollow_native::consumer::Attach] |
+| Attachment (no Java term) | [`consumer::Attachment`][hollow_native::consumer::Attachment], [`consumer::Attach`][hollow_native::consumer::Attach]; a typed index's is a [`model::AttachIndex`][hollow_native::model::AttachIndex] |
 | Blob | [`blob::Blob`][hollow_native::blob::Blob] (its identity), [`producer::StagedBlob`][hollow_native::producer::StagedBlob] (its bytes, published) |
 | Blob retriever | [`consumer::BlobRetriever`][hollow_native::consumer::BlobRetriever] |
 | Bundle (no Java term) | [`consumer::Bundle`][hollow_native::consumer::Bundle] |
