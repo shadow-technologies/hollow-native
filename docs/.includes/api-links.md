@@ -170,6 +170,8 @@
 [hollow_native::producer::Error]: https://docs.rs/hollow-native/latest/hollow_native/producer/enum.Error.html
 [hollow_native::producer::Error::Populate]: https://docs.rs/hollow-native/latest/hollow_native/producer/enum.Error.html#variant.Populate
 [hollow_native::producer::Error::Validation]: https://docs.rs/hollow-native/latest/hollow_native/producer/enum.Error.html#variant.Validation
+[hollow_native::producer::InMemoryBlobStager]: https://docs.rs/hollow-native/latest/hollow_native/producer/struct.InMemoryBlobStager.html
+[hollow_native::producer::InMemoryPublisher]: https://docs.rs/hollow-native/latest/hollow_native/producer/struct.InMemoryPublisher.html
 [hollow_native::producer::IncrementalProducer]: https://docs.rs/hollow-native/latest/hollow_native/producer/struct.IncrementalProducer.html
 [hollow_native::producer::Listener]: https://docs.rs/hollow-native/latest/hollow_native/producer/trait.Listener.html
 [hollow_native::producer::Metrics]: https://docs.rs/hollow-native/latest/hollow_native/producer/struct.Metrics.html

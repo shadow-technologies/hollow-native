@@ -66,6 +66,8 @@
 //! - [`hollow_native::producer::Error`]
 //! - [`hollow_native::producer::Error::Populate`]
 //! - [`hollow_native::producer::Error::Validation`]
+//! - [`hollow_native::producer::InMemoryBlobStager`]
+//! - [`hollow_native::producer::InMemoryPublisher`]
 //! - [`hollow_native::producer::IncrementalProducer`]
 //! - [`hollow_native::producer::Listener`]
 //! - [`hollow_native::producer::Metrics`]
@@ -170,6 +172,8 @@ use hollow_native::producer as _;
 use hollow_native::producer::Announcer as _;
 use hollow_native::producer::Cycle as _;
 use hollow_native::producer::Error as _;
+use hollow_native::producer::InMemoryBlobStager as _;
+use hollow_native::producer::InMemoryPublisher as _;
 use hollow_native::producer::IncrementalProducer as _;
 use hollow_native::producer::Listener as _;
 use hollow_native::producer::Metrics as _;
