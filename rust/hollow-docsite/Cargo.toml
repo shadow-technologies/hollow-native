@@ -16,5 +16,10 @@ publish = false
 [dependencies]
 hollow-native = { path = "../hollow-native", features = ["derive"] }
 
+# The build script generates the structs of movie.hollow (src/movie_api.rs),
+# as a consumer crate that has only the schema does.
+[build-dependencies]
+hollow-native = { path = "../hollow-native" }
+
 [lints]
 workspace = true

@@ -19,9 +19,8 @@
 //!   each exists, is not what the links generate.
 //!
 //! The tests of this crate check the rest: that `movie.hollow` is the schema
-//! of [`movie::Movie`], that `src/movie_api.rs` is what `codegen::generate`
-//! writes for it, and that every recorded output is what the samples print
-//! today. After changing what a sample prints, rewrite the recorded outputs
+//! of [`movie::Movie`] (its build script generates [`movie_api`] from that
+//! file), and that every recorded output is what the samples print today. After changing what a sample prints, rewrite the recorded outputs
 //! with
 //!
 //! ```text
@@ -34,10 +33,12 @@
 
 #![deny(unsafe_code)]
 
+pub mod api_links;
 pub mod movie;
+pub mod movie_api;
 pub mod quickstart;
-
-mod api_links;
 
 #[cfg(test)]
 mod testing;
+#[cfg(test)]
+mod walkthrough;
