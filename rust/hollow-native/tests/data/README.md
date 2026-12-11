@@ -76,3 +76,24 @@ copied to `DIR/snapshot-1`, and `--filter FILE` for a filtered state):
 | `spike-mixed-snapshot-1.blob` | none | -3291364 |
 | `collections-snapshot-1.blob` | none | 1168523904 |
 | `collections-snapshot-1.blob` | `{"rules":[{"op":"exclude","type":"Book"},{"op":"include","type":"Book","field":"n"},{"op":"excludeRecursive","type":"SetOfTag"}]}` | -902660182 |
+
+## The index edge fixture
+
+`index-edge-snapshot.blob` is the edge fixture of the Go index tests
+(`go/index/edge_fixture_test.go`): a snapshot covering every field type,
+nulls, the values Hollow reads nulls as, NaN and -0, duplicate keys,
+references that expand, and lists, sets and maps. `index-edge-probe.txt` is
+the query script `go/index/probe_java_test.go` writes for it, and
+`index-edge-probe.golden` is a copy of `go/index/testdata/java-edge-probe.golden`:
+the answers Java's `HollowPrimaryKeyIndex` and `HollowHashIndex` give to that
+script on that snapshot. The unit test `index::golden` answers the script
+with the Rust indexes and compares with Java's answers, allowing only the
+deliberate differences Go's test allows. The snapshot and the script were
+written, from `go/`, with:
+
+```sh
+INDEX_PROBE_DIR="$dir" go test ./index -run TestWriteJavaProbeInputs
+```
+
+and copied from `$dir/snapshot.bin` and `$dir/queries.txt`. The Go writer is
+deterministic, so the ordinals the script names are those of this snapshot.

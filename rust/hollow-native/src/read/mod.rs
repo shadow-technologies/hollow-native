@@ -168,9 +168,9 @@ pub use collection::{
 };
 pub use error::Error;
 pub use filter::TypeFilter;
-pub use key::{Key, KeyValue};
 pub(crate) use hash_key::bind_hash_keys;
 pub(crate) use key::Converted;
+pub use key::{Key, KeyValue};
 pub(crate) use object::FieldKind;
 pub use object::{Column, ColumnType, FieldValue, ObjectRecord, ObjectState};
 pub use ordinals::{OrdinalSet, Ordinals};

@@ -30,8 +30,7 @@ use super::object::FieldKind;
 /// | reference (a path ending in `!`, or a hash index path ending at a reference) | `Ref`; `Int` or `Long` within `i32`'s range |
 ///
 /// A reference compares as Java compares it, as an `int` ordinal: -1 stands
-/// for a null reference where a lookup matches nulls (a unique key index,
-/// a set's or map's hash key), and other negative values match nothing.
+/// for a null reference, and other negative values match nothing.
 ///
 /// `Null` stands for a null field. Where it matches, and the values Hollow
 /// reads nulls as (a null `int` is indexed as `i32::MIN`), are documented

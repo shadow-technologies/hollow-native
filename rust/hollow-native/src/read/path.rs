@@ -173,7 +173,9 @@ fn resolve_into<'t>(
             TypeState::Object(state) => {
                 let fields = state.schema().fields();
                 let Some(index) = fields.iter().position(|f| f.name() == name) else {
-                    return Err(PathError::Invalid(format!("no field {name} in {type_name}")));
+                    return Err(PathError::Invalid(format!(
+                        "no field {name} in {type_name}"
+                    )));
                 };
                 Segment::Field {
                     state,
@@ -214,9 +216,9 @@ fn resolve_into<'t>(
         return Ok(());
     }
     while let Some(type_name) = leads_to {
-        *budget = budget.checked_sub(1).ok_or_else(|| {
-            PathError::Invalid(format!("expanding into {type_name} never ends"))
-        })?;
+        *budget = budget
+            .checked_sub(1)
+            .ok_or_else(|| PathError::Invalid(format!("expanding into {type_name} never ends")))?;
         let Some(t) = find_type(types, type_name) else {
             return Err(PathError::NotBindable(format!(
                 "type {type_name} is not in the state"
@@ -296,7 +298,6 @@ impl KeyPath {
     pub(crate) fn field_type(&self) -> &FieldType {
         &self.field_type
     }
-
 
     /// The record holding the value for the record at `ordinal` of the
     /// path's first type, and the value's position; `None` when a reference

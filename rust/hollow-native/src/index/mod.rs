@@ -41,10 +41,22 @@
 //! however a consumer has moved on since. To follow a consumer, an index is
 //! updated into a new value for the next state with
 //! [`updated`](UniqueKeyIndex::updated), which reuses what it can: the
-//! whole index when the indexed types did not change, the previous table
-//! with the delta's removed and added records applied when a few changed,
-//! and a full rebuild otherwise. A consumer does this for every version it
+//! whole index when the types it reads did not change, and a full rebuild
+//! otherwise. (A unique key index will also update a copy of its table with
+//! a delta's removed and added records, as Java's does, once states record
+//! the changes between them.) A consumer does this for every version it
 //! publishes, before publishing it, for the indexes attached to it.
+//!
+//! # Memory
+//!
+//! A unique key index is one table of ordinals, bit-packed, that takes at
+//! most the memory of Java's `HollowPrimaryKeyIndex` for the same records,
+//! and spends the room Java leaves empty on a few bits of each key's hash,
+//! which let a lookup skip most of the records it probes without reading
+//! them. A hash index is four packed arrays: a table of keys, one record
+//! per key whose fields a lookup compares, and the selected ordinals of
+//! each key. [`approx_heap_size`](UniqueKeyIndex::approx_heap_size) reports
+//! them.
 //!
 //! # Keys, nulls and mismatches
 //!
@@ -55,7 +67,8 @@
 //! checks:
 //!
 //! - A null `int` or `long` field is indexed under the value Hollow reads it
-//!   as, `i32::MIN` or `i64::MIN`; a null `float` or `double` as NaN.
+//!   as, `i32::MIN` or `i64::MIN`; a null reference as -1; a null `float`
+//!   or `double` as NaN.
 //! - A unique key compares `float` and `double` with `==`, so NaN finds
 //!   nothing; a hash index compares their bits, so NaN finds NaN (and null).
 //! - A unique key finds a null `boolean` or `string` field with
@@ -109,8 +122,6 @@
 //! ```
 
 mod error;
-#[cfg(test)]
-mod golden;
 mod hash;
 mod table;
 mod unique;
@@ -155,16 +166,4 @@ fn object_type<'s>(state: &'s ReadState, type_name: &str) -> Result<&'s Arc<Obje
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Indexes and lookup results can be shared between threads.
-    #[test]
-    fn types_are_send_and_sync() {
-        fn check<T: Send + Sync>() {}
-        check::<UniqueKeyIndex>();
-        check::<HashIndex>();
-        check::<Matches<'static>>();
-        check::<Error>();
-    }
-}
+mod tests;

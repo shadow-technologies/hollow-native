@@ -291,8 +291,12 @@ impl HashIndex {
                 },
             });
         }
-        let (plan, match_types) =
-            Plan::compile(next, &shape.type_name, &shape.select_path, &shape.match_paths)?;
+        let (plan, match_types) = Plan::compile(
+            next,
+            &shape.type_name,
+            &shape.select_path,
+            &shape.match_paths,
+        )?;
         let shape = if match_types == shape.match_types {
             Arc::clone(shape)
         } else {
@@ -381,7 +385,10 @@ impl Plan {
                     .iter()
                     .find(|n| n.base == Some(base))
                     .map_or(type_name, |n| n.state.name());
-                (FieldReader::ordinal(), FieldType::Reference(node.to_owned()))
+                (
+                    FieldReader::ordinal(),
+                    FieldType::Reference(node.to_owned()),
+                )
             } else {
                 let key_path = KeyPath::new(&segments[split..])
                     .ok_or_else(|| invalid(path, "the path names no field".to_owned()))?;
@@ -449,7 +456,13 @@ impl Plan {
     /// `HollowIndexerTraversalNode` does: the elements of a collection each
     /// give their own combinations, the children of a record or a map entry
     /// combine as a cross product, and a null reference gives none.
-    fn visit(&self, n: usize, o: Ordinal, row: &mut [Ordinal], next: &mut dyn FnMut(&mut [Ordinal])) {
+    fn visit(
+        &self,
+        n: usize,
+        o: Ordinal,
+        row: &mut [Ordinal],
+        next: &mut dyn FnMut(&mut [Ordinal]),
+    ) {
         let node = &self.nodes[n];
         if let Some(base) = node.base {
             row[base] = o;
@@ -508,7 +521,9 @@ impl Plan {
         let Some(target) = node.state.as_object().and_then(|s| s.read_ref(o, field)) else {
             return;
         };
-        self.visit(child, target, row, &mut |row| self.visit_refs(n, o, i + 1, row, next));
+        self.visit(child, target, row, &mut |row| {
+            self.visit_refs(n, o, i + 1, row, next)
+        });
     }
 }
 
@@ -563,7 +578,8 @@ impl<'p> Groups<'p> {
                 let id = self.hashes.len() as u32;
                 self.slots[b] = id + 1;
                 self.hashes.push(h);
-                self.reps.extend(plan.match_bases.iter().map(|&base| row[base]));
+                self.reps
+                    .extend(plan.match_bases.iter().map(|&base| row[base]));
                 return Some(id);
             }
             let id = slot as usize - 1;
@@ -642,7 +658,13 @@ impl Table {
     }
 
     /// Packs grouped matches into the index's tables.
-    fn pack(plan: Plan, hashes: &[u64], reps: &[Ordinal], group_of: &[u32], selected: &[Ordinal]) -> Table {
+    fn pack(
+        plan: Plan,
+        hashes: &[u64],
+        reps: &[Ordinal],
+        group_of: &[u32],
+        selected: &[Ordinal],
+    ) -> Table {
         let groups = hashes.len();
         // A counting sort of the selected ordinals by group, keeping their
         // order.
@@ -729,7 +751,10 @@ impl Table {
         }
         let mut h = KEY_SEED;
         for (i, field) in fields.iter().enumerate() {
-            h = fold(h, Query::new(field.reader.kind(), key.field(i), Mode::Hash)?.hash());
+            h = fold(
+                h,
+                Query::new(field.reader.kind(), key.field(i), Mode::Hash)?.hash(),
+            );
         }
         self.probe(h, |id| {
             fields.iter().enumerate().all(|(i, field)| {
@@ -762,6 +787,14 @@ impl Table {
             }
         }
         None
+    }
+}
+
+impl HashIndex {
+    /// Whether the two indexes share their tables.
+    #[cfg(test)]
+    pub(super) fn shares_table_with(&self, other: &HashIndex) -> bool {
+        Arc::ptr_eq(&self.inner.table, &other.inner.table)
     }
 }
 

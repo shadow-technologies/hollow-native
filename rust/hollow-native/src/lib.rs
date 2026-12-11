@@ -15,16 +15,16 @@
 //!   compression hooks, the announcement file, and [`blob::DecodeError`],
 //!   the error every decoder of blob data returns.
 //! - [`read`]: immutable read states loaded from snapshots, records read
-//!   in place, type filters and the state checksum. Applying deltas and
-//!   hash-key lookups are declared, documented and not built yet: they
-//!   panic with `todo!()`.
+//!   in place, lookups by hash key inside sets and maps, type filters and
+//!   the state checksum. Applying deltas is declared, documented and not
+//!   built yet: it panics with `todo!()`.
+//! - [`index`]: unique key and hash indexes, as immutable values that
+//!   follow a state.
 //!
 //! The rest of the consumer side is designed but not built yet: its API is
 //! declared and documented, for review, and the functions that do the work
 //! panic with `todo!()`.
 //!
-//! - [`index`]: unique key and hash indexes, as immutable values that
-//!   follow a state.
 //! - [`consumer`]: refreshing from a blob store, and publishing each version
 //!   as a bundle of its state and the values attached to it.
 //!

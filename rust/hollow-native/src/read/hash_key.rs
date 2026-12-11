@@ -111,7 +111,11 @@ pub(crate) fn bind_hash_keys(types: &mut [TypeState]) {
                 set.schema().element_type(),
                 set.schema().hash_key(),
             ),
-            TypeState::Map(map) => (&map.binding, map.schema().key_type(), map.schema().hash_key()),
+            TypeState::Map(map) => (
+                &map.binding,
+                map.schema().key_type(),
+                map.schema().hash_key(),
+            ),
             TypeState::Object(_) | TypeState::List(_) => continue,
         };
         let Some(paths) = paths else { continue };
@@ -273,7 +277,9 @@ fn stored_field_hash(record: ObjectRecord<'_>, field: usize, path: &KeyPath) -> 
 
 /// Java's `String.hashCode` over UTF-16 code units.
 fn java_string_hash_units(units: impl Iterator<Item = u16>) -> i32 {
-    units.fold(0i32, |h, unit| h.wrapping_mul(31).wrapping_add(i32::from(unit)))
+    units.fold(0i32, |h, unit| {
+        h.wrapping_mul(31).wrapping_add(i32::from(unit))
+    })
 }
 
 impl SetState {
@@ -305,7 +311,10 @@ mod tests {
     #[test]
     fn string_hashes_agree() {
         for s in ["", "a", "Best Actor", "héllo", "日本語", "emoji 😀"] {
-            assert_eq!(java_string_hash(s), java_string_hash_units(s.encode_utf16()));
+            assert_eq!(
+                java_string_hash(s),
+                java_string_hash_units(s.encode_utf16())
+            );
         }
     }
 

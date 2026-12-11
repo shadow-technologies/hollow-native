@@ -57,7 +57,12 @@ fn answer(out: &mut String, state: &ReadState, n: usize, q: &Query) -> Result<()
         .iter()
         .map(|path| field_path_type(state, &q.type_name, path))
         .collect::<Result<Vec<_>, _>>()?;
-    let _ = writeln!(out, "query {n} {kind} {} {}", q.type_name, q.fields.join(","));
+    let _ = writeln!(
+        out,
+        "query {n} {kind} {} {}",
+        q.type_name,
+        q.fields.join(",")
+    );
     match q.kind {
         QueryKind::PrimaryKey => {
             let index = UniqueKeyIndex::new(state, &q.type_name, &q.fields)?;
@@ -72,8 +77,11 @@ fn answer(out: &mut String, state: &ReadState, n: usize, q: &Query) -> Result<()
             let index = HashIndex::new(state, &q.type_name, &q.select, &q.fields)?;
             for key in &q.keys {
                 let ordinals = with_key(key, &types, |key| {
-                    let found: Vec<String> =
-                        index.find_matches(key).iter().map(|o| o.to_string()).collect();
+                    let found: Vec<String> = index
+                        .find_matches(key)
+                        .iter()
+                        .map(|o| o.to_string())
+                        .collect();
                     found.join(",")
                 })?;
                 write_key(out, key);
@@ -97,7 +105,9 @@ fn find_by_hash_key(out: &mut String, state: &ReadState, q: &Query) -> Result<()
         (QueryKind::SetFind, TypeState::Set(set)) => set.hash_key_types(),
         (QueryKind::MapFind, TypeState::Map(map)) => map.hash_key_types(),
         _ => {
-            return Err(format!("{}: {} is a {} type", q.kind.name(), q.type_name, t.kind()).into());
+            return Err(
+                format!("{}: {} is a {} type", q.kind.name(), q.type_name, t.kind()).into(),
+            );
         }
     };
     for key in &q.keys {
@@ -143,7 +153,9 @@ fn field_path_type(state: &ReadState, type_name: &str, path: &str) -> Result<Fie
     // never end.
     for i in 0..parts.len() + state.types().len() + 1 {
         let Some(objects) = state.object_type(type_name) else {
-            return Err(format!("field path {path}: {type_name} is not an object type"));
+            return Err(format!(
+                "field path {path}: {type_name} is not an object type"
+            ));
         };
         let fields = objects.schema().fields();
         let field = if let Some(part) = parts.get(i) {
@@ -155,7 +167,9 @@ fn field_path_type(state: &ReadState, type_name: &str, path: &str) -> Result<Fie
         } else if let [field] = fields {
             field
         } else {
-            return Err(format!("field path {path} ends at multi-field type {type_name}"));
+            return Err(format!(
+                "field path {path} ends at multi-field type {type_name}"
+            ));
         };
         match field.field_type() {
             FieldType::Reference(target) => type_name = target,
@@ -263,8 +277,14 @@ mod tests {
     fn field_path_types() {
         let state = state("edge-dedup-snapshot-1.blob");
         assert_eq!(field_path_type(&state, "Movie", "id"), Ok(FieldType::Long));
-        assert_eq!(field_path_type(&state, "Movie", "title"), Ok(FieldType::String));
-        assert_eq!(field_path_type(&state, "Movie", "title.value"), Ok(FieldType::String));
+        assert_eq!(
+            field_path_type(&state, "Movie", "title"),
+            Ok(FieldType::String)
+        );
+        assert_eq!(
+            field_path_type(&state, "Movie", "title.value"),
+            Ok(FieldType::String)
+        );
         assert!(field_path_type(&state, "Movie", "tags").is_err());
         assert!(field_path_type(&state, "Movie", "nope").is_err());
     }

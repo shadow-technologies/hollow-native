@@ -13,8 +13,8 @@
 //! them. A null `boolean` is the value 2; a null `string` or `bytes` is
 //! [`Value::Null`].
 
-use crate::read::{Converted, FieldKind, HollowStr, KeyValue, Ordinal};
 use crate::read::path::KeyPath;
+use crate::read::{Converted, FieldKind, HollowStr, KeyValue, Ordinal};
 
 /// The canonical NaN of a `float`, as `Float.floatToIntBits` gives it.
 const CANONICAL_NAN_32: u64 = 0x7fc0_0000;
@@ -284,7 +284,9 @@ impl FieldReader {
         };
         let (record, field) = path.reach(ordinal)?;
         Some(match self.kind {
-            FieldKind::Int => Value::Bits(i64::from(record.read_int(field).unwrap_or(i32::MIN)) as u64),
+            FieldKind::Int => {
+                Value::Bits(i64::from(record.read_int(field).unwrap_or(i32::MIN)) as u64)
+            }
             FieldKind::Long => Value::Bits(record.read_long(field).unwrap_or(i64::MIN) as u64),
             FieldKind::Reference => {
                 Value::Bits(record.read_ref(field).map_or(-1, i64::from) as u64)
@@ -315,13 +317,22 @@ mod tests {
     /// `&str` finds stored text without encoding it into a buffer.
     #[test]
     fn text_hashes_as_its_stored_encoding() {
-        for text in ["", "a", "exactly8", "héllo", "日本語のテキスト", "emoji 😀", "\u{3fff}\u{4000}\u{ffff}"] {
+        for text in [
+            "",
+            "a",
+            "exactly8",
+            "héllo",
+            "日本語のテキスト",
+            "emoji 😀",
+            "\u{3fff}\u{4000}\u{ffff}",
+        ] {
             let mut stored = Vec::new();
             for unit in text.encode_utf16() {
                 varint::push_vint(&mut stored, i32::from(unit));
             }
             assert_eq!(hash_text(text), hash_bytes(&stored), "{text}");
-            let query = Query::new(FieldKind::String, KeyValue::String(text), Mode::Unique).unwrap();
+            let query =
+                Query::new(FieldKind::String, KeyValue::String(text), Mode::Unique).unwrap();
             assert_eq!(query.hash(), Value::Var(&stored).hash(), "{text}");
             assert!(query.matches(&Value::Var(&stored)), "{text}");
         }
@@ -347,12 +358,27 @@ mod tests {
         let q = |k, v, m| Query::new(k, v, m);
         assert_eq!(q(K::Int, V::Long(7), Mode::Unique), Some(Query::Bits(7)));
         assert_eq!(q(K::Int, V::Long(1 << 40), Mode::Unique), None);
-        assert_eq!(q(K::Long, V::Int(-1), Mode::Unique), Some(Query::Bits(u64::MAX)));
-        assert_eq!(q(K::Reference, V::Int(-1), Mode::Hash), Some(Query::Bits(u64::MAX)));
+        assert_eq!(
+            q(K::Long, V::Int(-1), Mode::Unique),
+            Some(Query::Bits(u64::MAX))
+        );
+        assert_eq!(
+            q(K::Reference, V::Int(-1), Mode::Hash),
+            Some(Query::Bits(u64::MAX))
+        );
         assert_eq!(q(K::Float, V::Float(f32::NAN), Mode::Unique), None);
-        assert_eq!(q(K::Float, V::Double(f64::NAN), Mode::Hash), Some(Query::Bits(CANONICAL_NAN_32)));
-        assert_eq!(q(K::Double, V::Float(1.5), Mode::Hash), Some(Query::Bits(1.5f64.to_bits())));
-        assert_eq!(q(K::Boolean, V::Null, Mode::Unique), Some(Query::Bits(NULL_BOOL)));
+        assert_eq!(
+            q(K::Float, V::Double(f64::NAN), Mode::Hash),
+            Some(Query::Bits(CANONICAL_NAN_32))
+        );
+        assert_eq!(
+            q(K::Double, V::Float(1.5), Mode::Hash),
+            Some(Query::Bits(1.5f64.to_bits()))
+        );
+        assert_eq!(
+            q(K::Boolean, V::Null, Mode::Unique),
+            Some(Query::Bits(NULL_BOOL))
+        );
         assert_eq!(q(K::String, V::Null, Mode::Unique), Some(Query::Null));
         assert_eq!(q(K::String, V::Null, Mode::Hash), None);
         assert_eq!(q(K::Int, V::Null, Mode::Unique), None);

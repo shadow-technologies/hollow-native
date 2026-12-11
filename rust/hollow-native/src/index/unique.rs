@@ -286,11 +286,13 @@ impl UniqueKeyIndex {
     /// NaN equals NaN and null equals null. Scans the table: O(records).
     pub fn duplicate_keys(&self) -> impl Iterator<Item = DuplicateKey<'_>> {
         let table = &*self.inner.table;
-        table.duplicates().map(|(first_ordinal, count)| DuplicateKey {
-            key: table.record_key(first_ordinal).unwrap_or_default(),
-            count,
-            first_ordinal,
-        })
+        table
+            .duplicates()
+            .map(|(first_ordinal, count)| DuplicateKey {
+                key: table.record_key(first_ordinal).unwrap_or_default(),
+                count,
+                first_ordinal,
+            })
     }
 
     /// The state the index was built over (or updated to): every ordinal
@@ -400,12 +402,20 @@ fn bind(state: &ReadState, type_name: &str, field_paths: &[String]) -> Result<Bo
         })
         .collect::<Result<Vec<_>, _>>()?;
     let types = paths.iter().map(|p| p.field_type().clone()).collect();
-    Ok((root, paths.into_iter().map(FieldReader::new).collect(), types))
+    Ok((
+        root,
+        paths.into_iter().map(FieldReader::new).collect(),
+        types,
+    ))
 }
 
 impl Table {
     /// Indexes every record of `root`.
-    fn build(shape: &Shape, root: Arc<ObjectState>, fields: Box<[FieldReader]>) -> Result<Table, Error> {
+    fn build(
+        shape: &Shape,
+        root: Arc<ObjectState>,
+        fields: Box<[FieldReader]>,
+    ) -> Result<Table, Error> {
         let n = root.populated_ordinals().len();
         let ordinal_bits = bits_for(root.max_ordinal().map_or(0, |m| u64::from(m) + 1));
         let (size, fp_bits) = geometry(n as u64, ordinal_bits);
@@ -502,7 +512,10 @@ impl Table {
         }
         let mut h = KEY_SEED;
         for (i, field) in self.fields.iter().enumerate() {
-            h = fold(h, Query::new(field.kind(), key.field(i), Mode::Unique)?.hash());
+            h = fold(
+                h,
+                Query::new(field.kind(), key.field(i), Mode::Unique)?.hash(),
+            );
         }
         self.probe(h, |o| {
             self.fields.iter().enumerate().all(|(i, field)| {
@@ -603,6 +616,14 @@ fn record_hash(fields: &[FieldReader], ordinal: Ordinal) -> Option<u64> {
     fields.iter().try_fold(KEY_SEED, |h, field| {
         field.read(ordinal).map(|v: Value<'_>| fold(h, v.hash()))
     })
+}
+
+impl UniqueKeyIndex {
+    /// Whether the two indexes share their tables.
+    #[cfg(test)]
+    pub(super) fn shares_table_with(&self, other: &UniqueKeyIndex) -> bool {
+        Arc::ptr_eq(&self.inner.table, &other.inner.table)
+    }
 }
 
 impl Updatable for UniqueKeyIndex {

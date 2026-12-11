@@ -363,9 +363,10 @@ fn hash_keys_over_filtered_types_are_unbound() {
         .read_snapshot(&blob[..])
         .unwrap();
     assert!(state.object_type("Tag").is_none());
-    for (filtered, full) in [
-        (state.set_type("SetOfTag").unwrap(), full.set_type("SetOfTag").unwrap()),
-    ] {
+    for (filtered, full) in [(
+        state.set_type("SetOfTag").unwrap(),
+        full.set_type("SetOfTag").unwrap(),
+    )] {
         assert_eq!(filtered.hash_key_types(), None);
         for (set, full_set) in filtered.records().zip(full.records()) {
             for tag in full_set.iter() {
