@@ -155,8 +155,12 @@ impl Drop for Lineage {
 }
 
 /// [`ReadState::changes_since`]: the deltas from `ancestor`'s node to
-/// `state`'s, composed.
-pub(super) fn changes_since(state: &ReadState, ancestor: &ReadState) -> Option<StateChanges> {
+/// `state`'s, composed, for the types `wanted` accepts.
+pub(super) fn changes_since(
+    state: &ReadState,
+    ancestor: &ReadState,
+    wanted: impl Fn(&str) -> bool,
+) -> Option<StateChanges> {
     let target = state.lineage();
     let mut node = Arc::clone(ancestor.lineage());
     if Arc::ptr_eq(&node, target) {
@@ -181,7 +185,7 @@ pub(super) fn changes_since(state: &ReadState, ancestor: &ReadState) -> Option<S
     // state holds one.
     let mut touched: BTreeMap<&str, Vec<Ordinal>> = BTreeMap::new();
     for step in &steps {
-        for (name, ordinals) in &step.types {
+        for (name, ordinals) in step.types.iter().filter(|(name, _)| wanted(name)) {
             touched.entry(name).or_default().extend_from_slice(ordinals);
         }
     }

@@ -17,7 +17,9 @@ use crate::read::ReadState;
 /// the refresh that called them). A slow listener delays the refresh, never
 /// readers. A listener that panics does not fail the refresh as an error
 /// would: the panic propagates out of the refresh call, and the consumer
-/// stays on the bundle it had and remains usable.
+/// remains usable, on the bundle it had (or, for a panic in
+/// [`refresh_successful`](RefreshListener::refresh_successful), on the one
+/// just published).
 ///
 /// Versions are `None` for a consumer with no state. `requested` is
 /// [`LATEST_VERSION`](super::LATEST_VERSION) for a refresh to the newest

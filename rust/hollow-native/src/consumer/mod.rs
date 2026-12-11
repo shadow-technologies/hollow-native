@@ -96,14 +96,17 @@
 //! needs them.
 //!
 //! Refreshes run one at a time: a refresh called while another runs waits
-//! for it. Listeners, the metrics collector and attachment builders run on
-//! the refreshing thread. Every type of this module is `Send + Sync`.
+//! for it. Listeners and the metrics collector run on the refreshing
+//! thread; attachment builders too, and, when there are several, on scoped
+//! threads the refresh starts and joins before it publishes (up to
+//! [`ReadOptions::max_threads`](crate::read::ReadOptions::max_threads)).
+//! Every type of this module is `Send + Sync`.
 //!
 //! # Synchronous by design
 //!
 //! Blob I/O is [`std::io::Read`], and refreshes block the calling thread.
-//! There is no async runtime and no hidden thread: background refreshes
-//! are the [`Follower`]'s, which a program starts explicitly. An async
+//! There is no async runtime and no thread that outlives a call: background
+//! refreshes are the [`Follower`]'s, which a program starts explicitly. An async
 //! program calls [`Consumer::current`] directly (it does not block on
 //! refreshes) and runs refreshes on a blocking thread, such as tokio's
 //! `spawn_blocking(move || consumer.refresh())`. To bound a refresh in

@@ -275,6 +275,16 @@ impl FieldReader {
         self.path.as_ref()
     }
 
+    /// Whether `other` reads the same field, of the same or another state.
+    pub(super) fn same_shape(&self, other: &FieldReader) -> bool {
+        self.kind == other.kind
+            && match (&self.path, &other.path) {
+                (None, None) => true,
+                (Some(a), Some(b)) => a.same_shape(b),
+                _ => false,
+            }
+    }
+
     /// The value for the record at `ordinal`, or `None` when a reference
     /// on the way is null (or a record is missing).
     #[inline]

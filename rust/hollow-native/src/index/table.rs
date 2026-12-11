@@ -32,6 +32,19 @@ impl Packed {
     pub(super) fn heap_size(&self) -> usize {
         self.data.heap_size()
     }
+
+    /// The width of a value, in bits.
+    pub(super) fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// A mutable copy of the array.
+    pub(super) fn copy_mut(&self) -> PackedMut {
+        PackedMut {
+            data: self.data.copy_mut(),
+            width: self.width,
+        }
+    }
 }
 
 /// An array of values of `width` bits being built, all 0 to start with.

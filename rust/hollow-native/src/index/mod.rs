@@ -41,11 +41,12 @@
 //! however a consumer has moved on since. To follow a consumer, an index is
 //! updated into a new value for the next state with
 //! [`updated`](UniqueKeyIndex::updated), which reuses what it can: the
-//! whole index when the types it reads did not change, and a full rebuild
-//! otherwise. (A unique key index will also update a copy of its table with
-//! a delta's removed and added records, as Java's does, once states record
-//! the changes between them.) A consumer does this for every version it
-//! publishes, before publishing it, for the indexes attached to it.
+//! whole index when the types it reads are the same type states, its tables
+//! when they hold the same records ([`ReadState::changes_since`]), and for a
+//! unique key index a copy of its table with the records removed since
+//! taken out and those added put in, as Java's delta update does; it
+//! rebuilds otherwise. A consumer does this for every version it publishes,
+//! before publishing it, for the indexes attached to it.
 //!
 //! # Memory
 //!
@@ -149,6 +150,57 @@ pub trait Updatable: Sized + Send + Sync + 'static {
     ///
     /// The errors of building the index over `next`.
     fn updated(&self, next: &ReadState) -> Result<Self, Error>;
+}
+
+/// How an index's `updated` made the index over the next state: what the
+/// tests and measurements check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Update {
+    /// The types the index reads are the same type states: its tables are
+    /// shared.
+    Shared,
+    /// They are other type states with the same records: the paths are
+    /// bound again, and the tables shared.
+    Rebound,
+    /// A copy of the table with the removed records taken out and the
+    /// added ones put in (unique key indexes).
+    Incremental,
+    /// Built from scratch, for this reason.
+    Rebuilt(Rebuild),
+}
+
+/// Why an update built the table from scratch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Rebuild {
+    /// What changed since the index's state is unknown
+    /// ([`ReadState::changes_since`] is `None`): a snapshot, or a state
+    /// that does not descend from it by deltas.
+    Unrelated,
+    /// The paths read other fields, or fields of other types.
+    KeyChanged,
+    /// The ordinals need another number of bits.
+    OrdinalWidth,
+    /// A record that a key reads through a reference was replaced by
+    /// another at its ordinal, so a record that did not change may have
+    /// another key.
+    ReplacedReference,
+    /// More than a tenth of the records were removed (Java's rule).
+    ManyRemoved,
+    /// The table would be fuller than `MAX_DELTA_LOAD` or emptier than
+    /// `MIN_DELTA_LOAD`.
+    Load,
+    /// The table would be larger than one built from scratch may be.
+    Memory,
+    /// The update would cost more than a rebuild: more than a fifth of the
+    /// records removed and added together, or more key reads than half a
+    /// rebuild's (long runs of duplicate keys).
+    Costly,
+    /// The records a hash index reads changed: it is not updated
+    /// incrementally, as Java's is not.
+    Changed,
+    /// A record to remove was not in the table, or a record to add has a
+    /// key path crossing a null reference (which the build reports).
+    Failed,
 }
 
 /// The object state named `type_name` of `state`.

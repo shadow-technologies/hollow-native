@@ -164,6 +164,13 @@ impl PackedArray {
         get_bits(&self.bytes, off, width)
     }
 
+    /// A mutable copy of the array.
+    pub(crate) fn copy_mut(&self) -> PackedArrayMut {
+        PackedArrayMut {
+            bytes: self.bytes.clone(),
+        }
+    }
+
     /// Reads an array in its blob form: a varint `long` word count, then the
     /// words, big-endian.
     pub(crate) fn read_from<R: Read>(input: &mut BlobInput<R>) -> Result<PackedArray, DecodeError> {

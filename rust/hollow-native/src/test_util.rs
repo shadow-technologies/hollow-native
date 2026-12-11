@@ -52,3 +52,25 @@ pub(crate) fn flip_bit(bytes: &[u8], bit: usize) -> Vec<u8> {
     out[bit / 8] ^= 1 << (bit % 8);
     out
 }
+
+/// The CPU time the calling thread has used, in nanoseconds (Linux's
+/// `/proc/thread-self/schedstat`); `None` elsewhere. For the measurements
+/// the ignored tests take.
+pub(crate) fn thread_cpu_ns() -> Option<u64> {
+    let stat = std::fs::read_to_string("/proc/thread-self/schedstat").ok()?;
+    stat.split_whitespace().next()?.parse().ok()
+}
+
+/// The median and the minimum of `values`, which is not empty.
+pub(crate) fn median_min(values: &mut [u64]) -> (u64, u64) {
+    values.sort_unstable();
+    (values[values.len() / 2], values[0])
+}
+
+/// The directory of the performance comparison's blobs
+/// (`HOLLOW_PERF_DIR`), for the ignored measurement tests.
+pub(crate) fn perf_dir() -> std::path::PathBuf {
+    std::env::var_os("HOLLOW_PERF_DIR")
+        .expect("set HOLLOW_PERF_DIR to the blobs of the performance dataset")
+        .into()
+}

@@ -21,10 +21,11 @@ use std::sync::{Arc, OnceLock};
 
 use super::table::{PADDING_BITS, Packed, PackedMut, bits_for};
 use super::value::{FieldReader, KEY_SEED, Mode, Query, Value, bucket_of, fold};
-use super::{Error, Updatable, object_type};
+use super::{Error, Rebuild, Updatable, Update, object_type};
 use crate::read::path::{self, KeyPath, PathRules};
 use crate::read::{
-    Converted, FieldKind, FieldValue, Key, ObjectState, Ordinal, ReadState, TypeState,
+    Converted, FieldKind, FieldValue, Key, ObjectState, Ordinal, OrdinalSet, ReadState,
+    StateChanges, TypeState,
 };
 use crate::schema::FieldType;
 
@@ -91,11 +92,13 @@ struct Shape {
 }
 
 /// The paths bound to a state, and the table of its records. Shared by the
-/// indexes of the states that hold the same type states.
+/// indexes of the states that hold the same type states; the buckets are
+/// also shared by the indexes of states that hold the same records in
+/// other type states.
 struct Table {
     root: Arc<ObjectState>,
     fields: Box<[FieldReader]>,
-    slots: Packed,
+    slots: Arc<Packed>,
     size: u64,
     fp_bits: u32,
     fp_mask: u64,
@@ -105,6 +108,25 @@ struct Table {
 
 /// The highest load of a table built from scratch.
 const MAX_BUILD_LOAD: f64 = 0.8;
+/// The load band a table updated by deltas stays in (Go's); outside it the
+/// table is rebuilt at its build load.
+const MIN_DELTA_LOAD: f64 = 0.3;
+/// See [`MIN_DELTA_LOAD`].
+const MAX_DELTA_LOAD: f64 = 0.85;
+/// The most removed records an incremental update takes out, as a fraction
+/// of the records indexed (Java's `shouldPerformDeltaUpdate`).
+const MAX_DELTA_REMOVED: f64 = 0.1;
+/// The most records an incremental update removes and adds together, as a
+/// fraction of the records indexed: beyond it, a rebuild costs less.
+///
+/// A rebuild reads every key once, in ordinal order. An update reads, at
+/// random, the key of each record removed or added and of the records after
+/// a removed one that may move back: on the performance dataset (40,000
+/// `Title` records keyed by `id`, 3,200 removed and 3,200 added per delta)
+/// 15,000 keys, 2.3 per record changed, at twice a rebuild's cost per key
+/// (0.7 ms against 0.9 ms for a rebuild). They break even near a fifth of
+/// the records changed.
+const MAX_DELTA_CHANGED: f64 = 0.2;
 /// The most fingerprint bits a bucket holds.
 const MAX_FP_BITS: u32 = 4;
 
@@ -142,7 +164,7 @@ fn geometry(n: u64, w: u32) -> (u64, u32) {
 
 /// Java's `HashCodes.hashTableSize` for indexes: the power-of-two number
 /// of buckets Java's indexes use for `n` elements.
-fn java_index_table_size(n: u64) -> u64 {
+pub(super) fn java_index_table_size(n: u64) -> u64 {
     match n {
         0 => 1,
         1 | 2 => n * 2,
@@ -333,35 +355,70 @@ impl UniqueKeyIndex {
     }
 
     /// The index over `next` (Java's delta updates of a listening index,
-    /// without changing `self`).
+    /// without changing `self`), reusing what it can:
     ///
-    /// - When the indexed type, and the types its key paths cross, are the
-    ///   same in `next` ([`TypeState::ptr_eq`]), the result shares this
-    ///   index's table: O(key paths).
-    /// - Otherwise it is built from scratch over `next`. (Updating a copy
-    ///   of the table with the records a delta removed and added, as Java's
-    ///   delta update does, is not built yet.)
+    /// - When the indexed type and the types its key paths cross are the
+    ///   same type states in `next` ([`TypeState::ptr_eq`]), the result
+    ///   shares this index's table: O(key paths).
+    /// - When they hold the same records ([`ReadState::changes_since`]
+    ///   reports no change in them), the result shares its buckets.
+    /// - When `next` descends from [`state`](UniqueKeyIndex::state) by one
+    ///   or more deltas, the result is a copy of the table with the records
+    ///   the deltas removed taken out and the ones they added put in, as
+    ///   Java's delta update does: a memory copy of the table, plus
+    ///   O(records removed and added).
+    /// - Otherwise it is built from scratch over `next`: after a snapshot,
+    ///   and when an update is not worthwhile or not possible: more than a
+    ///   tenth of the records were removed (Java's rule), or more than a
+    ///   fifth removed and added together, or the update would read more
+    ///   than half as many keys as a rebuild (long runs of duplicate keys),
+    ///   all of which make a rebuild cheaper; the table would be fuller than 85% or
+    ///   emptier than 30%, or larger than a table built for its records may
+    ///   be; the ordinals need another number of bits; or the key reads
+    ///   other fields in `next`. A key that reads through
+    ///   references is also rebuilt when a record its paths reach was
+    ///   replaced by another at the same ordinal: a record that did not
+    ///   change would then have another key.
+    ///
+    /// Either way the result answers every lookup as an index built from
+    /// scratch over `next` does, duplicate keys included.
     ///
     /// # Errors
     ///
     /// The errors of [`UniqueKeyIndex::new`] over `next`, such as a type
     /// that `next` no longer holds.
     pub fn updated(&self, next: &ReadState) -> Result<UniqueKeyIndex, Error> {
-        let UniqueInner { shape, table, .. } = &self.inner;
+        self.update(next).map(|(index, _)| index)
+    }
+
+    /// [`updated`](UniqueKeyIndex::updated), and how it was done.
+    pub(crate) fn update(&self, next: &ReadState) -> Result<(UniqueKeyIndex, Update), Error> {
+        let UniqueInner {
+            state,
+            shape,
+            table,
+        } = &self.inner;
+        let index = |shape: &Arc<Shape>, table: Arc<Table>| UniqueKeyIndex {
+            inner: UniqueInner {
+                state: next.clone(),
+                shape: Arc::clone(shape),
+                table,
+            },
+        };
         if table.is_bound_to(next) {
-            return Ok(UniqueKeyIndex {
-                inner: UniqueInner {
-                    state: next.clone(),
-                    shape: Arc::clone(shape),
-                    table: Arc::clone(table),
-                },
-            });
+            return Ok((index(shape, Arc::clone(table)), Update::Shared));
         }
-        // An incremental update belongs here: when `next` descends from
-        // `self.state()` by deltas (`ReadState::changes_since`) and few
-        // records changed, a copy of the table with the removed records
-        // taken out and the added ones put in.
         let (root, fields, field_types) = bind(next, &shape.type_name, &shape.field_paths)?;
+        let reason = if field_types != shape.field_types || !table.reads_like(&fields) {
+            Rebuild::KeyChanged
+        } else if let Some(changes) = next.changes_since_in(state, table.types_read()) {
+            match table.updated(&root, &fields, &changes) {
+                Ok((updated, how)) => return Ok((index(shape, Arc::new(updated)), how)),
+                Err(reason) => reason,
+            }
+        } else {
+            Rebuild::Unrelated
+        };
         let shape = if field_types == shape.field_types {
             Arc::clone(shape)
         } else {
@@ -372,13 +429,7 @@ impl UniqueKeyIndex {
             })
         };
         let table = Table::build(&shape, root, fields)?;
-        Ok(UniqueKeyIndex {
-            inner: UniqueInner {
-                state: next.clone(),
-                shape,
-                table: Arc::new(table),
-            },
-        })
+        Ok((index(&shape, Arc::new(table)), Update::Rebuilt(reason)))
     }
 
     /// The key values of the record at `ordinal`, as
@@ -453,7 +504,7 @@ impl Table {
         Ok(Table {
             root,
             fields,
-            slots: slots.freeze(),
+            slots: Arc::new(slots.freeze()),
             size,
             fp_bits,
             fp_mask,
@@ -471,6 +522,254 @@ impl Table {
                 .fields
                 .iter()
                 .all(|f| f.path().is_some_and(|p| p.is_bound_to(next.types())))
+    }
+
+    /// The names of the types the table reads: the indexed type and the
+    /// types its key paths cross.
+    fn types_read(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.root.schema().name()).chain(
+            self.fields
+                .iter()
+                .filter_map(FieldReader::path)
+                .flat_map(|p| p.states().map(|s| s.schema().name())),
+        )
+    }
+
+    /// Whether `fields` read the same fields of the same types as this
+    /// table's readers (in another state).
+    fn reads_like(&self, fields: &[FieldReader]) -> bool {
+        fields.len() == self.fields.len()
+            && fields
+                .iter()
+                .zip(&*self.fields)
+                .all(|(a, b)| a.same_shape(b))
+    }
+
+    /// The table over `root` read through `fields`, bound to a state that
+    /// descends from this table's by deltas with `changes` and that reads
+    /// like it ([`reads_like`](Table::reads_like)): this table's buckets
+    /// when the records it reads did not change, and otherwise a copy of
+    /// them with the removed records taken out and the added ones put in.
+    /// `Err` says why a build from scratch is the better, or the only
+    /// correct, course.
+    ///
+    /// Only the indexed type's changes are applied, which is sound because
+    /// the key of a record that did not change can change only when a
+    /// record its key paths reach through a reference is replaced by
+    /// another at the same ordinal:
+    ///
+    /// - a record is a value: one whose fields, references included,
+    ///   change is another record, removed and added;
+    /// - a removed record that is still referenced leaves its referrers
+    ///   with a reference to an empty ordinal: no state holds that (a
+    ///   producer removes a record only when nothing references it), so a
+    ///   record whose reference led to a removed record was itself removed
+    ///   in the same delta;
+    /// - what is left is an ordinal that holds one record before and
+    ///   another after. A producer reuses an ordinal only in a later cycle
+    ///   than the one that freed it (Java's `ByteArrayOrdinalMap`), so a
+    ///   single delta does not do this, but [`ReadState::changes_since`]
+    ///   across several deltas cannot tell a freed and reused ordinal from
+    ///   a replaced one, and lists either as removed and added: the table
+    ///   is then rebuilt.
+    fn updated(
+        &self,
+        root: &Arc<ObjectState>,
+        fields: &[FieldReader],
+        changes: &StateChanges,
+    ) -> Result<(Table, Update), Rebuild> {
+        let table = |slots: Arc<Packed>, count: usize, duplicates: OnceLock<bool>| Table {
+            root: Arc::clone(root),
+            fields: fields.into(),
+            slots,
+            size: self.size,
+            fp_bits: self.fp_bits,
+            fp_mask: self.fp_mask,
+            count,
+            duplicates,
+        };
+        if self.types_read().all(|t| changes.get(t).is_none()) {
+            // The same records, in other type states (a delta that changed
+            // nothing in them, or a reshard).
+            let duplicates = match self.duplicates.get() {
+                Some(&known) => OnceLock::from(known),
+                None => OnceLock::new(),
+            };
+            let shared = table(Arc::clone(&self.slots), self.count, duplicates);
+            return Ok((shared, Update::Rebound));
+        }
+        let ordinal_bits = bits_for(root.max_ordinal().map_or(0, |m| u64::from(m) + 1));
+        if ordinal_bits + self.fp_bits != self.slots.width() {
+            return Err(Rebuild::OrdinalWidth);
+        }
+        let replaced = fields
+            .iter()
+            .filter_map(FieldReader::path)
+            // The records reached through a reference: those of every
+            // state of the path but the first, the indexed type's.
+            .flat_map(|p| p.states().skip(1))
+            .filter_map(|s| changes.get(s.schema().name()))
+            .any(|c| intersects(c.removed(), c.added()));
+        if replaced {
+            return Err(Rebuild::ReplacedReference);
+        }
+        let empty = OrdinalSet::default();
+        let (removed, added) = changes
+            .get(root.schema().name())
+            .map_or((&empty, &empty), |c| (c.removed(), c.added()));
+        if removed.len() as f64 > MAX_DELTA_REMOVED * self.count as f64 {
+            return Err(Rebuild::ManyRemoved);
+        }
+        let count = self.count - removed.len() + added.len();
+        let load = count as f64 / self.size as f64;
+        if !(MIN_DELTA_LOAD..=MAX_DELTA_LOAD).contains(&load) {
+            return Err(Rebuild::Load);
+        }
+        if !self.fits(count as u64, ordinal_bits) {
+            return Err(Rebuild::Memory);
+        }
+        let costly = (removed.len() + added.len()) as f64 > MAX_DELTA_CHANGED * count as f64;
+        if costly && !cost::ignored() {
+            return Err(Rebuild::Costly);
+        }
+        let mut slots = self.slots.copy_mut();
+        // An update reads keys at twice a rebuild's cost: past half as
+        // many as a rebuild reads, it gives up. Long runs of duplicate keys
+        // make each removal move, and each insertion pass, many records:
+        // Title.name on the performance dataset, 30,000 of whose 40,000
+        // records share 84 names, reads 7 million keys in 500 ms to update,
+        // against 50 ms to rebuild.
+        let mut reads = Reads {
+            left: if cost::ignored() {
+                usize::MAX
+            } else {
+                count / 2
+            },
+        };
+        // Removals first, read in this table's state, which holds every
+        // record the table does; then the additions, read in the new one,
+        // which holds every record left in the table.
+        for ordinal in removed {
+            self.remove(&mut slots, ordinal, &mut reads)?;
+        }
+        for ordinal in added {
+            self.insert(fields, &mut slots, ordinal, &mut reads)?;
+        }
+        let updated = table(Arc::new(slots.freeze()), count, OnceLock::new());
+        Ok((updated, Update::Incremental))
+    }
+
+    /// Whether this table's buckets take no more memory than a table built
+    /// from scratch for `n` records whose ordinals plus one take `w` bits
+    /// may take: its own size, or Java's for the same records.
+    fn fits(&self, n: u64, w: u32) -> bool {
+        let (size, fp) = geometry(n, w);
+        let fresh = size * u64::from(w + fp);
+        let java = java_index_table_size(n) * u64::from(w);
+        self.size * u64::from(self.slots.width()) <= fresh.max(java)
+    }
+
+    /// The bucket after `b`.
+    #[inline]
+    fn next_bucket(&self, b: u64) -> u64 {
+        if b + 1 == self.size { 0 } else { b + 1 }
+    }
+
+    /// Takes the record at `ordinal`, read through this table's readers,
+    /// out of `slots` (a copy of this table's buckets), and moves back the
+    /// records after it that the hole would otherwise cut off from their
+    /// home bucket (backward-shift deletion: Go's `remove`). Records keep
+    /// their order along the probe sequence, so duplicates of one key stay
+    /// in ascending ordinal order. [`Rebuild::Failed`] when the record is
+    /// not there.
+    fn remove(
+        &self,
+        slots: &mut PackedMut,
+        ordinal: Ordinal,
+        reads: &mut Reads,
+    ) -> Result<(), Rebuild> {
+        reads.spend()?;
+        let h = record_hash(&self.fields, ordinal).ok_or(Rebuild::Failed)?;
+        let target = (u64::from(ordinal) + 1) << self.fp_bits | h & self.fp_mask;
+        let mut b = bucket_of(h, self.size);
+        for probed in 0.. {
+            let slot = slots.get(b);
+            if slot == 0 || probed == self.size {
+                return Err(Rebuild::Failed);
+            }
+            if slot == target {
+                break;
+            }
+            b = self.next_bucket(b);
+        }
+        slots.set(b, 0);
+        let mut hole = b;
+        // Every bucket but the hole is visited once before the scan meets
+        // an empty one (the hole, at the latest).
+        loop {
+            b = self.next_bucket(b);
+            let slot = slots.get(b);
+            if slot == 0 {
+                return Ok(());
+            }
+            reads.spend()?;
+            let h = self
+                .ordinal_of(slot)
+                .and_then(|o| record_hash(&self.fields, o))
+                .ok_or(Rebuild::Failed)?;
+            let home = bucket_of(h, self.size);
+            // The record stays unless the hole lies between its home
+            // bucket and it, cyclically: home in (hole, b] means the hole
+            // is not on its probe sequence.
+            if !cyclically_between(hole, b, home) {
+                slots.set(hole, slot);
+                slots.set(b, 0);
+                hole = b;
+            }
+        }
+    }
+
+    /// Puts the record at `ordinal`, read through `fields`, into `slots`
+    /// (laid out as this table). Records with equal keys stay in ascending
+    /// ordinal order along their probe sequence, as a build from scratch
+    /// leaves them, so that a lookup of a duplicate key finds the lowest
+    /// ordinal either way. [`Rebuild::Failed`] when a key path crosses a
+    /// null reference (a build reports it) or the table is full.
+    fn insert(
+        &self,
+        fields: &[FieldReader],
+        slots: &mut PackedMut,
+        ordinal: Ordinal,
+        reads: &mut Reads,
+    ) -> Result<(), Rebuild> {
+        reads.spend()?;
+        let h = record_hash(fields, ordinal).ok_or(Rebuild::Failed)?;
+        let mut carried = (
+            ordinal,
+            (u64::from(ordinal) + 1) << self.fp_bits | h & self.fp_mask,
+        );
+        let mut b = bucket_of(h, self.size);
+        for _ in 0..self.size {
+            let slot = slots.get(b);
+            if slot == 0 {
+                slots.set(b, carried.1);
+                return Ok(());
+            }
+            if slot & self.fp_mask == carried.1 & self.fp_mask {
+                let other = self.ordinal_of(slot).ok_or(Rebuild::Failed)?;
+                if other > carried.0 {
+                    reads.spend()?;
+                    if same_key(fields, other, carried.0) {
+                        // The lower ordinal takes the bucket; the other,
+                        // with the same key and so the same home, moves on.
+                        slots.set(b, carried.1);
+                        carried = (other, slot);
+                    }
+                }
+            }
+            b = self.next_bucket(b);
+        }
+        Err(Rebuild::Failed)
     }
 
     /// The record at a non-empty bucket value, unless the value is corrupt.
@@ -534,9 +833,7 @@ impl Table {
 
     /// Whether the records at `a` and `b` have equal keys.
     fn same_key(&self, a: Ordinal, b: Ordinal) -> bool {
-        self.fields
-            .iter()
-            .all(|f| matches!((f.read(a), f.read(b)), (Some(x), Some(y)) if x == y))
+        same_key(&self.fields, a, b)
     }
 
     /// The keys two or more records share, as the lowest ordinal with the
@@ -613,6 +910,68 @@ impl Table {
             }
         }
         Some(self.fields.iter().map(|f| value(f, ordinal)).collect())
+    }
+}
+
+/// Whether the records at `a` and `b` have equal keys, read through
+/// `fields`.
+fn same_key(fields: &[FieldReader], a: Ordinal, b: Ordinal) -> bool {
+    fields
+        .iter()
+        .all(|f| matches!((f.read(a), f.read(b)), (Some(x), Some(y)) if x == y))
+}
+
+/// Whether updates on this thread ignore what they cost: for the
+/// measurements that compare an incremental update with a rebuild.
+pub(super) mod cost {
+    #[cfg(test)]
+    thread_local! {
+        static IGNORED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// Whether the cost rules are off on this thread.
+    #[inline]
+    pub(super) fn ignored() -> bool {
+        #[cfg(test)]
+        return IGNORED.with(std::cell::Cell::get);
+        #[cfg(not(test))]
+        false
+    }
+
+    /// Turns the cost rules off (or on again) on this thread.
+    #[cfg(test)]
+    pub(crate) fn ignore(ignored: bool) {
+        IGNORED.with(|c| c.set(ignored));
+    }
+}
+
+/// The key reads an incremental update has left before a rebuild would
+/// have been cheaper.
+struct Reads {
+    left: usize,
+}
+
+impl Reads {
+    /// Counts one more record whose key is read; [`Rebuild::Costly`] when
+    /// none is left.
+    #[inline]
+    fn spend(&mut self) -> Result<(), Rebuild> {
+        self.left = self.left.checked_sub(1).ok_or(Rebuild::Costly)?;
+        Ok(())
+    }
+}
+
+/// Whether two sets share an ordinal.
+fn intersects(a: &OrdinalSet, b: &OrdinalSet) -> bool {
+    a.words().iter().zip(b.words()).any(|(x, y)| x & y != 0)
+}
+
+/// Whether `x` lies in the cyclic interval `(from, to]`.
+fn cyclically_between(from: u64, to: u64, x: u64) -> bool {
+    if to > from {
+        x > from && x <= to
+    } else {
+        x > from || x <= to
     }
 }
 

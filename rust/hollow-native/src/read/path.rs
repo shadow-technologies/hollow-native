@@ -321,6 +321,19 @@ impl KeyPath {
         })
     }
 
+    /// Whether `other` reads the same fields of the same types as this path
+    /// (of the same or another state): the same references in the same
+    /// order, and the same leaf field of the same type.
+    pub(crate) fn same_shape(&self, other: &KeyPath) -> bool {
+        let step = |(a, i): &(Arc<ObjectState>, usize), (b, j): &(Arc<ObjectState>, usize)| {
+            i == j && a.schema().name() == b.schema().name()
+        };
+        self.refs.len() == other.refs.len()
+            && self.refs.iter().zip(&*other.refs).all(|(a, b)| step(a, b))
+            && step(&self.leaf, &other.leaf)
+            && self.field_type == other.field_type
+    }
+
     /// The object states the path reads.
     pub(crate) fn states(&self) -> impl Iterator<Item = &Arc<ObjectState>> {
         self.refs
