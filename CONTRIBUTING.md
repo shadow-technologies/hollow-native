@@ -147,8 +147,15 @@ Every change to public API or behaviour updates, in the same pull request:
    with the other tests;
 2. **the documentation site** under `docs/`, on the pages that describe the
    changed behaviour. Every Go code block on the site is copied verbatim from
-   tested code in `go/internal/docsite`, and API links must name identifiers
-   that exist; `go test ./internal/docsite` checks both. Build the site
+   tested code in `go/internal/docsite`, every Rust code block from the
+   crate `rust/hollow-docsite` (whose recorded outputs
+   `cargo test -p hollow-docsite` checks; `DOCSITE_UPDATE=1` rewrites
+   them), and API links must name items that exist; `go test
+   ./internal/docsite` checks the pages against both, and a Rust API link
+   is also checked by compiling `rust/hollow-docsite` and documenting it
+   with rustdoc warnings as errors (`go test ./internal/docsite -run
+   TestDocsAPILinks -update` regenerates the link files after adding one).
+   The same check covers the Rust blocks of the crates' READMEs. Build the site
    strictly, as continuous integration does, with
    [Zensical](docs/project/about-these-docs.md#building-the-site):
 

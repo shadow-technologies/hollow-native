@@ -20,10 +20,9 @@ Current status:
   in development and not yet released: the crates `hollow-native` and
   `hollow-native-derive`, which will be published on crates.io from tags
   `rust/vX.Y.Z`. It runs through the same parity suite as Go, with its own
-  driver, and its acknowledged differences from Java are listed in
-  [`parity/known-gaps/rust.txt`](parity/known-gaps/rust.txt); a release
-  will have none. [`rust/CHANGELOG.md`](rust/CHANGELOG.md) records what is
-  built.
+  driver, and matches Java Hollow on every check: its known-gaps file,
+  [`parity/known-gaps/rust.txt`](parity/known-gaps/rust.txt), lists none.
+  [`rust/CHANGELOG.md`](rust/CHANGELOG.md) records what is built.
 - The upstream Java implementation is included as the reference under
   `third_party/hollow-java`.
 
@@ -47,9 +46,11 @@ compares what each produces and reads.
 The documentation is a [Zensical](https://zensical.org) site in [`docs/`](docs/index.md), shared by all
 implementations: language-neutral [concepts](docs/concepts/index.md) and
 [compatibility](docs/compatibility/index.md) pages, and one section per
-language with the same page set (the [Go section](docs/go/index.md); the
-Rust section is not written yet). Start with [Install and first run](docs/go/get-started.md), or
-[Migrate from Java](docs/go/from-java.md) if you know Java Hollow.
+language with the same page set (the [Go section](docs/go/index.md) and the
+[Rust section](docs/rust/index.md)). Start with Install and first run
+([Go](docs/go/get-started.md), [Rust](docs/rust/get-started.md)), or
+Migrate from Java ([Go](docs/go/from-java.md), [Rust](docs/rust/from-java.md))
+if you know Java Hollow.
 [About these docs](docs/project/about-these-docs.md) explains how to build
 it, and the [documentation blueprint](docs/project/blueprint.md) the
 structure a new language section follows.

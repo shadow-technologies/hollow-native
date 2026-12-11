@@ -2,9 +2,9 @@
 
 This page is the template every language section of this site follows. It
 lists the pages of a section, what each must cover and which shared pages it
-must link to, and how code samples are kept honest. Whoever documents a new
-implementation, such as Rust, fills in the same pages; the Go section follows
-it exactly, and a test checks that it does.
+must link to, and how code samples are kept honest. Whoever documents an
+implementation fills in the same pages; the Go and Rust sections follow it
+exactly, and a test checks that they do.
 { .hn-lead }
 
 ## The structure of the site
@@ -117,8 +117,11 @@ A new language needs the same: a package or crate of samples that its test
 runner builds and runs, a check that every code block of its fence language
 appears verbatim in it, recorded outputs, and an entry in the `languages` list
 of `go/internal/docsite/layout_test.go`, which then applies the structure
-checks above to its section and requires its tabs next to Go's. [About these
-docs](about-these-docs.md#code-samples-are-tested) describes the Go workflow.
+checks above to its section and requires its tabs next to Go's. Rust's are
+the crate `rust/hollow-docsite`, whose tests check its recorded outputs and
+that `movie.hollow` is the schema of its `Movie`, and whose build script
+generates its structs from that file. [About these docs](about-these-docs.md#code-samples-are-tested)
+describes both workflows.
 
 ## Adding a language
 

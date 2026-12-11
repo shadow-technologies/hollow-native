@@ -114,9 +114,10 @@ jobs:
   # The documentation site (mkdocs.yml, docs/, overrides/), built with
   # Zensical. The build is strict (strict: true in mkdocs.yml; --strict
   # repeats it): a broken link to a page or an anchor fails it. Build only;
-  # nothing is deployed. The go job's go/internal/docsite tests check the
-  # rest: code samples, API links, pages missing from the navigation, and
-  # the structure of docs/project/blueprint.md.
+  # nothing is deployed. The go job's go/internal/docsite tests (or the
+  # guards job's) check the rest: Go and Rust code samples, API links, pages
+  # missing from the navigation, and the structure of
+  # docs/project/blueprint.md.
   docs:
     needs: changes
     if: needs.changes.outputs.docs == 'true'
@@ -135,7 +136,13 @@ jobs:
   # (code samples, API links, the README, package comments, license
   # headers), for a change that does not run the go job, which includes them.
   # The license header check covers the Rust sources too, so a change to
-  # rust/ alone runs it here.
+  # rust/ alone runs it here. They also check the site's Rust blocks and
+  # recorded outputs against the crate rust/hollow-docsite, and that its
+  # src/api_links.rs is what the Rust API links generate, without a Rust
+  # toolchain: a docs-only change can only quote code and outputs that the
+  # crate already holds. What needs the compiler (the samples compile and
+  # print their recorded outputs, every linked item exists) is the rust
+  # job's cargo test and cargo doc, which run whenever rust/ changes.
   guards:
     needs: changes
     if: needs.changes.outputs.code != 'true' && (needs.changes.outputs.docs == 'true' || needs.changes.outputs.fixtures == 'true' || needs.changes.outputs.rust == 'true')

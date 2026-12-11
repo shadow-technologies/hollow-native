@@ -21,9 +21,11 @@ Do not depend on this crate directly: enable the `derive` feature of
 hollow-native = { version = "0.1", features = ["derive"] }
 ```
 
-```rust
-use hollow_native::Hollow;
+(from the first release on).
 
+With `use hollow_native::Hollow;`:
+
+```rust
 #[derive(Hollow)]
 struct Movie {
     #[hollow(key)]

@@ -43,7 +43,7 @@ one as its previous state; the next successful cycle publishes a delta from
 it. The version of the failed cycle is never announced.
 
 !!! differs "Differs from Java"
-    When the blob store can remove blobs, the Go producer removes the blobs a
+    When the blob store can remove blobs, the Go and Rust producers remove the blobs a
     failed cycle published, unless the failure was in announcing (the
     announcement may have reached consumers). Java's producer leaves them in
     place. Either way, a blob store can hold several deltas from the same
@@ -120,7 +120,7 @@ its delta chain, and a refresh it cannot complete with deltas leaves it at
 the furthest version the deltas reach.
 
 !!! differs "Differs from Java"
-    A Go consumer with no state yet loads its first snapshot even when double
+    A Go or Rust consumer with no state yet loads its first snapshot even when double
     snapshots are disallowed; Java's consumer stays empty in that case.
 
 ### Consistent reads
@@ -131,9 +131,10 @@ in the middle. The implementations guarantee this differently:
 
 * Java's consumer has a refresh lock, which a long task holds to keep the
   data from changing under it.
-* The Go consumer needs none. A state it hands out is immutable and stays
-  valid however the consumer moves on, so a task takes the current state once
-  and uses it throughout. Types a delta did not change are shared between
+* The Go and Rust consumers need none. A state they hand out (in Rust, a
+  bundle of the state and the indexes and views built for it) is immutable
+  and stays valid however the consumer moves on, so a task takes the current
+  state once and uses it throughout. Types a delta did not change are shared between
   versions, but every changed type exists twice for as long as a reader holds
   the old version, so a reader should not keep a state longer than its task
   needs it.
@@ -149,10 +150,19 @@ oldest hold.
     A Go version hold can hold only the current version, a version an open
     hold already holds, or one it refreshes to. Versions the consumer passed
     through are not kept unless they are held, because keeping them would
-    cost a copy of every type each delta changed.
+    cost a copy of every type each delta changed. In Rust a hold is a bundle
+    the task keeps: it never limits how far the consumer moves, and costs
+    the memory of the version it keeps.
 
 !!! go "In Go"
     [Produce](../go/produce.md) configures a producer, its listeners,
     metrics, restore, rollback and compaction, and the incremental producer;
     [Consume](../go/consume.md) configures a consumer, refresh listeners,
     double snapshots, consistent reads and version holds.
+
+!!! rust "In Rust"
+    [Produce](../rust/produce.md) configures a producer, its listeners,
+    metrics, restore, rollback and compaction, and the incremental producer;
+    [Consume](../rust/consume.md) configures a consumer, attaches indexes and
+    typed views to each version, and covers refresh listeners, double
+    snapshots, consistent reads and held versions.

@@ -18,8 +18,8 @@ A filter is a list of rules, each of which includes or excludes:
 
 The rules apply in the order they are given, and for each type the last rule
 that matches decides. These are the rules of Java's `TypeFilter`, which the
-Go implementation follows, on snapshots and across deltas alike; the parity
-suite checks that both select the same data.
+Go and Rust implementations follow, on snapshots and across deltas alike;
+the parity suite checks that each selects the same data as Java.
 
 For example, a consumer that reads only movies, not their actors, excludes
 the field `Movie.actors` recursively; the types `SetOfActor` and `Actor` are
@@ -46,3 +46,8 @@ it filterable.
 !!! go "In Go"
     [Consume](../go/consume.md#filtering) builds a filter and applies it to a
     consumer, and shows the excluded field reading as an empty set.
+
+!!! rust "In Rust"
+    [Consume](../rust/consume.md#filtering) builds a `TypeFilter`, gives it
+    to a consumer's read options, and shows the excluded field reading as an
+    empty set.

@@ -2,7 +2,7 @@
 
 [workspace]
 resolver = "3"
-members = ["hollow-native", "hollow-native-derive", "hollow-parity"]
+members = ["hollow-docsite", "hollow-native", "hollow-native-derive", "hollow-parity"]
 
 [workspace.package]
 version = "0.1.0"

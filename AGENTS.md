@@ -9,7 +9,7 @@ This is a library monorepo (`hollow-native`) providing native Go and Rust implem
 ### Languages and Toolchain
 
 - **Go** module at `go/`: its `go` directive (`go 1.23.0`) is the minimum Go version, the oldest the code needs (range-over-function iterators), and CI tests it, the previous stable release and the latest stable one (policy in `RELEASING.md`, "Supported Go versions"). The `go` at `/usr/local/go/bin/go` (1.23.4) satisfies the directive and is used as is. To test another version, set it explicitly, for example `GOTOOLCHAIN=go1.27.5 go test ./...` (downloaded the first time, which needs network access); `GOTOOLCHAIN=local` keeps 1.23.4
-- **Rust** Cargo workspace at `rust/` (in development, not yet released): the library `hollow-native`, the proc-macro crate `hollow-native-derive` (`#[derive(Hollow)]`, when it exists), both published from `rust/vX.Y.Z` tags, and the parity driver `hollow-parity` (`publish = false`). Edition 2024; `rust-version = "1.85"` in `rust/Cargo.toml` is the minimum, the oldest Rust the code needs, and CI tests it and the latest stable (policy in `RELEASING.md`, "Supported Rust versions"). The default `stable` toolchain is installed, and `1.85.0` for the minimum: `cargo +1.85.0 check --workspace --all-targets`
+- **Rust** Cargo workspace at `rust/` (in development, not yet released): the library `hollow-native`, the proc-macro crate `hollow-native-derive` (`#[derive(Hollow)]`, behind the library's `derive` feature), both published from `rust/vX.Y.Z` tags, the parity driver `hollow-parity` and the documentation site's tested samples `hollow-docsite` (both `publish = false`). Edition 2024; `rust-version = "1.85"` in `rust/Cargo.toml` is the minimum, the oldest Rust the code needs, and CI tests it and the latest stable (policy in `RELEASING.md`, "Supported Rust versions"). The default `stable` toolchain is installed, and `1.85.0` for the minimum: `cargo +1.85.0 check --workspace --all-targets`
 - Reference Java implementation at `third_party/hollow-java` (git submodule)
 
 ### Key Commands
@@ -32,6 +32,7 @@ This is a library monorepo (`hollow-native`) providing native Go and Rust implem
 | Format check Rust | `cargo fmt --all --check` | `rust/` |
 | Lint Rust | `cargo clippy --workspace --all-targets -- -D warnings` | `rust/` |
 | Rust docs (warnings are errors) | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` | `rust/` |
+| Rust samples of the documentation site | `cargo test -p hollow-docsite` (`DOCSITE_UPDATE=1` rewrites the recorded outputs); the pages are checked against them by `go test ./internal/docsite` (from `go/`, `-update` regenerates the API link files) | `rust/` |
 | Rust on the minimum version | `cargo +1.85.0 check --workspace --all-targets` | `rust/` |
 | What a crate's package holds | `cargo package -p hollow-native --list` (add `--allow-dirty` with uncommitted changes) | `rust/` |
 | Build the Rust parity driver | `cargo build --release -p hollow-parity` | `rust/` |

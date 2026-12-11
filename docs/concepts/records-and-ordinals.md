@@ -78,7 +78,7 @@ must keep seeing consistent data. Implementations solve this differently:
 * Java's consumer updates its state in place. A record a delta removed stays
   readable at its ordinal until the next delta (a *ghost record*), and Java
   offers *object longevity* to keep old data reachable for longer.
-* The Go consumer never changes a state it has handed out. A delta builds new
+* The Go and Rust consumers never change a state they have handed out. A delta builds new
   states for the types it changes, and a reader that holds the previous state
   keeps reading it, with the removed record still in it. There are no ghost
   records: in the new state, a removed ordinal reads as absent.
@@ -88,3 +88,9 @@ must keep seeing consistent data. Implementations solve this differently:
     populated ordinals across a delta; [Produce](../go/produce.md#compacting-data)
     runs a compaction cycle; [Use the state engines](../go/state-engines.md#comparing-populated-ordinals)
     compares the populated ordinals of two states in a validator.
+
+!!! rust "In Rust"
+    [Use the state engines](../rust/state-engines.md#ordinals) prints a
+    type's populated ordinals across a delta; [Produce](../rust/produce.md#compacting-data)
+    runs a compaction cycle; [Use the state engines](../rust/state-engines.md#comparing-populated-ordinals)
+    finds the records a cycle removed, in a validator.

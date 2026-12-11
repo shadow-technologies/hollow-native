@@ -13,7 +13,7 @@ this section, and how much weight to give it.
 | Implementation | Functional parity | Performance against Java | Details |
 | --- | --- | --- | --- |
 | Go | <span class="hn-status" data-status="parity">parity</span> no open difference | at or below Java on every measured metric | [Status by area](status.md), [Measured performance](performance.md) |
-| Rust | <span class="hn-status" data-status="planned">planned</span> | not measured | [Rust](../rust/index.md) |
+| Rust | <span class="hn-status" data-status="parity">parity</span> no open difference (not yet released) | at or below Java on every metric of the provisional recorded run | [Status by area](status.md#rust), [Measured performance](performance.md#rust) |
 
 ## The reference
 
@@ -69,9 +69,9 @@ lists every check, the driver protocol, and how to run the suite.
 Any difference fails the suite unless it is listed, with its root cause, in
 the implementation's known-gaps file
 ([`parity/known-gaps/go.txt`](https://github.com/shadow-technologies/hollow-native/blob/main/parity/known-gaps/go.txt)
-for Go). The suite also fails when every check an entry covers passes, so the
-entry must then be deleted. An implementation has functional parity when its
-file is empty, which Go's is.
+for Go, `rust.txt` for Rust). The suite also fails when every check an entry
+covers passes, so the entry must then be deleted. An implementation has
+functional parity when its file is empty, which Go's and Rust's are.
 
 The suite checks itself too: run with Java as the implementation under test,
 it must find no difference, or a check rather than an implementation is
@@ -107,9 +107,18 @@ From the `go` directory, with a JDK and the submodule initialized:
 go test ./parity -run TestParity
 ```
 
+For Rust, build the driver once from the `rust` directory
+(`cargo build --release -p hollow-parity`), then name it from `go`:
+
+```bash
+go test ./parity -run TestParity -parity.impl "rust=$PWD/../rust/target/release/hollow-parity"
+```
+
 Without a JDK or the submodule, the suite skips. Continuous integration runs
 it on every change with `HOLLOW_PARITY_REQUIRE_JAVA=1`, which turns a skip
-into a failure. The live matrix is written to `parity/build/report/go.md`.
+into a failure. The live matrix is written to `parity/build/report/go.md`
+(`rust.md` for Rust).
 Netflix's public fake data set, a chain Java published with snapshots of
 about 170 MB and about a hundred deltas, can be compared too
-([Test](../go/testing.md#the-public-fake-data-set)).
+([Test](../go/testing.md#the-public-fake-data-set) in Go,
+[Test](../rust/testing.md#the-public-fake-data-set) in Rust).
