@@ -14,6 +14,9 @@ use hollow_native::index::{HashIndex, UniqueKeyIndex};
 use hollow_native::read::ReadState;
 
 use crate::args::Args;
+
+#[path = "bench_write.rs"]
+mod write;
 use crate::{alloc, digest};
 
 /// One timed phase: operations per iteration and nanoseconds per iteration.
@@ -119,6 +122,8 @@ pub(crate) fn run(args: &Args) -> Result<(), Box<dyn Error>> {
         "read-all" => read_all(args, iterations, &mut result)?,
         "primary-key-index" => primary_key_index(args, iterations, &mut result)?,
         "hash-index" => hash_index(args, iterations, &mut result)?,
+        "produce" => write::produce(args, iterations, &mut result)?,
+        "populate-concurrent" => write::populate_concurrent(args, iterations, &mut result)?,
         _ => return Err(format!("workload {workload} is not implemented").into()),
     }
     std::fs::write(out, result.to_json())?;
