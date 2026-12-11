@@ -20,6 +20,7 @@ use super::super::unique::java_index_table_size;
 use super::super::{Rebuild, Update};
 use super::*;
 use crate::index::table::{PADDING_BITS, bits_for};
+use crate::read::tests::data;
 use crate::test_util::Rng;
 use crate::write::WriteState;
 
@@ -342,9 +343,9 @@ fn assert_same(
         "{at}"
     );
     // No more memory than a fresh table may take: its own, or Java's.
-    let movies = fresh.state().object_type("Movie").unwrap();
-    let n = movies.populated_ordinals().len() as u64;
-    let w = bits_for(movies.max_ordinal().map_or(0, |m| u64::from(m) + 1));
+    let root = fresh.state().object_type(fresh.type_name()).unwrap();
+    let n = root.populated_ordinals().len() as u64;
+    let w = bits_for(root.max_ordinal().map_or(0, |m| u64::from(m) + 1));
     let java = (java_index_table_size(n) * u64::from(w) + PADDING_BITS).div_ceil(64) * 8;
     let allowed = fresh.approx_heap_size().max(java as usize);
     assert!(
@@ -623,4 +624,176 @@ fn removing_a_duplicate_keeps_the_others() {
         index = updated;
     }
     assert!(incremental >= 2, "{incremental} incremental updates");
+}
+
+/// Whether a key has duplicates is cached the first time it is asked: an
+/// update must answer for its own records, not carry the cache forward.
+#[test]
+fn duplicates_are_answered_for_the_new_records() {
+    let mut catalog = Catalog::new(11, 100);
+    for (i, m) in catalog.movies.iter_mut().enumerate() {
+        m.id = i as i64;
+    }
+    let mut state = WriteState::new();
+    for s in crate::schema::parse_all(MODEL).unwrap() {
+        state.add_type(s).unwrap();
+    }
+    let mut next = |catalog: &Catalog, read: Option<&ReadState>| {
+        catalog.write(&state);
+        let mut blob = Vec::new();
+        let read = match read {
+            None => {
+                state.write_snapshot(&mut blob).unwrap();
+                ReadState::read_snapshot(&blob[..]).unwrap()
+            }
+            Some(read) => {
+                state.write_delta(&mut blob).unwrap();
+                read.apply_delta(&blob[..]).unwrap()
+            }
+        };
+        state.prepare_for_next_cycle();
+        read
+    };
+    let mut read = next(&catalog, None);
+    let mut index = UniqueKeyIndex::new(&read, "Movie", ["id"]).unwrap();
+    for (step, expected) in [true, false, true, false].into_iter().enumerate() {
+        assert_eq!(index.contains_duplicates(), !expected, "step {step}");
+        if expected {
+            let mut copy = catalog.movies[step].clone();
+            copy.title += 1;
+            catalog.movies.push(copy);
+        } else {
+            catalog.movies.pop();
+        }
+        read = next(&catalog, Some(&read));
+        let (updated, how) = index.update(&read).unwrap();
+        assert_eq!(how, Update::Incremental, "step {step}");
+        assert_eq!(updated.contains_duplicates(), expected, "step {step}");
+        assert_eq!(updated.duplicate_keys().count(), usize::from(expected));
+        index = updated;
+    }
+}
+
+/// The delta chains Java's producer wrote (`tests/data`): indexes follow
+/// them forward one delta at a time, in one hop from the first state to the
+/// last, and back along the reverse deltas, and answer as fresh builds do;
+/// a key that a state cannot be indexed by fails the update as it fails the
+/// build.
+#[test]
+fn indexes_follow_javas_delta_chains_exactly() {
+    let chains: &[(&str, u32, &str, &[&[&str]])] = &[
+        (
+            "delta-model",
+            4,
+            "Movie",
+            &[
+                &["id"],
+                &["title"],
+                &["studio.name", "year"],
+                &["studio.country.code"],
+                &["director.name"],
+                &["director!"],
+            ],
+        ),
+        (
+            "delta-reshard",
+            6,
+            "Movie",
+            &[
+                &["id"],
+                &["title"],
+                &["released", "studio.country.code"],
+                &["director.name"],
+                &["year"],
+            ],
+        ),
+        (
+            "delta-collections",
+            4,
+            "Catalog",
+            &[&["id"], &["tags!"], &["cast!"]],
+        ),
+    ];
+    let hash: &[(&str, &str, &[&str])] = &[
+        ("delta-model", "Movie", &["director.name.value"]),
+        ("delta-reshard", "Movie", &["studio.country.code"]),
+        ("delta-collections", "Catalog", &["cast.element.actorId"]),
+        ("delta-collections", "Catalog", &["genres.element"]),
+    ];
+    let mut outcomes = Outcomes::new();
+    for &(name, last, type_name, keys) in chains {
+        let mut states =
+            vec![ReadState::read_snapshot(&data(&format!("{name}-snapshot-1.blob"))[..]).unwrap()];
+        for v in 1..last {
+            let delta = data(&format!("{name}-delta-{v}-{}.blob", v + 1));
+            let next = states.last().unwrap().apply_delta(&delta[..]).unwrap();
+            states.push(next);
+        }
+        let mut back = vec![states.last().unwrap().clone()];
+        for v in (1..last).rev() {
+            let reverse = data(&format!("{name}-reversedelta-{}-{v}.blob", v + 1));
+            let previous = back.last().unwrap().apply_delta(&reverse[..]).unwrap();
+            back.push(previous);
+        }
+        let first_to_last = [states[0].clone(), states[states.len() - 1].clone()];
+        for paths in keys {
+            for (walk, path) in [
+                ("forward", &states[..]),
+                ("back", &back[..]),
+                ("hop", &first_to_last[..]),
+            ] {
+                let mut index: Option<UniqueKeyIndex> = None;
+                for (i, state) in path.iter().enumerate() {
+                    let at = format!("{name} {paths:?} {walk} {i}");
+                    let fresh = UniqueKeyIndex::new(state, type_name, *paths);
+                    let Some(previous) = &index else {
+                        index = fresh.ok();
+                        continue;
+                    };
+                    previous.contains_duplicates();
+                    match (previous.update(state), fresh) {
+                        (Ok((updated, how)), Ok(fresh)) => {
+                            *outcomes.entry(format!("{how:?}")).or_default() += 1;
+                            assert_same(&updated, &fresh, previous, &format!("{at}: {how:?}"));
+                            index = Some(updated);
+                        }
+                        (Err(e), Err(fresh)) => {
+                            assert_eq!(e, fresh, "{at}");
+                            index = None;
+                        }
+                        (updated, fresh) => panic!(
+                            "{at}: updated {:?}, fresh {:?}",
+                            updated.map(|u| u.1),
+                            fresh.map(|_| ())
+                        ),
+                    }
+                }
+            }
+        }
+    }
+    for &(name, type_name, paths) in hash {
+        let first =
+            ReadState::read_snapshot(&data(&format!("{name}-snapshot-1.blob"))[..]).unwrap();
+        let mut index = HashIndex::new(&first, type_name, "", paths).unwrap();
+        let mut state = first;
+        for v in 1.. {
+            let Ok(delta) = std::fs::read(format!(
+                "{}/tests/data/{name}-delta-{v}-{}.blob",
+                env!("CARGO_MANIFEST_DIR"),
+                v + 1
+            )) else {
+                break;
+            };
+            state = state.apply_delta(&delta[..]).unwrap();
+            let (updated, how) = index.update(&state).unwrap();
+            *outcomes.entry(format!("hash {how:?}")).or_default() += 1;
+            let fresh = HashIndex::new(&state, type_name, "", paths).unwrap();
+            assert_same_hash(&updated, &fresh, &format!("{name} {paths:?} {v}"));
+            index = updated;
+        }
+    }
+    // The chains are small and change much of each type: the updates
+    // rebuild (too many records removed, or a wider ordinal).
+    eprintln!("{outcomes:?}");
+    assert!(outcomes.values().sum::<usize>() > 50, "{outcomes:?}");
 }
