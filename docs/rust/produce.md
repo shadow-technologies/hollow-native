@@ -205,6 +205,10 @@ impl MetricsCollector for ProducerMetrics {
 }
 ```
 
+The producer updates its metrics, and moves to the version it announced,
+before its listeners hear of the announcement (`announcement_completed`)
+and of the cycle's end (`cycle_completed`), so that a listener reading
+`Producer::metrics()` sees the cycle it is told of.
 `Producer::metrics()` returns the same values on demand. Java's producer
 metrics also report per-type heap footprints and blob counts; the Rust
 metrics do not.

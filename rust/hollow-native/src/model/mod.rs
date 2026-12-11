@@ -38,7 +38,11 @@
 //!   one version, a consumer attachment), and the handles the derive
 //!   generates (`MovieRef<'a>`) with [`ListRef`], [`SetRef`], [`MapRef`] and
 //!   [`EnumRef`];
-//! - the typed indexes [`PrimaryKeyIndex`], [`UniqueIndex`], [`HashIndex`];
+//! - the typed indexes [`PrimaryKeyIndex`], [`UniqueIndex`], [`HashIndex`],
+//!   and their consumer attachments, which a model gives
+//!   ([`Model::primary_key_index`], [`Model::unique_index`],
+//!   [`Model::hash_index`], [`Model::hash_index_with_select`], each an
+//!   [`AttachIndex`]): `consumer.attach(movies.primary_key_index())`;
 //! - [`SetOf`] and [`MapOf`] for collections without a total order, and
 //!   [`Error`];
 //! - [`Writer::add`](crate::write::Writer::add) and
@@ -391,6 +395,19 @@
 //! as absent (its handles empty): Java's missing-type behaviour. Binding
 //! never fails.
 //!
+//! A handle that holds an ordinal (from a reference, a collection,
+//! [`View::get`] or an index) locates its record at each getter; the
+//! derive's `located()` (`movie.located()`, [`ObjectView::locate`]) returns
+//! the same handle with its record located once, for reads of several
+//! fields: measured on a referenced struct of six fields, `read_owned`,
+//! which uses it, is 12% faster.
+//!
+//! A [`PrimaryKeyIndex`] indexes the key the model declares, as Java's
+//! generated index does, whatever key the state's schema declares: a
+//! state whose type lacks a key field of the model, or holds it with
+//! another type, cannot be indexed ([`index::Error::InvalidFieldPath`](crate::index::Error::InvalidFieldPath)).
+//! [`UniqueIndex::primary_key`] indexes the key the state declares.
+//!
 //! Measured on the parity suite's performance dataset (40,000 records of
 //! its catalog model), reading every field of every record through
 //! handles costs no more than reading them by position (see the driver's
@@ -438,7 +455,7 @@
 //! | `getMovie(ordinal)`, `getAllMovie()` | `Movie(ordinal)`, `AllMovie()` | [`View::get`], [`View::all`] |
 //! | `movie.getTitle()` returning null | `movie.Title()` returning `(v, ok)` | `movie.title()` returning `Option` |
 //! | `HollowList`, `HollowSet`, `HollowMap` | generated list, set and map types | [`ListRef`], [`SetRef`], [`MapRef`] |
-//! | `MoviePrimaryKeyIndex`, `UniqueKeyIndex`, `HashIndex` | `NewMoviePrimaryKeyIndex`, ... | [`PrimaryKeyIndex`], [`UniqueIndex`], [`HashIndex`] |
+//! | `MoviePrimaryKeyIndex`, `UniqueKeyIndex`, `HashIndex` | `NewMoviePrimaryKeyIndex`, ... | [`PrimaryKeyIndex`], [`UniqueIndex`], [`HashIndex`]; attached with [`Model::primary_key_index`], [`Model::unique_index`], [`Model::hash_index`] |
 #![cfg_attr(feature = "derive", doc = include_str!("examples.md"))]
 
 use std::borrow::Cow;

@@ -139,7 +139,7 @@ struct Review {
 
 /// An enum: its type has the single field `_name`. A model shared with
 /// Java names the variants as Java's constants are named.
-#[derive(Hollow, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Hollow, Debug, PartialEq)]
 enum MaturityRating {
     #[hollow(name = "G")]
     General,
@@ -158,6 +158,49 @@ struct Episode {
     number: i32,
     rating: MaturityRating,
     air_date: SystemTime,
+}
+
+/// A module that shares part of what it maps.
+mod catalog {
+    use hollow_native::Hollow;
+
+    /// The handle, `ListingRef`, has the struct's visibility, and each
+    /// getter its field's: `title()` is visible in the crate, `cost()` in
+    /// this module only.
+    #[derive(Hollow)]
+    pub(crate) struct Listing {
+        #[hollow(key)]
+        pub(crate) id: i64,
+        #[hollow(inline)]
+        pub(crate) title: String,
+        pub(crate) region: Region, // at least as visible as Listing
+        cost: i64,
+    }
+
+    /// A field's type is at least as visible as the struct: `Region` is
+    /// `pub(crate)` because `Listing` is.
+    #[derive(Hollow)]
+    pub(crate) struct Region {
+        #[hollow(inline)]
+        pub(crate) code: String,
+    }
+
+    impl Listing {
+        pub(crate) fn new(id: i64, title: &str, region: &str, cost: i64) -> Listing {
+            let code = region.to_owned();
+            Listing {
+                id,
+                title: title.to_owned(),
+                region: Region { code },
+                cost,
+            }
+        }
+    }
+
+    /// What the module offers outside it for its private field.
+    pub(crate) fn is_free(listing: ListingRef<'_>) -> bool {
+        listing.cost() == Some(0)
+    }
 }
 
 const MOVIE_SCHEMA_TEXT: &str = "
@@ -235,6 +278,26 @@ mod tests {
         let state = WriteState::new();
         state.writer().add(&show).unwrap();
         assert_eq!(show.cache.len(), 3);
+    }
+
+    /// Getters have their fields' visibility: the crate reads `title()`
+    /// and the module's `is_free`, not `cost()`.
+    #[test]
+    fn visibility() {
+        let mut state = WriteState::new();
+        state
+            .writer()
+            .add(&catalog::Listing::new(1, "The Matrix", "US", 0))
+            .unwrap();
+        let mut snapshot = Vec::new();
+        state.write_snapshot(&mut snapshot).unwrap();
+        let read = hollow_native::read::ReadState::read_snapshot(&snapshot[..]).unwrap();
+        let view = Model::<catalog::Listing>::new().unwrap().bind(&read);
+        let listing = view.all().next().unwrap();
+        assert_eq!(listing.title().unwrap(), "The Matrix");
+        assert_eq!(listing.region().and_then(|r| r.code()).unwrap(), "US");
+        assert!(catalog::is_free(listing));
+        assert_eq!(listing.id(), Some(1));
     }
 
     /// The schema text declares the schemas `Movie` maps to, so the

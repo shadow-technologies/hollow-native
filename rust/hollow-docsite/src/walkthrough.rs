@@ -148,9 +148,9 @@ fn new_consumer(publish_dir: &Path) -> Result<Movies, Box<dyn Error>> {
     let movies = Model::<movie_api::Movie>::new()?;
     let actors = Model::<movie_api::Actor>::new()?;
     // Attach before the first refresh, so that every version carries them.
-    let view = consumer.attach(movies.clone());
-    let by_id = consumer.attach_index(move |state| PrimaryKeyIndex::new(&movies, state));
-    let actors_by_id = consumer.attach_index(move |state| PrimaryKeyIndex::new(&actors, state));
+    let by_id = consumer.attach(movies.primary_key_index());
+    let actors_by_id = consumer.attach(actors.primary_key_index());
+    let view = consumer.attach(movies);
 
     consumer.refresh()?;
     Ok(Movies {

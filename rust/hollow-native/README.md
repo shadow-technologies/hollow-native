@@ -84,8 +84,7 @@ fn publish_and_read(dir: &Path) -> Result<(), Box<dyn Error>> {
     let consumer = Consumer::builder(FilesystemRetriever::new(dir))
         .announcement_watcher(FilesystemAnnouncementWatcher::new(dir))
         .build();
-    let movies = Model::<Movie>::new()?;
-    let by_id = consumer.attach_index(move |state| PrimaryKeyIndex::new(&movies, state));
+    let by_id = consumer.attach(Model::<Movie>::new()?.primary_key_index());
     consumer.refresh()?;
 
     // Per request: one consistent version, read in place.

@@ -28,8 +28,8 @@ read API. For the movie model:
 | `SetOfActor` (a `HollowSet`) | `SetRef<'a, Actor>` | A collection handle; `ListRef`, `MapRef` for lists and maps |
 | `getMovie(ordinal)`, `getAllMovie()` | `view.get(ordinal)`, `view.all()` | A record by ordinal, every record |
 | `getMovieTypeAPI()`, `MovieTypeAPI` | `View<Movie>` itself (`len`, `get`, `all`) | The type API |
-| `Movie.uniqueIndex`, `MoviePrimaryKeyIndex` | `PrimaryKeyIndex<Movie>` | The typed primary key index |
-| `UniqueKeyIndex.from`, `HashIndex.from` | `UniqueIndex<Movie>`, `model::HashIndex<Movie>` | Indexes over other fields ([Index and query](index-and-query.md)) |
+| `Movie.uniqueIndex`, `MoviePrimaryKeyIndex` | `PrimaryKeyIndex<Movie>`, attached with `consumer.attach(movies.primary_key_index())` | The typed primary key index |
+| `UniqueKeyIndex.from`, `HashIndex.from` | `UniqueIndex<Movie>`, `model::HashIndex<Movie>`, attached with `movies.unique_index(...)`, `movies.hash_index(...)` | Indexes over other fields ([Index and query](index-and-query.md)) |
 | `HollowObjectMapper.readHollowRecord` | `movie.read_owned()` | The record as an owned `Movie` |
 
 </div>
@@ -39,8 +39,11 @@ it references once, and is cheap to clone; `bind` resolves, for one
 [`ReadState`][hollow_native::read::ReadState], each type's state and each
 field's position once, and returns a [`View`][hollow_native::model::View].
 Binding never fails: a type the state does not hold binds to nothing and
-reads as having no records, and a field it does not hold, or holds with
-another type, reads as null, as Java's generated API reads a missing type.
+reads as having no records, a field it does not hold, or holds with
+another type, reads as null, and a collection type it holds with other
+element, key or value types reads as absent (its handles are empty), as
+Java's generated API reads a missing type. A `SetOfActor` whose elements
+are, in the data, another type than `Actor` is not read as actors.
 
 !!! differs "Differs from Java"
     The typed API is derived from Rust types rather than generated as
@@ -85,6 +88,40 @@ Event Horizon (2 actors):
     The name Hollow comes from these handles: they look like records with
     fields, but hold no data of their own; each getter reads the data set.
 
+"Where its record is" is one of two things. A handle that `view.all()`
+hands out holds its record *located*: the shard and the place of its fields
+in the encoded data, found once by the iteration. A handle from anywhere
+else (a reference field, a collection's elements, `view.get(ordinal)`, an
+index's `find`) holds the record's ordinal, and each getter locates the
+record before reading its field, so that following a reference only to
+read its ordinal, or a single field, does no extra work. To read several
+fields of such a handle, locate it once with `located()`:
+
+```rust
+/// A movie found by its key. An index hands out a handle holding the
+/// record's ordinal: `located` finds the record once for the fields read.
+fn print_movie(
+    out: &mut impl Write,
+    by_id: &PrimaryKeyIndex<Movie>,
+    id: i64,
+) -> std::io::Result<()> {
+    let Some(movie) = by_id.find(id).map(MovieRef::located) else {
+        return writeln!(out, "no movie {id}");
+    };
+    let title = movie.title().map(|t| t.to_string()).unwrap_or_default();
+    let year = movie.release_year().unwrap_or_default();
+    writeln!(out, "{title} ({year})")
+}
+```
+
+```text title="Output"
+Event Horizon (1997)
+```
+
+The saving is the locating each further getter would repeat: measured on a
+referenced struct of six fields, `read_owned`, which reads every field,
+is 12% faster through `located()`.
+
 What a getter returns, by the Rust type of its field:
 
 | Field type | Getter returns |
@@ -106,9 +143,12 @@ What a getter returns, by the Rust type of its field:
 Conventions of the generated code:
 
 * The handle of `Movie` is `MovieRef` (the struct's `handle` option names it
-  otherwise), with the struct's visibility. Getters are named after the
-  struct's fields (`release_year()`), with no `get` prefix; a field may not
-  be named `ordinal` or `read_owned`, the handle's own methods.
+  otherwise), with the struct's visibility, and each getter has its field's
+  visibility: a private field's getter is private to the struct's module
+  ([Visibility](model-data.md#visibility)). Getters are named after the
+  struct's fields (`release_year()`), with no `get` prefix; the handle's
+  own methods are `ordinal()`, `located()` and `read_owned()`, names no
+  field may take.
 * A string is a [`HollowStr`][hollow_native::read::HollowStr], a view of the
   stored text: it compares with a `&str` (`title == "Inception"`, Java's
   `isStringFieldEqual`), hashes and prints without building a `String`, and
@@ -216,7 +256,17 @@ gives in full:
   default would not give it back. [`codegen::names`][hollow_native::codegen::names]
   reports what each type and field is called.
 * Names reach the output only inside escaped string literals, so a schema
-  read from an untrusted blob cannot inject code.
+  read from an untrusted blob cannot inject code, and the generated
+  documentation renders any name, Markdown or HTML in it included, as
+  text.
+* A data model too deep to compile is refused rather than generated: with
+  Rust's default recursion limit, the derive's nested views compile for a
+  chain of about 30 references through structs, so `generate` refuses a
+  chain longer than `Config::max_depth` (24 by default) with
+  `codegen::Error::TooDeep`, and a field whose Rust type would nest more
+  than 256 collections with `codegen::Error::TooLarge`. A deeper model
+  raises `max_depth` and the `recursion_limit` of the crate that includes
+  the output.
 
 Java's generator options have no counterpart: the generated API is the
 derive's (the package and API class names are the module you include the

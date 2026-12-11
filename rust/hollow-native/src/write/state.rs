@@ -691,6 +691,14 @@ impl WriteState {
     /// The output is not buffered by this method: give it a buffered or
     /// in-memory writer. The same state always gives the same bytes.
     ///
+    /// The blob is streamed: the type shards are encoded on up to the
+    /// state's threads and written in order as soon as each one's turn
+    /// comes, the encoders running ahead of `out` by at most two shards per
+    /// thread and 32 MiB of encoded bytes. Writing a blob takes the memory
+    /// of the shards in flight, never that of the whole blob. The same
+    /// holds for [`write_delta`](WriteState::write_delta) and
+    /// [`write_reverse_delta`](WriteState::write_reverse_delta).
+    ///
     /// # Errors
     ///
     /// [`Error::UnknownType`] when a registered type refers to a type that

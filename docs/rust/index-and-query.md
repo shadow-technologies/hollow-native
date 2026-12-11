@@ -44,10 +44,15 @@ John Wick (2014); Keanu Reeves acts in two of them.
 Indexes are values: each is built over one
 [`ReadState`][hollow_native::read::ReadState], which it holds, and answers
 for that state alone. A service attaches the indexes it needs to its
-consumer once, at startup and before the first refresh, with
-[`Consumer::attach_index`][hollow_native::consumer::Consumer::attach_index];
-every bundle the consumer publishes then carries each index built for its
-version, so the index and the records it returns always read the same
+consumer once, at startup and before the first refresh: a
+[`Model`][hollow_native::model::Model] gives the attachment of each typed
+index ([`primary_key_index`][hollow_native::model::Model::primary_key_index],
+[`unique_index`][hollow_native::model::Model::unique_index],
+[`hash_index`][hollow_native::model::Model::hash_index] and
+[`hash_index_with_select`][hollow_native::model::Model::hash_index_with_select]),
+and [`Consumer::attach`][hollow_native::consumer::Consumer::attach] registers
+it. Every bundle the consumer publishes then carries each index built for
+its version, so the index and the records it returns always read the same
 state ([Attachments](consume.md#attachments)):
 
 ```rust
@@ -63,21 +68,10 @@ struct MovieIndexes {
 fn attach_indexes(consumer: &Consumer) -> Result<MovieIndexes, model::Error> {
     let movies = Model::<Movie>::new()?;
     Ok(MovieIndexes {
-        by_id: consumer.attach_index({
-            let movies = movies.clone();
-            move |state| PrimaryKeyIndex::new(&movies, state)
-        }),
-        by_title: consumer.attach_index({
-            let movies = movies.clone();
-            move |state| UniqueIndex::new(&movies, state, ["title"])
-        }),
-        by_title_and_year: consumer.attach_index({
-            let movies = movies.clone();
-            move |state| UniqueIndex::new(&movies, state, ["title", "releaseYear"])
-        }),
-        by_actor_name: consumer.attach_index(move |state| {
-            model::HashIndex::new(&movies, state, ["actors.element.actorName"])
-        }),
+        by_id: consumer.attach(movies.primary_key_index()),
+        by_title: consumer.attach(movies.unique_index(["title"])),
+        by_title_and_year: consumer.attach(movies.unique_index(["title", "releaseYear"])),
+        by_actor_name: consumer.attach(movies.hash_index(["actors.element.actorName"])),
     })
 }
 ```
@@ -85,7 +79,13 @@ fn attach_indexes(consumer: &Consumer) -> Result<MovieIndexes, model::Error> {
 Dropping every clone of an `Attachment` detaches its index, so that the
 consumer stops building it. For each version after the first, the consumer
 updates the previous version's index rather than building it again
-([Keeping an index up to date](#keeping-an-index-up-to-date)).
+([Keeping an index up to date](#keeping-an-index-up-to-date)). When an index
+cannot be built for a version (see [When the model and the data
+disagree](#when-the-model-and-the-data-disagree)), that version is published
+without it: `bundle.get` returns
+[`consumer::Error::AttachmentFailed`][hollow_native::consumer::Error::AttachmentFailed],
+with the index's error as its `source()`, and the consumer and its other
+attachments carry on.
 
 !!! differs "Differs from Java"
     In Java, an index follows the consumer only if you ask it to
@@ -148,6 +148,68 @@ on the struct with `primary_key` (one that reaches into referenced types)
 is looked up with `UniqueIndex::primary_key`, which takes keys typed at
 run time.
 
+### When the model and the data disagree
+
+A typed primary key index indexes the key your MODEL declares, not the key
+the data's schema declares: the data may come from a producer whose model
+differs, and a key typed as your model's must read your model's fields.
+This consumer models `Movie` with the title as its key, while the producer
+keys it by `id`; a second model expects a key field the data does not have:
+
+```rust
+/// `Movie` as a consumer that finds movies by title models it: its key is
+/// the title, where the producer's model keys `Movie` by `id`.
+#[derive(Hollow)]
+#[hollow(name = "Movie")]
+struct MovieByTitle {
+    #[hollow(key, inline)]
+    title: String,
+    release_year: i32,
+}
+
+/// `Movie` as a consumer models it that expects a key field the data's
+/// `Movie` does not have.
+#[derive(Hollow)]
+#[hollow(name = "Movie")]
+struct MovieByImdbId {
+    #[hollow(key, inline)]
+    imdb_id: String,
+}
+
+fn model_keys(out: &mut impl Write, state: &ReadState) -> Result<(), Box<dyn Error>> {
+    // Indexed by the model's key, the title, whatever key the data declares.
+    let by_title = PrimaryKeyIndex::new(&Model::<MovieByTitle>::new()?, state)?;
+    if let Some(year) = by_title.find("John Wick").and_then(|m| m.release_year()) {
+        writeln!(out, "John Wick: {year}")?;
+    }
+    // A key field the state's type does not hold: no index for this state.
+    if let Err(err) = PrimaryKeyIndex::new(&Model::<MovieByImdbId>::new()?, state) {
+        writeln!(out, "{err}")?;
+    }
+    Ok(())
+}
+```
+
+```text title="Output"
+John Wick: 2014
+field path imdbId of Movie: in the state, no field imdbId in Movie
+```
+
+Building the index fails, with
+[`index::Error::InvalidFieldPath`][hollow_native::index::Error::InvalidFieldPath],
+when the state's type lacks a key field of the model or holds it with
+another type: a key of your model's types would otherwise find other
+records, or none. Attached to a consumer, that is an error for that
+version only (above). Reads through a [`View`][hollow_native::model::View]
+are more forgiving: a field the data lacks reads as `None`
+([Read data](read-data.md#record-handles)). To look records up by the key
+the data declares, whatever it is, use `UniqueIndex::primary_key`.
+
+!!! differs "Differs from Java"
+    Java's index throws when a key field is not found, and takes the
+    field's type from the data. Here a key field of another type than the
+    model's is refused too, and the error is that version's alone.
+
 !!! note "One record per key"
     A primary key, or any unique key, should identify exactly one record. The
     producer does not enforce this: two different records with the same key
@@ -158,8 +220,9 @@ run time.
 ## Unique keys over other fields
 
 [`UniqueIndex`][hollow_native::model::UniqueIndex] indexes a type by any
-field paths: `UniqueIndex::new(&movies, state, ["title"])` above finds movies
-by title. Use it when each key value identifies one record, as a primary
+field paths: `movies.unique_index(["title"])` above attaches one that finds
+movies by title (`UniqueIndex::new(&movies, state, ["title"])` builds it for
+one state). Use it when each key value identifies one record, as a primary
 key does, even if the data model does not declare it as one.
 
 A *compound* key lists several field paths, and a lookup gives a tuple of
@@ -173,10 +236,12 @@ run time. Values convert to the field's type as `KeyValue` documents: an
 ## Hash indexes
 
 When a key matches many records, use a hash index.
-[`model::HashIndex`][hollow_native::model::HashIndex]`::new(&movies, &movies,
-state, "", ["actors.element.actorName"])` indexes movies by the names of
-their actors, and `find_matches` returns every movie with an actor of that
-name, in ordinal order, as handles. A hash index can match on several field
+`movies.hash_index(["actors.element.actorName"])` above attaches a
+[`model::HashIndex`][hollow_native::model::HashIndex] of movies by the names
+of their actors (built for one state, it is
+`model::HashIndex::new(&movies, state, ["actors.element.actorName"])`), and
+`find_matches` returns every movie with an actor of that name, in ordinal
+order, as handles. A hash index can match on several field
 paths; matches must then agree on all of them, and the key is a tuple.
 
 A hash index can also *select* a different type than the one it queries
@@ -206,7 +271,8 @@ Event Horizon stars Sam Neill
 The selected type is checked when the index is built. This one is built
 over the state it is given (`bundle.state()` of the request), which costs
 time proportional to the type's size: keep that for occasional queries, and
-attach the index for frequent ones.
+attach the index for frequent ones, with
+`movies.hash_index_with_select(&actors, "actors.element", ["title"])`.
 
 ## Field paths
 
@@ -431,6 +497,26 @@ Starred in: Event Horizon
 
 `find_matches` returns the selected ordinals in ascending order, read in
 place from the index's arrays, without copying them.
+
+### Attaching a generic index
+
+A generic index follows a consumer too.
+[`Consumer::attach_index`][hollow_native::consumer::Consumer::attach_index]
+takes a closure that builds the index for a state, and updates the
+previous version's index for each version after the first; it accepts any
+index that implements [`Updatable`][hollow_native::index::Updatable], one
+of your own included (the typed attachments above are built the same way):
+
+```rust
+/// A generic index (or an index of your own that implements `Updatable`),
+/// attached with a closure that builds it for a state.
+fn attach_generic(consumer: &Consumer) -> Attachment<HashIndex> {
+    consumer.attach_index(|state| HashIndex::new(state, "Movie", ["actors.element.actorId"]))
+}
+```
+
+The ordinals it returns are ordinals of the bundle it was read from; read
+them through that bundle's state.
 
 ## Keeping an index up to date
 

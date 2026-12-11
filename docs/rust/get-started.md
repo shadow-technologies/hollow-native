@@ -225,7 +225,8 @@ thread ([Consume](consume.md#synchronous-by-design)).
     machines mount. The publisher writes each blob under a temporary name,
     syncs it and renames it into place, and the announcer does the same with
     the announcement, so a consumer of the same filesystem never reads a
-    partial file.
+    partial file. Both then sync the directory, so that an announced
+    version's blobs survive a crash of the machine that wrote them.
 
 ## Plug in your data model
 
