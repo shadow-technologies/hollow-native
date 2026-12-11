@@ -112,10 +112,12 @@
 [write.Record]: https://github.com/shadow-technologies/hollow-native/tree/main/go/write
 [write.StructSchemas]: https://github.com/shadow-technologies/hollow-native/tree/main/go/write
 
+[hollow_native::Hollow]: https://docs.rs/hollow-native/latest/hollow_native/derive.Hollow.html
 [hollow_native::blob]: https://docs.rs/hollow-native/latest/hollow_native/blob/index.html
 [hollow_native::blob::Blob]: https://docs.rs/hollow-native/latest/hollow_native/blob/enum.Blob.html
 [hollow_native::blob::BlobHeader]: https://docs.rs/hollow-native/latest/hollow_native/blob/struct.BlobHeader.html
 [hollow_native::blob::Compressor]: https://docs.rs/hollow-native/latest/hollow_native/blob/trait.Compressor.html
+[hollow_native::blob::header_tags]: https://docs.rs/hollow-native/latest/hollow_native/blob/header_tags/index.html
 [hollow_native::codegen]: https://docs.rs/hollow-native/latest/hollow_native/codegen/index.html
 [hollow_native::codegen::generate]: https://docs.rs/hollow-native/latest/hollow_native/codegen/fn.generate.html
 [hollow_native::codegen::names]: https://docs.rs/hollow-native/latest/hollow_native/codegen/fn.names.html
@@ -147,10 +149,12 @@
 [hollow_native::consumer::choose_delta]: https://docs.rs/hollow-native/latest/hollow_native/consumer/fn.choose_delta.html
 [hollow_native::index]: https://docs.rs/hollow-native/latest/hollow_native/index/index.html
 [hollow_native::index::Error]: https://docs.rs/hollow-native/latest/hollow_native/index/enum.Error.html
+[hollow_native::index::HashIndex]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.HashIndex.html
 [hollow_native::index::HashIndex::approx_heap_size]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.HashIndex.html#method.approx_heap_size
 [hollow_native::index::HashIndex::new]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.HashIndex.html#method.new
 [hollow_native::index::HashIndex::with_select]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.HashIndex.html#method.with_select
 [hollow_native::index::Matches]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.Matches.html
+[hollow_native::index::UniqueKeyIndex]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.UniqueKeyIndex.html
 [hollow_native::index::UniqueKeyIndex::approx_heap_size]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.UniqueKeyIndex.html#method.approx_heap_size
 [hollow_native::index::UniqueKeyIndex::check_key]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.UniqueKeyIndex.html#method.check_key
 [hollow_native::index::UniqueKeyIndex::new]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.UniqueKeyIndex.html#method.new
@@ -218,6 +222,7 @@
 [hollow_native::read::MapRecord::find]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.MapRecord.html#method.find
 [hollow_native::read::ObjectRecord]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ObjectRecord.html
 [hollow_native::read::ObjectState]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ObjectState.html
+[hollow_native::read::Ordinal]: https://docs.rs/hollow-native/latest/hollow_native/read/type.Ordinal.html
 [hollow_native::read::OrdinalSet]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.OrdinalSet.html
 [hollow_native::read::ReadOptions]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ReadOptions.html
 [hollow_native::read::ReadState]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ReadState.html
@@ -230,6 +235,7 @@
 [hollow_native::read::SetRecord::find]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.SetRecord.html#method.find
 [hollow_native::read::TypeFilter]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.TypeFilter.html
 [hollow_native::schema]: https://docs.rs/hollow-native/latest/hollow_native/schema/index.html
+[hollow_native::schema::Schema]: https://docs.rs/hollow-native/latest/hollow_native/schema/enum.Schema.html
 [hollow_native::schema::Schema::parse]: https://docs.rs/hollow-native/latest/hollow_native/schema/enum.Schema.html#method.parse
 [hollow_native::schema::parse_all]: https://docs.rs/hollow-native/latest/hollow_native/schema/fn.parse_all.html
 [hollow_native::write]: https://docs.rs/hollow-native/latest/hollow_native/write/index.html

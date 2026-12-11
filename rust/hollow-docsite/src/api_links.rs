@@ -8,10 +8,12 @@
 //! `RUSTDOCFLAGS="-D warnings"` only when every linked method and variant
 //! exists too (the links below).
 //!
+//! - [`hollow_native::Hollow`]
 //! - [`hollow_native::blob`]
 //! - [`hollow_native::blob::Blob`]
 //! - [`hollow_native::blob::BlobHeader`]
 //! - [`hollow_native::blob::Compressor`]
+//! - [`hollow_native::blob::header_tags`]
 //! - [`hollow_native::codegen`]
 //! - [`hollow_native::codegen::generate`]
 //! - [`hollow_native::codegen::names`]
@@ -43,10 +45,12 @@
 //! - [`hollow_native::consumer::choose_delta`]
 //! - [`hollow_native::index`]
 //! - [`hollow_native::index::Error`]
+//! - [`hollow_native::index::HashIndex`]
 //! - [`hollow_native::index::HashIndex::approx_heap_size`]
 //! - [`hollow_native::index::HashIndex::new`]
 //! - [`hollow_native::index::HashIndex::with_select`]
 //! - [`hollow_native::index::Matches`]
+//! - [`hollow_native::index::UniqueKeyIndex`]
 //! - [`hollow_native::index::UniqueKeyIndex::approx_heap_size`]
 //! - [`hollow_native::index::UniqueKeyIndex::check_key`]
 //! - [`hollow_native::index::UniqueKeyIndex::new`]
@@ -114,6 +118,7 @@
 //! - [`hollow_native::read::MapRecord::find`]
 //! - [`hollow_native::read::ObjectRecord`]
 //! - [`hollow_native::read::ObjectState`]
+//! - [`hollow_native::read::Ordinal`]
 //! - [`hollow_native::read::OrdinalSet`]
 //! - [`hollow_native::read::ReadOptions`]
 //! - [`hollow_native::read::ReadState`]
@@ -126,6 +131,7 @@
 //! - [`hollow_native::read::SetRecord::find`]
 //! - [`hollow_native::read::TypeFilter`]
 //! - [`hollow_native::schema`]
+//! - [`hollow_native::schema::Schema`]
 //! - [`hollow_native::schema::Schema::parse`]
 //! - [`hollow_native::schema::parse_all`]
 //! - [`hollow_native::write`]
@@ -141,10 +147,12 @@
 
 #![allow(unused_imports)]
 
+use hollow_native::Hollow as _;
 use hollow_native::blob as _;
 use hollow_native::blob::Blob as _;
 use hollow_native::blob::BlobHeader as _;
 use hollow_native::blob::Compressor as _;
+use hollow_native::blob::header_tags as _;
 use hollow_native::codegen as _;
 use hollow_native::codegen::generate as _;
 use hollow_native::codegen::names as _;
@@ -222,6 +230,7 @@ use hollow_native::read::KeyValue as _;
 use hollow_native::read::MapRecord as _;
 use hollow_native::read::ObjectRecord as _;
 use hollow_native::read::ObjectState as _;
+use hollow_native::read::Ordinal as _;
 use hollow_native::read::OrdinalSet as _;
 use hollow_native::read::ReadOptions as _;
 use hollow_native::read::ReadState as _;

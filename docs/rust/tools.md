@@ -123,7 +123,8 @@ history of every version, is not ported; keep the bundles (or the
 
 Java's `HollowDiff` compares two states by primary key, field by field, in
 any data model. It is not ported. For a typed model, a comparison by key is
-a few lines over typed views and indexes; this one reports the movies
+a few lines over typed views and primary key indexes
+([Indexes and queries](../concepts/indexes.md)); this one reports the movies
 removed, added and changed between two states, which need not be on one
 delta chain:
 
