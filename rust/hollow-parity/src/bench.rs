@@ -340,7 +340,7 @@ fn hash_index(args: &Args, iterations: usize, r: &mut BenchResult) -> Result<(),
             state = load(args)?;
         }
         let start = Instant::now();
-        let index = HashIndex::new(&state, type_name, "", [field])?;
+        let index = HashIndex::new(&state, type_name, [field])?;
         build.ns.push(start.elapsed().as_nanos());
         let start = Instant::now();
         let mut d = 0u64;
@@ -366,7 +366,7 @@ fn hash_index(args: &Args, iterations: usize, r: &mut BenchResult) -> Result<(),
     drop(state);
     let state = load(args)?;
     let base = heap_bytes();
-    let index = HashIndex::new(&state, type_name, "", [field])?;
+    let index = HashIndex::new(&state, type_name, [field])?;
     r.heap_bytes = heap_bytes();
     r.counters.push(("indexHeapBytes", r.heap_bytes - base));
     drop(index);

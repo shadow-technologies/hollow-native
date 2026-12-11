@@ -187,7 +187,7 @@ fn run_probe(state: &ReadState, script: &str) -> Vec<String> {
                 let matches = parts
                     .get(3)
                     .map_or_else(|| vec![String::new()], |m| paths(m));
-                match HashIndex::new(state, parts[1], select, matches) {
+                match HashIndex::with_select(state, parts[1], select, matches) {
                     Ok(index) => {
                         hash = Some(index);
                         out.push(format!("{line} -> index ok"));
@@ -422,7 +422,7 @@ fn keys_of_six_fields() {
         KeyValue::Double(1.5),
     ];
     assert_eq!(unique.find(&key[..]), Some(0));
-    let hash = HashIndex::new(&state, "Rec", "", fields).unwrap();
+    let hash = HashIndex::new(&state, "Rec", fields).unwrap();
     let found: Vec<Ordinal> = hash.find_matches(&key[..]).iter().collect();
     assert_eq!(found, [0]);
 }
@@ -437,7 +437,7 @@ fn empty_and_missing_types() {
     assert!(!empty.contains_duplicates());
     assert_eq!(empty.record_key(0), None);
     assert!(
-        HashIndex::new(&state, "Empty", "", ["x"])
+        HashIndex::new(&state, "Empty", ["x"])
             .unwrap()
             .find_matches(0)
             .is_empty()
@@ -449,7 +449,7 @@ fn empty_and_missing_types() {
         }
     );
     assert!(matches!(
-        HashIndex::new(&state, "ListOfTag", "", ["x"]),
+        HashIndex::new(&state, "ListOfTag", ["x"]),
         Err(Error::NotAnObjectType { .. })
     ));
     assert!(matches!(
@@ -461,7 +461,7 @@ fn empty_and_missing_types() {
         Error::NoFieldPaths
     );
     assert_eq!(
-        HashIndex::new(&state, "Rec", "", [""; 0]).unwrap_err(),
+        HashIndex::new(&state, "Rec", [""; 0]).unwrap_err(),
         Error::NoFieldPaths
     );
     assert!(matches!(
@@ -488,7 +488,7 @@ fn indexes_over_a_filtered_state() {
         Err(Error::InvalidFieldPath { .. })
     ));
     assert!(matches!(
-        HashIndex::new(&state, "Rec", "", ["name.value"]),
+        HashIndex::new(&state, "Rec", ["name.value"]),
         Err(Error::InvalidFieldPath { .. })
     ));
     let by_box = UniqueKeyIndex::new(&state, "Holder", ["box"]).unwrap();
@@ -504,7 +504,7 @@ fn sharded_types() {
     assert_eq!(books.shard_count(), 2);
     let by_n = UniqueKeyIndex::new(&state, "Book", ["n"]).unwrap();
     let n = books.field_index("n").unwrap();
-    let by_parity = HashIndex::new(&state, "Book", "", ["title.value"]).unwrap();
+    let by_parity = HashIndex::new(&state, "Book", ["title.value"]).unwrap();
     for ordinal in books.populated_ordinals() {
         let value = books.read_int(ordinal, n).unwrap();
         assert_eq!(by_n.find(value), Some(ordinal));
@@ -522,7 +522,7 @@ fn sharded_types() {
 fn updated_shares_or_rebuilds() {
     let state = edge_state();
     let unique = UniqueKeyIndex::new(&state, "Rec", ["id"]).unwrap();
-    let hash = HashIndex::new(&state, "Rec", "", ["tags.element.label.value"]).unwrap();
+    let hash = HashIndex::new(&state, "Rec", ["tags.element.label.value"]).unwrap();
     let same = state.clone();
     let shared = unique.updated(&same).unwrap();
     assert!(shared.shares_table_with(&unique));
@@ -556,7 +556,7 @@ fn updated_shares_or_rebuilds() {
 #[test]
 fn matches_read_the_index_in_place() {
     let state = edge_state();
-    let hash = HashIndex::new(&state, "Rec", "", ["i"]).unwrap();
+    let hash = HashIndex::new(&state, "Rec", ["i"]).unwrap();
     let m = hash.find_matches(1);
     assert_eq!(m.len(), 3);
     assert_eq!(m.iter().collect::<Vec<_>>(), [0, 1, 6]);
@@ -572,7 +572,7 @@ fn matches_read_the_index_in_place() {
     assert!(hash.approx_heap_size() > 0);
     assert_eq!(hash.match_field_types(), [FieldType::Int]);
     assert_eq!(
-        HashIndex::new(&state, "Rec", "", ["tags.element"])
+        HashIndex::new(&state, "Rec", ["tags.element"])
             .unwrap()
             .match_field_types(),
         [FieldType::Reference("Tag".to_owned())]

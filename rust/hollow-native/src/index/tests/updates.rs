@@ -522,11 +522,11 @@ fn hash_indexes_follow_delta_chains_exactly() {
         let chain = chain(seed, &changes);
         for &(type_name, select, paths) in HASH_INDEXES {
             let states = &chain.states;
-            let mut index = HashIndex::new(&states[0], type_name, select, paths).unwrap();
+            let mut index = HashIndex::with_select(&states[0], type_name, select, paths).unwrap();
             for (i, state) in states.iter().enumerate().skip(1) {
                 let (updated, how) = index.update(state).unwrap();
                 *outcomes.entry(format!("{how:?}")).or_default() += 1;
-                let fresh = HashIndex::new(state, type_name, select, paths).unwrap();
+                let fresh = HashIndex::with_select(state, type_name, select, paths).unwrap();
                 assert_same_hash(
                     &updated,
                     &fresh,
@@ -559,11 +559,11 @@ fn a_hash_index_keeps_its_tables_when_only_a_hash_key_type_changed() {
     for name in ["Cast", "SetOfPerson", "Person"] {
         assert!(changes.get(name).is_none(), "{name} changed");
     }
-    let index = HashIndex::new(before, "Cast", "", ["actors.element"]).unwrap();
+    let index = HashIndex::new(before, "Cast", ["actors.element"]).unwrap();
     let (updated, how) = index.update(after).unwrap();
     assert_eq!(how, Update::Rebound);
     assert_eq!(updated.approx_heap_size(), index.approx_heap_size());
-    let fresh = HashIndex::new(after, "Cast", "", ["actors.element"]).unwrap();
+    let fresh = HashIndex::new(after, "Cast", ["actors.element"]).unwrap();
     assert_same_hash(&updated, &fresh, "rebound");
     // The rebound index holds the new state's types, not the old ones.
     assert!(
@@ -574,7 +574,7 @@ fn a_hash_index_keeps_its_tables_when_only_a_hash_key_type_changed() {
             .ptr_eq(set_after)
     );
     // An index that reads the strings is rebuilt.
-    let by_name = HashIndex::new(before, "Movie", "", ["director.name.value"]).unwrap();
+    let by_name = HashIndex::new(before, "Movie", ["director.name.value"]).unwrap();
     assert_eq!(
         by_name.update(after).unwrap().1,
         Update::Rebuilt(Rebuild::Changed)
@@ -778,7 +778,7 @@ fn indexes_follow_javas_delta_chains_exactly() {
     for &(name, type_name, paths) in hash {
         let first =
             ReadState::read_snapshot(&data(&format!("{name}-snapshot-1.blob"))[..]).unwrap();
-        let mut index = HashIndex::new(&first, type_name, "", paths).unwrap();
+        let mut index = HashIndex::new(&first, type_name, paths).unwrap();
         let mut state = first;
         for v in 1.. {
             let Ok(delta) = std::fs::read(format!(
@@ -791,7 +791,7 @@ fn indexes_follow_javas_delta_chains_exactly() {
             state = state.apply_delta(&delta[..]).unwrap();
             let (updated, how) = index.update(&state).unwrap();
             *outcomes.entry(format!("hash {how:?}")).or_default() += 1;
-            let fresh = HashIndex::new(&state, type_name, "", paths).unwrap();
+            let fresh = HashIndex::new(&state, type_name, paths).unwrap();
             assert_same_hash(&updated, &fresh, &format!("{name} {paths:?} {v}"));
             index = updated;
         }

@@ -173,9 +173,8 @@ fn measure_attachments_in_parallel() {
                 let handles = attachments.then(|| {
                     (
                         consumer.attach_index(|s| UniqueKeyIndex::new(s, "Title", ["id"])),
-                        consumer.attach_index(|s| {
-                            HashIndex::new(s, "Title", "", ["genres.element.value"])
-                        }),
+                        consumer
+                            .attach_index(|s| HashIndex::new(s, "Title", ["genres.element.value"])),
                     )
                 });
                 consumer.refresh_to(1).unwrap();
@@ -195,8 +194,7 @@ fn measure_attachments_in_parallel() {
         let consumer = Consumer::builder(FilesystemRetriever::new(&dir)).build();
         let mut previous = consumer.refresh_to(1).unwrap();
         let mut unique = UniqueKeyIndex::new(previous.state(), "Title", ["id"]).unwrap();
-        let mut hash =
-            HashIndex::new(previous.state(), "Title", "", ["genres.element.value"]).unwrap();
+        let mut hash = HashIndex::new(previous.state(), "Title", ["genres.element.value"]).unwrap();
         let (mut u, mut h) = (0, 0);
         for v in 2..=4 {
             let bundle = consumer.refresh_to(v).unwrap();

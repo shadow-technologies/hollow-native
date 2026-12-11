@@ -172,7 +172,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let catalog = Catalog {
         by_id: consumer.attach_index(|state| UniqueKeyIndex::primary_key(state, "Movie")),
         by_actor: consumer
-            .attach_index(|state| HashIndex::new(state, "Movie", "", ["actors.element.actorId"])),
+            .attach_index(|state| HashIndex::new(state, "Movie", ["actors.element.actorId"])),
         view: consumer.attach(MovieViews),
         consumer: Arc::clone(&consumer),
     };

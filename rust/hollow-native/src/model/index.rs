@@ -204,7 +204,8 @@ impl<T: HollowType, S: HollowType> HashIndex<T, S> {
         I: IntoIterator,
         I::Item: AsRef<str>,
     {
-        let index = index::HashIndex::new(state, model.type_name(), select_path, match_paths)?;
+        let index =
+            index::HashIndex::with_select(state, model.type_name(), select_path, match_paths)?;
         let selects = if select_path.is_empty() {
             Some(model.type_name())
         } else {

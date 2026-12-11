@@ -216,6 +216,10 @@ The Rust implementation is under construction and has not been released.
 - `consumer::Blob` is gone: `blob::Blob` is the one path to the type.
 - `Mutations::counts` returns a `MutationCounts` with named fields
   (`deleted`, `added_or_modified`) instead of a pair.
+- `index::HashIndex::new(state, type, match_paths)` indexes the matching
+  records themselves, and `HashIndex::with_select(state, type, select_path,
+  match_paths)` selects through a path: `new` took a select path that was
+  `""` for "the matched record itself".
 
 ### Fixed
 

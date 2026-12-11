@@ -366,7 +366,7 @@ impl Consumer {
     /// # fn f(consumer: &Consumer) {
     /// let by_id = consumer.attach_index(|state| UniqueKeyIndex::primary_key(state, "Movie"));
     /// let by_actor = consumer
-    ///     .attach_index(|state| HashIndex::new(state, "Movie", "", ["actors.element.actorId"]));
+    ///     .attach_index(|state| HashIndex::new(state, "Movie", ["actors.element.actorId"]));
     /// # }
     /// ```
     ///
