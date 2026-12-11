@@ -153,7 +153,17 @@ pub(crate) fn resolve<'s>(
                 leads_to = field.field_type().referenced_type();
             }
             (_, Some([key])) => {
+                // Java resolves the key as a primary key path of its own
+                // (`createFieldPathForPrimaryKey`): a trailing `!` is
+                // stripped and ends the expansion there.
+                let (key, expand_key) = match key.strip_suffix('!') {
+                    Some(key) => (key, false),
+                    None => (key.as_str(), true),
+                };
                 leads_to = walk(&lookup, type_name, key, false, &mut steps)?;
+                if !expand_key {
+                    break;
+                }
             }
             _ => {
                 return Err(PathError::Invalid(format!(
@@ -289,6 +299,55 @@ mod tests {
         assert!(
             not_bindable(bind("A { B b; }", "A", "b")),
             "expanding into a type that is not registered"
+        );
+    }
+
+    /// A single-field primary key reached by an expansion is resolved as a
+    /// primary key path of its own, as Java's `FieldPaths` does
+    /// (`createFieldPathForPrimaryKey` on the key's path): its `!` is
+    /// stripped, and stops the expansion at the field it names.
+    #[test]
+    fn a_nested_key_ending_in_bang_stops_the_expansion() {
+        // The schema language has no `!` (nor has Java's): built in code.
+        fn object(name: &str, fields: &[(&str, FieldType)], key: &[&str]) -> Schema {
+            let fields = fields
+                .iter()
+                .map(|(n, t)| Field::new(*n, t.clone()))
+                .collect();
+            ObjectSchema::new(name, fields, key).unwrap().into()
+        }
+        let reference = |t: &str| FieldType::Reference(t.to_owned());
+        let schemas = [
+            object("C", &[("v", FieldType::Int), ("w", FieldType::Int)], &[]),
+            object("B", &[("c", reference("C")), ("y", FieldType::Int)], &["c!"]),
+            object("A", &[("b", reference("B")), ("x", FieldType::Int)], &["b"]),
+            object("B2", &[("c", reference("C")), ("y", FieldType::Int)], &["c"]),
+            object("A2", &[("b", reference("B2")), ("x", FieldType::Int)], &["b"]),
+            object("S", &[("value", FieldType::String)], &[]),
+            object("E", &[("s", reference("S")), ("t", FieldType::Int)], &["s!"]),
+            object("D", &[("e", reference("E")), ("z", FieldType::Int)], &["e"]),
+        ];
+        let bind = |root: &str, path: &str| {
+            let lookup = |name: &str| schemas.iter().find(|s| s.name() == name);
+            resolve(lookup, schemas.len(), root, path, PathRules::KEY).map(|steps| {
+                steps
+                    .into_iter()
+                    .map(|s| (s.type_name().to_owned(), s.kind))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let s = |t: &str, f| (t.to_owned(), StepKind::Field(f));
+        // `b` expands into B's key `c!`, which ends at the reference to C.
+        assert_eq!(bind("A", "b"), Ok(vec![s("A", 0), s("B", 0)]));
+        assert_eq!(bind("B", "c!"), Ok(vec![s("B", 0)]));
+        // Without the `!`, C (two fields, no key) cannot be expanded.
+        assert!(matches!(bind("A2", "b"), Err(PathError::Invalid(_))));
+        // A nested `!` key stops before the single-field type it would
+        // otherwise enter.
+        assert_eq!(bind("D", "e"), Ok(vec![s("D", 0), s("E", 0)]));
+        assert_eq!(
+            bind("D", "e.s"),
+            Ok(vec![s("D", 0), s("E", 0), s("S", 0)])
         );
     }
 
