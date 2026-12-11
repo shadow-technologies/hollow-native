@@ -208,11 +208,13 @@ const _: () = {
 
     impl<'a> ActorRef<'a> {
         /// The record's ordinal.
+        #[inline]
         pub(crate) fn ordinal(self) -> ::hollow_native::read::Ordinal {
             self.at.ordinal()
         }
 
         /// The `actorId` field (`long`).
+        #[inline(always)]
         pub(crate) fn actor_id(
             self,
         ) -> ::core::option::Option<<i64 as __model::Field<__model::Standard>>::Value<'a>> {
@@ -223,6 +225,7 @@ const _: () = {
         }
 
         /// The `actorName` field (`string`).
+        #[inline(always)]
         pub(crate) fn actor_name(
             self,
         ) -> ::core::option::Option<<String as __model::Field<__model::Inline>>::Value<'a>>
@@ -402,11 +405,13 @@ const _: () = {
 
     impl<'a> MovieRef<'a> {
         /// The record's ordinal.
+        #[inline]
         pub(crate) fn ordinal(self) -> ::hollow_native::read::Ordinal {
             self.at.ordinal()
         }
 
         /// The `id` field (`long`).
+        #[inline(always)]
         pub(crate) fn id(
             self,
         ) -> ::core::option::Option<<i64 as __model::Field<__model::Standard>>::Value<'a>> {
@@ -417,6 +422,7 @@ const _: () = {
         }
 
         /// The `title` field (`string`).
+        #[inline(always)]
         pub(crate) fn title(
             self,
         ) -> ::core::option::Option<<String as __model::Field<__model::Inline>>::Value<'a>>
@@ -428,6 +434,7 @@ const _: () = {
         }
 
         /// The `releaseYear` field (`int`).
+        #[inline(always)]
         pub(crate) fn release_year(
             self,
         ) -> ::core::option::Option<<i32 as __model::Field<__model::Standard>>::Value<'a>> {
@@ -439,6 +446,7 @@ const _: () = {
 
         /// The `actors` field (a reference to `SetOfActor`), as the set's
         /// handle.
+        #[inline(always)]
         pub(crate) fn actors(
             self,
         ) -> ::core::option::Option<<HashSet<Actor> as __model::Field<__model::Standard>>::Value<'a>>

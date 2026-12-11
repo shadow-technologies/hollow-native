@@ -835,6 +835,7 @@ const _: () = {
             impl<'a> MovieRef<'a> {
                 $(
                     #[doc = $doc]
+                    #[inline(always)]
                     pub(crate) fn $getter(
                         self,
                     ) -> ::core::option::Option<<$ty as __model::Field<__model::$mode>>::Value<'a>> {
@@ -886,6 +887,7 @@ const _: () = {
 
     impl MovieRef<'_> {
         /// The record's ordinal.
+        #[inline]
         pub(crate) fn ordinal(self) -> ::hollow_native::read::Ordinal {
             self.at.ordinal()
         }

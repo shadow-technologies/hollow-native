@@ -133,13 +133,14 @@ macro_rules! derived_struct {
 
             impl<'a> $handle<'a> {
                 /// The record's ordinal.
+                #[inline]
                 pub(crate) fn ordinal(self) -> ::hollow_native::read::Ordinal {
                     self.at.ordinal()
                 }
 
                 $(
                     #[doc = concat!("The `", $fname, "` field.")]
-                    #[inline]
+                    #[inline(always)]
                     pub(crate) fn $field(
                         self,
                     ) -> ::core::option::Option<<$fty as __model::Field<__model::$mode>>::Value<'a>> {
