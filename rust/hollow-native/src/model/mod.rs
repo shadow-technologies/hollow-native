@@ -386,8 +386,10 @@
 //! getter reads it, so that following a reference to read only its ordinal
 //! costs nothing more. Collections iterate typed values. A type the state
 //! does not hold binds to nothing and reads as having no records; a field
-//! it does not hold, or holds with another type, reads as null: Java's
-//! missing-type behaviour. Binding never fails.
+//! it does not hold, or holds with another type, reads as null, and a
+//! collection type it holds with other element, key or value types reads
+//! as absent (its handles empty): Java's missing-type behaviour. Binding
+//! never fails.
 //!
 //! Measured on the parity suite's performance dataset (40,000 records of
 //! its catalog model), reading every field of every record through

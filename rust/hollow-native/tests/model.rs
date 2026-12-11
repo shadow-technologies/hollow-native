@@ -1545,3 +1545,90 @@ fn a_nested_primary_key_ending_in_bang_resolves_everywhere() {
         assert_eq!(found.b().and_then(|b| b.c()).map(|c| c.ordinal()), Some(i));
     }
 }
+
+/// A collection type held with other element, key or value types reads as
+/// absent, as a field of another type does: data whose `ListOfActor` is a
+/// `List<Person>` was read as `Actor` records, at the ordinals of `Person`
+/// records.
+mod element_types {
+    use hollow_native::Hollow;
+    use hollow_native::model::{MapOf, SetOf};
+
+    #[derive(Hollow)]
+    pub(crate) struct Actor {
+        pub(crate) actor_id: i64,
+    }
+
+    #[derive(Hollow)]
+    pub(crate) struct Movie {
+        pub(crate) id: i64,
+        pub(crate) cast: Vec<Actor>,
+        pub(crate) crew: SetOf<Actor>,
+        pub(crate) roles: MapOf<Actor, Actor>,
+    }
+}
+
+#[test]
+fn collections_of_other_element_types_read_as_absent() {
+    let model = Model::<element_types::Movie>::new().unwrap();
+    let described: Vec<String> = model.schemas().iter().map(Schema::to_string).collect();
+    assert!(described.contains(&"ListOfActor List<Actor>;".to_owned()), "{described:?}");
+    let write = |list: &str, set: &str, map: &str| {
+        let mut state = WriteState::new();
+        let text = format!(
+            "Movie {{ long id; ListOfActor cast; SetOfActor crew; MapOfActorToActor roles; }}
+             ListOfActor List<{list}>; SetOfActor Set<{set}>; MapOfActorToActor Map<Actor, {map}>;
+             Actor {{ long actorId; }} Person {{ long actorId; }}"
+        );
+        for s in schema::parse_all(&text).unwrap() {
+            state.add_type(s).unwrap();
+        }
+        {
+            let (actor, person) = (state.object_type("Actor").unwrap(), state.object_type("Person").unwrap());
+            let (list, set, map) = (
+                state.list_type("ListOfActor").unwrap(),
+                state.set_type("SetOfActor").unwrap(),
+                state.map_type("MapOfActorToActor").unwrap(),
+            );
+            let movie = state.object_type("Movie").unwrap();
+            let mut w = state.writer();
+            let a: Vec<_> = (0..2).map(|i| w.object(&actor).set_long(0, 1 + i).add().unwrap()).collect();
+            let p: Vec<_> = (0..2).map(|i| w.object(&person).set_long(0, 100 + i).add().unwrap()).collect();
+            let of = |name: &str| if name == "Actor" { &a } else { &p };
+            let cast = w.add_list(&list, of(list_name(&list))).unwrap();
+            let crew = w.add_set(&set, of(set_name(&set))).unwrap();
+            let roles = w.add_map(&map, &[(a[0], of(map_name(&map))[1])]).unwrap();
+            w.object(&movie)
+                .set_long(0, 7)
+                .set_ref(1, cast)
+                .set_ref(2, crew)
+                .set_ref(3, roles)
+                .add()
+                .unwrap();
+        }
+        snapshot(&mut state)
+    };
+    fn list_name(t: &write::ListType) -> &str {
+        t.schema().element_type()
+    }
+    fn set_name(t: &write::SetType) -> &str {
+        t.schema().element_type()
+    }
+    fn map_name(t: &write::MapType) -> &str {
+        t.schema().value_type()
+    }
+    let ids = |read: &ReadState| {
+        let view = model.bind(read);
+        let movie = view.all().next().unwrap();
+        let cast: Vec<Option<i64>> = movie.cast().unwrap().iter().map(|a| a.actor_id()).collect();
+        let crew: Vec<Option<i64>> = movie.crew().unwrap().iter().map(|a| a.actor_id()).collect();
+        let roles: Vec<Option<i64>> = movie.roles().unwrap().iter().map(|(_, v)| v.actor_id()).collect();
+        (cast, crew, roles)
+    };
+    // The model's types: read.
+    let (cast, crew, roles) = ids(&write("Actor", "Actor", "Actor"));
+    assert_eq!((cast.len(), crew.len(), roles), (2, 2, vec![Some(2)]));
+    // Other element types: absent, not `Person` records read as actors.
+    let (cast, crew, roles) = ids(&write("Person", "Person", "Person"));
+    assert_eq!((cast, crew, roles), (vec![], vec![], vec![]));
+}

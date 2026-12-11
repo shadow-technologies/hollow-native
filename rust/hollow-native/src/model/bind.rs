@@ -265,13 +265,16 @@ impl BindContext<'_> {
         EnumView { names, variants }
     }
 
-    /// Binds a list type of `T`, and `T`.
+    /// Binds a list type of `T`, and `T`. The state's type binds only if
+    /// its elements are of the type the model names: a list of another
+    /// type reads as absent, as a field of another type does.
     pub fn list<T: HollowType>(&mut self) -> ListView<T> {
         let (element, _) = self.inner.parts(self.node);
         let state = self
             .inner
             .state
             .list_type(self.inner.name(self.node))
+            .filter(|s| s.schema().element_type() == self.inner.name(element))
             .cloned();
         ListView {
             state,
@@ -279,13 +282,15 @@ impl BindContext<'_> {
         }
     }
 
-    /// Binds a set type of `T`, and `T`.
+    /// Binds a set type of `T`, and `T`, as [`list`](BindContext::list)
+    /// does: a set of another element type reads as absent.
     pub fn set<T: HollowType>(&mut self) -> SetView<T> {
         let (element, _) = self.inner.parts(self.node);
         let state = self
             .inner
             .state
             .set_type(self.inner.name(self.node))
+            .filter(|s| s.schema().element_type() == self.inner.name(element))
             .cloned();
         SetView {
             state,
@@ -293,13 +298,20 @@ impl BindContext<'_> {
         }
     }
 
-    /// Binds a map type from `K` to `V`, and `K` and `V`.
+    /// Binds a map type from `K` to `V`, and `K` and `V`, as
+    /// [`list`](BindContext::list) does: a map of other key or value types
+    /// reads as absent.
     pub fn map<K: HollowType, V: HollowType>(&mut self) -> MapView<K, V> {
         let (key, value) = self.inner.parts(self.node);
         let state = self
             .inner
             .state
             .map_type(self.inner.name(self.node))
+            .filter(|s| {
+                let schema = s.schema();
+                schema.key_type() == self.inner.name(key)
+                    && schema.value_type() == self.inner.name(value)
+            })
             .cloned();
         MapView {
             state,
