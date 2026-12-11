@@ -11,6 +11,7 @@
 //! not change.
 
 use std::any::Any;
+use std::collections::HashMap;
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -236,6 +237,7 @@ impl BindContext<'_> {
             inner: self.inner,
             node: self.node,
             state,
+            by_name: None,
         }
     }
 
@@ -337,7 +339,16 @@ pub struct ObjectBind<'b> {
     inner: &'b mut BindInner,
     node: usize,
     state: Option<Arc<ObjectState>>,
+    /// The state's fields by name, built on the first field that is not
+    /// at the model's position in a schema of more than
+    /// [`SCAN_FIELDS`] fields.
+    by_name: Option<HashMap<String, usize>>,
 }
+
+/// Up to this many fields, a field the state holds elsewhere than the
+/// model is found by scanning the schema; above, through a map built once
+/// per bound type, so that binding stays linear in the fields.
+const SCAN_FIELDS: usize = 16;
 
 impl ObjectBind<'_> {
     /// Binds the field at `position` (as described), of the Rust type `F`
@@ -353,12 +364,36 @@ impl ObjectBind<'_> {
             "type {} has no field at position {position}",
             self.inner.name(self.node)
         );
+        let found = self.find(position);
         F::bind(&mut FieldBind {
             inner: self.inner,
             node: self.node,
             position,
             state: self.state.as_ref(),
+            found,
         })
+    }
+
+    /// The position in the state's schema of the model's field at
+    /// `position`: the same position when the schemas agree there (the
+    /// state comes from the same model), found by name otherwise.
+    fn find(&mut self, position: usize) -> Option<usize> {
+        let fields = self.state.as_deref()?.schema().fields();
+        let name = &self.inner.fields(self.node)[position].name;
+        if fields.get(position).is_some_and(|f| f.name() == name) {
+            return Some(position);
+        }
+        if fields.len() <= SCAN_FIELDS {
+            return fields.iter().position(|f| f.name() == name);
+        }
+        let by_name = self.by_name.get_or_insert_with(|| {
+            fields
+                .iter()
+                .enumerate()
+                .map(|(i, f)| (f.name().to_owned(), i))
+                .collect()
+        });
+        by_name.get(name.as_str()).copied()
     }
 
     /// Ends the object type: its view, holding the type state and the
@@ -387,6 +422,8 @@ pub struct FieldBind<'b> {
     node: usize,
     position: usize,
     state: Option<&'b Arc<ObjectState>>,
+    /// The field's position in the state's schema, if it holds the field.
+    found: Option<usize>,
 }
 
 impl FieldBind<'_> {
@@ -400,8 +437,17 @@ impl FieldBind<'_> {
     /// (Java's missing-field behaviour).
     pub fn inline<C: ColumnType + ?Sized>(&mut self) -> InlineView<C> {
         InlineView {
-            field: position(self.state, self.name(), reads_as::<C>),
+            field: self.found_with(reads_as::<C>),
             value_type: PhantomData,
+        }
+    }
+
+    /// The field's position in the state's schema, if it holds it with a
+    /// type `matches` accepts; [`ABSENT`] otherwise.
+    fn found_with(&self, matches: impl FnOnce(&FieldType) -> bool) -> usize {
+        match (self.state, self.found) {
+            (Some(state), Some(i)) if matches(state.schema().fields()[i].field_type()) => i,
+            _ => ABSENT,
         }
     }
 
@@ -425,9 +471,7 @@ impl FieldBind<'_> {
                 )
             });
         let target_name = self.inner.name(target);
-        let field = position(self.state, self.name(), |t| {
-            t.referenced_type() == Some(target_name)
-        });
+        let field = self.found_with(|t| t.referenced_type() == Some(target_name));
         RefView {
             field,
             target: self.inner.bind_node::<T>(target),

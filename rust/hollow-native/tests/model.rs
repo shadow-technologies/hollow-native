@@ -1716,3 +1716,81 @@ fn a_missing_element_is_named_by_its_type_in_the_data() {
         })
     );
 }
+
+/// Binding finds each field where the state holds it, whatever the order
+/// of the state's schema: by the model's own position when the schemas
+/// agree, by a scan in a small schema, through a map in a wide one.
+mod permuted {
+    use hollow_native::Hollow;
+
+    #[derive(Hollow)]
+    pub(crate) struct Wide {
+        pub(crate) f0: i32,
+        pub(crate) f1: i32,
+        pub(crate) f2: i32,
+        pub(crate) f3: i32,
+        pub(crate) f4: i32,
+        pub(crate) f5: i32,
+        pub(crate) f6: i32,
+        pub(crate) f7: i32,
+        pub(crate) f8: i32,
+        pub(crate) f9: i32,
+        pub(crate) f10: i32,
+        pub(crate) f11: i32,
+        pub(crate) f12: i32,
+        pub(crate) f13: i32,
+        pub(crate) f14: i32,
+        pub(crate) f15: i32,
+        pub(crate) f16: i32,
+        pub(crate) f17: i32,
+        pub(crate) f18: i32,
+        pub(crate) f19: i32,
+    }
+
+    #[derive(Hollow)]
+    pub(crate) struct Narrow {
+        pub(crate) n0: i32,
+        pub(crate) n1: i32,
+        pub(crate) n2: i32,
+        pub(crate) n3: i32,
+        pub(crate) n4: i32,
+    }
+}
+
+#[test]
+fn fields_bind_in_any_order() {
+    let mut state = WriteState::new();
+    let decl = |prefix: &str, n: usize| -> String {
+        (0..n).rev().map(|i| format!("int {prefix}{i};")).collect::<Vec<_>>().join(" ")
+    };
+    let text = format!(
+        "Wide {{ {} int extra; }} Narrow {{ {} }}",
+        decl("f", 20),
+        decl("n", 5)
+    );
+    for s in schema::parse_all(&text).unwrap() {
+        state.add_type(s).unwrap();
+    }
+    {
+        let (wide, narrow) = (state.object_type("Wide").unwrap(), state.object_type("Narrow").unwrap());
+        let mut w = state.writer();
+        let mut record = w.object(&wide);
+        // The state's field at position p is `f(19 - p)`; store 100 + i.
+        for p in 0..20 {
+            record.set_int(p, 100 + (19 - p) as i32);
+        }
+        record.set_int(20, -1).add().unwrap();
+        let mut record = w.object(&narrow);
+        for p in 0..5 {
+            record.set_int(p, 200 + (4 - p) as i32);
+        }
+        record.add().unwrap();
+    }
+    let read = snapshot(&mut state);
+    let wide = Model::<permuted::Wide>::new().unwrap().bind(&read);
+    let w = wide.all().next().unwrap();
+    assert_eq!((w.f0(), w.f7(), w.f19()), (Some(100), Some(107), Some(119)));
+    let narrow = Model::<permuted::Narrow>::new().unwrap().bind(&read);
+    let n = narrow.all().next().unwrap();
+    assert_eq!((n.n0(), n.n4()), (Some(200), Some(204)));
+}
