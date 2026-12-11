@@ -148,7 +148,13 @@ impl Consumer {
     /// held only to clone a pointer. Take it once per unit of work, such as
     /// a request, and read one consistent version through it.
     pub fn current(&self) -> Arc<Bundle> {
-        Arc::clone(&self.inner.current.read().unwrap_or_else(PoisonError::into_inner))
+        Arc::clone(
+            &self
+                .inner
+                .current
+                .read()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
     }
 
     /// Moves to the announced version: the announcement watcher's latest
@@ -527,7 +533,8 @@ impl Consumer {
             match self.apply_delta_plan(&current, &plan, cancel, &listeners) {
                 Ok(state) => state,
                 Err(failure) => {
-                    if let (Some((version, state)), false) = (failure.reached, cancel.is_cancelled())
+                    if let (Some((version, state)), false) =
+                        (failure.reached, cancel.is_cancelled())
                     {
                         // Java stays on the last version a delta plan
                         // reached; so does the consumer, with its
@@ -550,7 +557,13 @@ impl Consumer {
 
     /// Tells listeners and metrics of a failed refresh, and makes the next
     /// one a double snapshot unless it was cancelled.
-    fn fail(&self, listeners: &Listeners<'_>, before: Option<i64>, requested: i64, error: Error) -> Error {
+    fn fail(
+        &self,
+        listeners: &Listeners<'_>,
+        before: Option<i64>,
+        requested: i64,
+        error: Error,
+    ) -> Error {
         if !matches!(error, Error::Cancelled) {
             self.inner
                 .force_double_snapshot
@@ -656,7 +669,10 @@ impl Consumer {
         in_snapshot_plan: bool,
     ) -> Result<ReadState, Error> {
         let next = self.load(delta, cancel, |reader| state.apply_delta(reader))?;
-        let (from, to) = (delta.from_version().unwrap_or(VERSION_NONE), delta.to_version());
+        let (from, to) = (
+            delta.from_version().unwrap_or(VERSION_NONE),
+            delta.to_version(),
+        );
         listeners.each(|l| l.blob_loaded(&delta));
         listeners.each(|l| {
             if !in_snapshot_plan {
@@ -728,7 +744,12 @@ impl Consumer {
 
     /// Builds the attachments for `state`, from `previous`'s values, and
     /// publishes the bundle.
-    fn publish_state(&self, previous: &Bundle, version: Option<i64>, state: ReadState) -> Arc<Bundle> {
+    fn publish_state(
+        &self,
+        previous: &Bundle,
+        version: Option<i64>,
+        state: ReadState,
+    ) -> Arc<Bundle> {
         let attachments = self.build_attachments(previous, &state);
         self.publish(Bundle::new(version, state, attachments))
     }
@@ -762,7 +783,9 @@ impl Consumer {
         };
         let build = |registration: &Registration| -> Slot {
             let previous_value = match previous.slots().get(registration.slot) {
-                Some(Some(slot)) if slot.registration == registration.id => slot.value.as_ref().ok(),
+                Some(Some(slot)) if slot.registration == registration.id => {
+                    slot.value.as_ref().ok()
+                }
                 _ => None,
             };
             let value = match previous_value {
@@ -951,7 +974,7 @@ where
 
 /// Java's `HollowSchemaHash` of a state's schemas: Hollow's string hash of
 /// their text, in name order.
-fn schema_hash(state: &ReadState) -> String {
+pub(super) fn schema_hash(state: &ReadState) -> String {
     let mut types: Vec<_> = state.types().iter().collect();
     // Java sorts the names in a TreeMap: by UTF-16 code units.
     types.sort_by(|a, b| a.name().encode_utf16().cmp(b.name().encode_utf16()));
@@ -977,7 +1000,10 @@ impl RefreshLock {
         let mut busy = lock(&self.busy);
         while *busy {
             busy = match cancel {
-                None => self.freed.wait(busy).unwrap_or_else(PoisonError::into_inner),
+                None => self
+                    .freed
+                    .wait(busy)
+                    .unwrap_or_else(PoisonError::into_inner),
                 Some(cancel) => {
                     if cancel.is_cancelled() {
                         return Err(Error::Cancelled);

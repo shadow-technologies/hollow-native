@@ -127,7 +127,10 @@ struct Transitions(Mutex<Vec<String>>);
 
 impl Transitions {
     fn record(&self, transition: String) {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).push(transition);
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(transition);
     }
 
     fn take(&self) -> Vec<String> {
@@ -742,7 +745,10 @@ mod tests {
         let ordinal = |i| fs::read_to_string(step_file(&out, i, "ordinal.dump")).unwrap();
         let checksum = |i| fs::read_to_string(step_file(&out, i, "checksum.dump")).unwrap();
         let first_lines = |i| ordinal(i).lines().take(3).collect::<Vec<_>>().join("\n");
-        assert!(!ordinal(0).contains("\nversion "), "a reader step before any refresh");
+        assert!(
+            !ordinal(0).contains("\nversion "),
+            "a reader step before any refresh"
+        );
         assert_eq!(
             first_lines(1),
             "#hollow-parity-dump v1 ordinal\nversion 2\ntransitions snapshot:1,delta:2"

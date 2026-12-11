@@ -43,8 +43,7 @@ pub(super) struct Slot {
 }
 
 /// A built value, or why building it failed.
-pub(super) type SlotValue =
-    Result<Arc<dyn Any + Send + Sync>, Arc<dyn error::Error + Send + Sync>>;
+pub(super) type SlotValue = Result<Arc<dyn Any + Send + Sync>, Arc<dyn error::Error + Send + Sync>>;
 
 impl Bundle {
     /// A bundle of `state` at `version` with `attachments`.
@@ -108,10 +107,7 @@ impl fmt::Debug for Bundle {
         f.debug_struct("Bundle")
             .field("version", &self.version)
             .field("state", &self.state)
-            .field(
-                "attachments",
-                &self.attachments.iter().flatten().count(),
-            )
+            .field("attachments", &self.attachments.iter().flatten().count())
             .finish()
     }
 }
@@ -262,7 +258,10 @@ pub trait Attach: Send + Sync + 'static {
     /// # Errors
     ///
     /// As [`build`](Attach::build).
-    #[allow(unused_variables, reason = "the parameters are named for the documentation")]
+    #[allow(
+        unused_variables,
+        reason = "the parameters are named for the documentation"
+    )]
     fn update(
         &self,
         previous: &Self::Value,

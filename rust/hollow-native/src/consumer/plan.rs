@@ -38,7 +38,12 @@ impl Planner<'_> {
     /// snapshots are allowed, and the snapshot plan lands on `desired`, or
     /// below it but nearer than the delta plan (or the delta plan overshoots
     /// it, moving down).
-    pub(super) fn plan(&self, current: i64, desired: i64, allow_snapshot: bool) -> Result<Plan, Error> {
+    pub(super) fn plan(
+        &self,
+        current: i64,
+        desired: i64,
+        allow_snapshot: bool,
+    ) -> Result<Plan, Error> {
         if desired == current {
             return Ok(Plan::new());
         }
@@ -95,7 +100,9 @@ impl Planner<'_> {
             // A blob that does not move away from `current` in the right
             // direction is a retriever defect: no blob.
             let blob = match found {
-                Some(blob @ Blob::Delta { from, to }) if forward && from == current && to > current => {
+                Some(blob @ Blob::Delta { from, to })
+                    if forward && from == current && to > current =>
+                {
                     blob
                 }
                 Some(blob @ Blob::ReverseDelta { from, to })
@@ -181,7 +188,10 @@ mod tests {
     }
 
     fn names(plan: &[Blob]) -> String {
-        plan.iter().map(Blob::to_string).collect::<Vec<_>>().join(", ")
+        plan.iter()
+            .map(Blob::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     const NONE: i64 = VERSION_NONE;
@@ -207,45 +217,208 @@ mod tests {
         };
         // (name, blobs, current, desired, max deltas, snapshots allowed, plan)
         let cases: Vec<(&str, Vec<&str>, i64, i64, usize, bool, &str)> = vec![
-            ("initial load of an exact snapshot", vec!["snapshot-1", "snapshot-3"], NONE, 3, 0, false, "snapshot-3"),
-            ("initial load: nearest snapshot before, then deltas", with(&["snapshot-5"]), NONE, 4, 0, false,
-                "snapshot-1, delta-1-2, delta-2-3, delta-3-4"),
-            ("initial load past the last version stops at the last", with(&[]), NONE, 9, 0, false,
-                "snapshot-1, delta-1-2, delta-2-3, delta-3-4, delta-4-5"),
-            ("initial load of the latest version", with(&["snapshot-3"]), NONE, LATEST, 0, false,
-                "snapshot-3, delta-3-4, delta-4-5"),
-            ("initial load before every snapshot", vec!["snapshot-3", "delta-3-4"], NONE, 2, 0, false, ""),
+            (
+                "initial load of an exact snapshot",
+                vec!["snapshot-1", "snapshot-3"],
+                NONE,
+                3,
+                0,
+                false,
+                "snapshot-3",
+            ),
+            (
+                "initial load: nearest snapshot before, then deltas",
+                with(&["snapshot-5"]),
+                NONE,
+                4,
+                0,
+                false,
+                "snapshot-1, delta-1-2, delta-2-3, delta-3-4",
+            ),
+            (
+                "initial load past the last version stops at the last",
+                with(&[]),
+                NONE,
+                9,
+                0,
+                false,
+                "snapshot-1, delta-1-2, delta-2-3, delta-3-4, delta-4-5",
+            ),
+            (
+                "initial load of the latest version",
+                with(&["snapshot-3"]),
+                NONE,
+                LATEST,
+                0,
+                false,
+                "snapshot-3, delta-3-4, delta-4-5",
+            ),
+            (
+                "initial load before every snapshot",
+                vec!["snapshot-3", "delta-3-4"],
+                NONE,
+                2,
+                0,
+                false,
+                "",
+            ),
             ("already there", with(&[]), 3, 3, 32, true, ""),
             ("one delta", with(&[]), 1, 2, 32, true, "delta-1-2"),
-            ("multi-hop forward", with(&[]), 1, 5, 32, true, "delta-1-2, delta-2-3, delta-3-4, delta-4-5"),
-            ("multi-hop backward", with(&[]), 5, 2, 32, true, "reversedelta-5-4, reversedelta-4-3, reversedelta-3-2"),
-            ("a forward delta past the requested version is not taken", vec!["snapshot-1", "delta-1-3"], 1, 2, 32, true, ""),
-            ("a reverse delta below the requested version is taken",
-                vec!["snapshot-1", "reversedelta-5-3", "reversedelta-3-1"], 5, 2, 32, true,
-                "reversedelta-5-3, reversedelta-3-1"),
-            ("missing delta: double snapshot", vec!["snapshot-1", "snapshot-3", "delta-1-2", "delta-3-4"], 1, 4, 32, true,
-                "snapshot-3, delta-3-4"),
-            ("missing delta, double snapshot not allowed: as far as deltas go",
-                vec!["snapshot-1", "snapshot-3", "delta-1-2", "delta-3-4"], 1, 4, 32, false, "delta-1-2"),
-            ("too many deltas: double snapshot", with(&["snapshot-4"]), 1, 5, 2, true, "snapshot-4, delta-4-5"),
-            ("too many deltas: a snapshot plan may start from the same snapshot", with(&[]), 1, 5, 2, true,
-                "snapshot-1, delta-1-2, delta-2-3, delta-3-4, delta-4-5"),
-            ("too many deltas, double snapshot not allowed: deltas", with(&[]), 1, 5, 2, false, "delta-1-2, delta-2-3"),
-            ("zero deltas allowed: always a snapshot", with(&["snapshot-2"]), 1, 2, 0, true, "snapshot-2"),
-            ("snapshot below the delta plan's landing is not taken",
-                vec!["snapshot-1", "delta-1-2", "delta-2-3", "snapshot-0"], 1, 5, 32, true, "delta-1-2, delta-2-3"),
-            ("snapshot nearer than the delta plan's landing is taken", vec!["snapshot-1", "delta-1-2", "snapshot-4"],
-                1, 5, 32, true, "snapshot-4"),
-            ("reverse deltas overshoot, snapshot lands exactly", vec!["snapshot-2", "reversedelta-5-1"], 5, 2, 32, true,
-                "snapshot-2"),
-            ("no delta and no reachable snapshot: empty", vec!["snapshot-1", "delta-1-2", "delta-2-3"], 3, 5, 32, true, ""),
-            ("latest from an existing state", with(&[]), 2, LATEST, 32, true, "delta-2-3, delta-3-4, delta-4-5"),
+            (
+                "multi-hop forward",
+                with(&[]),
+                1,
+                5,
+                32,
+                true,
+                "delta-1-2, delta-2-3, delta-3-4, delta-4-5",
+            ),
+            (
+                "multi-hop backward",
+                with(&[]),
+                5,
+                2,
+                32,
+                true,
+                "reversedelta-5-4, reversedelta-4-3, reversedelta-3-2",
+            ),
+            (
+                "a forward delta past the requested version is not taken",
+                vec!["snapshot-1", "delta-1-3"],
+                1,
+                2,
+                32,
+                true,
+                "",
+            ),
+            (
+                "a reverse delta below the requested version is taken",
+                vec!["snapshot-1", "reversedelta-5-3", "reversedelta-3-1"],
+                5,
+                2,
+                32,
+                true,
+                "reversedelta-5-3, reversedelta-3-1",
+            ),
+            (
+                "missing delta: double snapshot",
+                vec!["snapshot-1", "snapshot-3", "delta-1-2", "delta-3-4"],
+                1,
+                4,
+                32,
+                true,
+                "snapshot-3, delta-3-4",
+            ),
+            (
+                "missing delta, double snapshot not allowed: as far as deltas go",
+                vec!["snapshot-1", "snapshot-3", "delta-1-2", "delta-3-4"],
+                1,
+                4,
+                32,
+                false,
+                "delta-1-2",
+            ),
+            (
+                "too many deltas: double snapshot",
+                with(&["snapshot-4"]),
+                1,
+                5,
+                2,
+                true,
+                "snapshot-4, delta-4-5",
+            ),
+            (
+                "too many deltas: a snapshot plan may start from the same snapshot",
+                with(&[]),
+                1,
+                5,
+                2,
+                true,
+                "snapshot-1, delta-1-2, delta-2-3, delta-3-4, delta-4-5",
+            ),
+            (
+                "too many deltas, double snapshot not allowed: deltas",
+                with(&[]),
+                1,
+                5,
+                2,
+                false,
+                "delta-1-2, delta-2-3",
+            ),
+            (
+                "zero deltas allowed: always a snapshot",
+                with(&["snapshot-2"]),
+                1,
+                2,
+                0,
+                true,
+                "snapshot-2",
+            ),
+            (
+                "snapshot below the delta plan's landing is not taken",
+                vec!["snapshot-1", "delta-1-2", "delta-2-3", "snapshot-0"],
+                1,
+                5,
+                32,
+                true,
+                "delta-1-2, delta-2-3",
+            ),
+            (
+                "snapshot nearer than the delta plan's landing is taken",
+                vec!["snapshot-1", "delta-1-2", "snapshot-4"],
+                1,
+                5,
+                32,
+                true,
+                "snapshot-4",
+            ),
+            (
+                "reverse deltas overshoot, snapshot lands exactly",
+                vec!["snapshot-2", "reversedelta-5-1"],
+                5,
+                2,
+                32,
+                true,
+                "snapshot-2",
+            ),
+            (
+                "no delta and no reachable snapshot: empty",
+                vec!["snapshot-1", "delta-1-2", "delta-2-3"],
+                3,
+                5,
+                32,
+                true,
+                "",
+            ),
+            (
+                "latest from an existing state",
+                with(&[]),
+                2,
+                LATEST,
+                32,
+                true,
+                "delta-2-3, delta-3-4, delta-4-5",
+            ),
             // A failed cycle left delta-1-2; the producer then published
             // delta-1-3 from the same version.
-            ("of two deltas from one version, the one that reaches the version",
-                vec!["snapshot-1", "delta-1-2", "delta-1-3", "delta-3-4"], 1, 4, 32, true, "delta-1-3, delta-3-4"),
-            ("of two deltas from one version, never one past the version",
-                vec!["snapshot-1", "delta-1-2", "delta-1-3"], 1, 2, 32, true, "delta-1-2"),
+            (
+                "of two deltas from one version, the one that reaches the version",
+                vec!["snapshot-1", "delta-1-2", "delta-1-3", "delta-3-4"],
+                1,
+                4,
+                32,
+                true,
+                "delta-1-3, delta-3-4",
+            ),
+            (
+                "of two deltas from one version, never one past the version",
+                vec!["snapshot-1", "delta-1-2", "delta-1-3"],
+                1,
+                2,
+                32,
+                true,
+                "delta-1-2",
+            ),
         ];
         for (name, blobs, current, desired, max_deltas, allow, want) in cases {
             let inventory = Inventory::of(&blobs);

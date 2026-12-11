@@ -40,6 +40,14 @@ pub trait AnnouncementWatcher: Send + Sync {
     fn latest(&self) -> io::Result<Option<VersionInfo>>;
 }
 
+/// A shared watcher is a watcher, so that the code that gives one to a
+/// consumer can keep using it.
+impl<W: AnnouncementWatcher + ?Sized> AnnouncementWatcher for Arc<W> {
+    fn latest(&self) -> io::Result<Option<VersionInfo>> {
+        (**self).latest()
+    }
+}
+
 /// Reads the announcement file that Java's `HollowFilesystemAnnouncer` and
 /// this crate's announcer write ([`blob::read_announcement`](crate::blob::read_announcement)):
 /// Java's `HollowFilesystemAnnouncementWatcher`, without its thread.

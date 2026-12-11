@@ -155,23 +155,4 @@ pub use watcher::{AnnouncementWatcher, FilesystemAnnouncementWatcher, Follower};
 pub const LATEST_VERSION: i64 = i64::MAX;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Every type a reader or a refreshing thread shares is `Send + Sync`,
-    /// and the traits are object safe.
-    #[test]
-    fn types_are_send_and_sync() {
-        fn check<T: Send + Sync + ?Sized>() {}
-        check::<Consumer>();
-        check::<Bundle>();
-        check::<Attachment<crate::index::UniqueKeyIndex>>();
-        check::<Follower>();
-        check::<CancelToken>();
-        check::<Error>();
-        check::<dyn BlobRetriever>();
-        check::<dyn AnnouncementWatcher>();
-        check::<dyn RefreshListener>();
-        check::<dyn MetricsCollector>();
-    }
-}
+mod tests;

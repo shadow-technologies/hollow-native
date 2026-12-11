@@ -7,6 +7,7 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
@@ -75,6 +76,31 @@ pub trait BlobRetriever: Send + Sync {
     /// When the blob cannot be opened. Errors while reading it are the
     /// reader's.
     fn open(&self, blob: &Blob) -> io::Result<Box<dyn Read + Send>>;
+}
+
+/// A shared retriever is a retriever, so that the code that gives one to a
+/// consumer can keep using it (another consumer, a producer that restores
+/// from the same store).
+impl<R: BlobRetriever + ?Sized> BlobRetriever for Arc<R> {
+    fn snapshot(&self, desired_version: i64) -> io::Result<Option<Blob>> {
+        (**self).snapshot(desired_version)
+    }
+
+    fn delta(&self, current_version: i64, desired_version: i64) -> io::Result<Option<Blob>> {
+        (**self).delta(current_version, desired_version)
+    }
+
+    fn reverse_delta(
+        &self,
+        current_version: i64,
+        desired_version: i64,
+    ) -> io::Result<Option<Blob>> {
+        (**self).reverse_delta(current_version, desired_version)
+    }
+
+    fn open(&self, blob: &Blob) -> io::Result<Box<dyn Read + Send>> {
+        (**self).open(blob)
+    }
 }
 
 /// Picks, among deltas (or reverse deltas) that apply to the same version,
