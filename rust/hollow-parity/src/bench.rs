@@ -115,6 +115,7 @@ pub(crate) fn run(args: &Args) -> Result<(), Box<dyn Error>> {
     };
     match workload {
         "load-snapshot" => load_snapshot(args, iterations, &mut result)?,
+        "apply-deltas" => apply_deltas(args, iterations, &mut result)?,
         "read-all" => read_all(args, iterations, &mut result)?,
         _ => return Err(format!("workload {workload} is not implemented").into()),
     }
@@ -150,6 +151,46 @@ fn load_snapshot(
         let loaded = load(args)?;
         phase.ns.push(start.elapsed().as_nanos());
         state = Some(loaded);
+    }
+    r.heap_bytes = heap_bytes();
+    let state = state.expect("at least one iteration");
+    r.digest = digest::read_all(&state).0;
+    r.phases.push(phase);
+    Ok(())
+}
+
+/// Loads `--snapshot` and applies `--deltas A-B,B-C,...` to it, timing the
+/// deltas, as many times as `iterations`; reports the heap holding the last
+/// state and the `read-all` digest of it.
+fn apply_deltas(
+    args: &Args,
+    iterations: usize,
+    r: &mut BenchResult,
+) -> Result<(), Box<dyn Error>> {
+    let blobs = Path::new(args.require("blobs")?);
+    let deltas: Vec<&str> = args.require("deltas")?.split(',').collect();
+    let mut phase = Phase {
+        name: "apply",
+        ops: deltas.len() as u64,
+        ns: Vec::with_capacity(iterations),
+    };
+    let mut state = None;
+    for _ in 0..iterations {
+        // The previous chain's state is freed first, as Go and Java let
+        // theirs be collected.
+        drop(state.take());
+        let mut current = load(args)?;
+        let start = Instant::now();
+        for delta in &deltas {
+            let path = blobs.join(format!("delta-{delta}"));
+            let file = File::open(&path).map_err(|e| format!("open {}: {e}", path.display()))?;
+            // The library reads through a buffer of its own.
+            current = current
+                .apply_delta(file)
+                .map_err(|e| format!("apply delta {delta}: {e}"))?;
+        }
+        phase.ns.push(start.elapsed().as_nanos());
+        state = Some(current);
     }
     r.heap_bytes = heap_bytes();
     let state = state.expect("at least one iteration");

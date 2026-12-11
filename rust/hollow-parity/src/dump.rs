@@ -56,7 +56,11 @@ pub(crate) fn run(args: &Args) -> Result<(), Box<dyn Error>> {
         Some(path) => ReadOptions::new().filter(load_filter(Path::new(path))?),
     };
     fs::create_dir_all(out)?;
-    let session = Session { blobs, options };
+    let mut session = Session {
+        blobs,
+        options,
+        state: None,
+    };
     for (i, step) in args.positional().iter().enumerate() {
         let result = if generated {
             Err("the generated API (--api generated) is not implemented yet".to_owned())
@@ -96,33 +100,55 @@ struct Mode {
 }
 
 /// A consumer-side session over a blob directory, driven by the protocol's
-/// steps.
+/// steps: the state the last step reached.
 struct Session<'a> {
     blobs: &'a Path,
     options: ReadOptions,
+    /// The state of the last `snapshot:` step and the deltas after it.
+    state: Option<ReadState>,
 }
 
 impl Session<'_> {
     /// Applies one step and returns the state it leads to, or why it
-    /// failed. A panic of the library is the step's failure too.
-    fn apply(&self, step: &str) -> Result<ReadState, String> {
+    /// failed. A panic of the library is the step's failure too. A failed
+    /// step leaves the session's state as it was.
+    fn apply(&mut self, step: &str) -> Result<ReadState, String> {
         let (kind, arg) = step
             .split_once(':')
             .ok_or_else(|| format!("malformed step {step:?}"))?;
-        match kind {
+        let next = match kind {
             "snapshot" => {
-                let path = self.blobs.join(format!("snapshot-{arg}"));
-                let file =
-                    File::open(&path).map_err(|e| format!("open {}: {e}", path.display()))?;
-                let reader = BufReader::with_capacity(1 << 16, file);
+                let reader = self.open(&format!("snapshot-{arg}"))?;
                 catch_panic(|| self.options.read_snapshot(reader))?
-                    .map_err(|e| format!("read {}: {e}", path.display()))
+                    .map_err(|e| format!("read snapshot-{arg}: {e}"))?
             }
-            "delta" | "reversedelta" | "refresh" => Err(format!(
-                "step {step}: {kind} steps are not implemented yet by the Rust driver"
-            )),
-            _ => Err(format!("unknown step {step:?}")),
-        }
+            "delta" | "reversedelta" => {
+                // As the Java and Go drivers: deltas apply to the state of a
+                // snapshot step.
+                let state = self
+                    .state
+                    .as_ref()
+                    .ok_or_else(|| format!("{kind} step before any snapshot"))?;
+                let reader = self.open(&format!("{kind}-{arg}"))?;
+                catch_panic(|| state.apply_delta(reader))?
+                    .map_err(|e| format!("apply {kind}-{arg}: {e}"))?
+            }
+            "refresh" => {
+                return Err(format!(
+                    "step {step}: refresh steps are not implemented yet by the Rust driver"
+                ));
+            }
+            _ => return Err(format!("unknown step {step:?}")),
+        };
+        self.state = Some(next.clone());
+        Ok(next)
+    }
+
+    /// Opens blob `name` of the blob directory, buffered.
+    fn open(&self, name: &str) -> Result<BufReader<File>, String> {
+        let path = self.blobs.join(name);
+        let file = File::open(&path).map_err(|e| format!("open {}: {e}", path.display()))?;
+        Ok(BufReader::with_capacity(1 << 16, file))
     }
 }
 
