@@ -732,6 +732,14 @@ impl WriteState {
         blob::write_header(out, &header).map_err(Error::Io)
     }
 
+    /// Whether records were added since the cycle was last prepared or
+    /// reset, and no blob was written since: what a producer discards when
+    /// a cycle starts, as added outside any cycle.
+    pub(crate) fn has_unwritten_records(&self) -> bool {
+        let inner = &self.inner;
+        !inner.closed && inner.types.iter(inner.len()).any(|t| t.current.count() > 0)
+    }
+
     /// Ends a cycle whose blobs were written: this cycle's state becomes the
     /// previous state, the records it does not hold are dropped and their
     /// ordinals freed for the cycle after next, and the state accepts the

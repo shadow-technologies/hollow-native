@@ -162,8 +162,10 @@ impl ProducerInner {
     /// The stages of a cycle; returns whether it published a state. Any
     /// error rolls the write state back.
     fn cycle(&mut self, version: i64, populate: &mut Populate<'_>) -> Result<bool, Error> {
-        if self.in_cycle {
-            // A panic interrupted the last cycle: discard what it added.
+        if self.in_cycle || self.state.has_unwritten_records() {
+            // A cycle starts from a clean slate: discard what a cycle a
+            // panic interrupted added, or what was added through
+            // `write_state()` since the last cycle ended.
             self.state.reset_to_last_prepare_for_next_cycle();
         }
         self.in_cycle = true;

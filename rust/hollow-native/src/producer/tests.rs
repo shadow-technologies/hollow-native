@@ -981,3 +981,49 @@ fn a_panicking_listener_leaves_the_producer_consistent() {
         assert_eq!(movies(bundle.state()), movies(p.read_state().unwrap()));
     }
 }
+
+/// A cycle starts from a clean slate: records added through
+/// `write_state()` outside a cycle (here before the first cycle, after a
+/// cycle that changed nothing, and after a failed one) are discarded when
+/// the next cycle starts, as `run_cycle` says ("a record not added again is
+/// removed"). They used to show up in the next version.
+#[test]
+fn records_added_between_cycles_are_discarded() {
+    let store = InMemoryPublisher::new();
+    let mut p = producer(&store).build().unwrap();
+    p.initialize_data_model(&schemas()).unwrap();
+    let movie = p.write_state().object_type("Movie").unwrap();
+    let actor = p.write_state().object_type("Actor").unwrap();
+    let stray = |p: &Producer, id: i64| {
+        let mut w = p.write_state().writer();
+        add_movie(&mut w, &movie, &actor, (id, "stray"), (id, "stray")).unwrap();
+    };
+    stray(&p, 90);
+    run(&mut p, &[(1, "a", 10, "x")]).unwrap();
+    assert_eq!(
+        movies(p.read_state().unwrap()),
+        [(1, "a".to_owned(), "x".to_owned())]
+    );
+    // After a cycle that changed nothing.
+    assert_eq!(run(&mut p, &[(1, "a", 10, "x")]).unwrap(), Some(1));
+    stray(&p, 91);
+    assert_eq!(run(&mut p, &[(1, "a", 10, "x")]).unwrap(), Some(1));
+    // After a failed cycle.
+    let err = p.run_cycle(|_| Err::<(), String>("source down".into()));
+    assert!(err.is_err());
+    stray(&p, 92);
+    run(&mut p, &[(1, "a", 10, "x"), (2, "b", 11, "y")]).unwrap();
+    assert_eq!(
+        movies(p.read_state().unwrap()),
+        [
+            (1, "a".to_owned(), "x".to_owned()),
+            (2, "b".to_owned(), "y".to_owned())
+        ]
+    );
+    // After a published cycle the state refuses records until the next.
+    let mut w = p.write_state().writer();
+    assert!(matches!(
+        add_movie(&mut w, &movie, &actor, (93, "s"), (93, "s")),
+        Err(crate::write::Error::CycleWritten)
+    ));
+}
