@@ -638,8 +638,8 @@ fn random_movie(rng: &mut Rng, id: i64, studios: &[Arc<mapped::Studio>]) -> mapp
         region: some(rng).then(|| [i8::MIN, -2][rng.index(2)]),
         initial: some(rng).then(|| [0u16, 0xd800, 97][rng.index(3)]),
         color: some(rng).then(|| rng.one_in(2)),
-        aspect: some(rng).then(|| 1.5),
-        gross: some(rng).then(|| -2.5e-300),
+        aspect: some(rng).then_some(1.5),
+        gross: some(rng).then_some(-2.5e-300),
         views: some(rng).then(|| rng.next_u64() as i64 >> 1),
         poster: some(rng).then(|| (0..rng.below(4)).map(|b| b as u8).collect()),
         genre: [

@@ -38,7 +38,8 @@ fn read_element<T: HollowType>(view: &T::TypeView, ordinal: Ordinal) -> Result<T
 
 /// A list record read through a typed view: Java's generated `HollowList`
 /// (`ListOfActor`). `Copy`, five words: the list type's bound view and
-/// where its record is (see the [module](self) documentation).
+/// where its record is: located by [`View::all`](super::View::all), or
+/// the ordinal a reference holds, located when the handle is read.
 ///
 /// Elements are read as `T`'s [`Value`](HollowType::Value): handles for
 /// structs, values for scalars and strings. An element that cannot be read

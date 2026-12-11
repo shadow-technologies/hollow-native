@@ -68,7 +68,7 @@ pub enum Error {
     /// `Option`.
     Null,
     /// A stored value does not fit the Rust type, such as an `int` of
-    /// `70000` read into a `u16`, or a `long` beyond `SystemTime`.
+    /// `70000` read into a `u16`.
     OutOfRange {
         /// The stored value.
         value: i64,
