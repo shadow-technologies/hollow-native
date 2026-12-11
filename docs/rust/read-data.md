@@ -93,9 +93,9 @@ hands out holds its record *located*: the shard and the place of its fields
 in the encoded data, found once by the iteration. A handle from anywhere
 else (a reference field, a collection's elements, `view.get(ordinal)`, an
 index's `find`) holds the record's ordinal, and each getter locates the
-record before reading its field, so that following a reference to read
-its ordinal only, or one field, costs nothing more. To read several fields
-of such a handle, locate it once with `located()`:
+record before reading its field, so that following a reference only to
+read its ordinal, or a single field, does no extra work. To read several
+fields of such a handle, locate it once with `located()`:
 
 ```rust
 /// A movie found by its key. An index hands out a handle holding the

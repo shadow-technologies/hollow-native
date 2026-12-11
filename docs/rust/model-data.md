@@ -361,8 +361,9 @@ the struct's visibility, and each getter its field's: a private field is
 mapped and published like any other, but its getter is private to the
 module that declares the struct, as the field is. Every mapped field's type
 must be at least as visible as the struct, because the struct's
-implementation of the model's traits names it; a less visible one is
-`error[E0446]: private type in public interface`, reported on the derive.
+implementation of the model's traits names it; a less visible one fails
+to compile with `error[E0446]` (a private type in a public interface),
+reported on the derive.
 Make the field's type as visible as the struct, or leave the field out
 with `skip`:
 
