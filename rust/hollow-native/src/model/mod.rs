@@ -462,9 +462,7 @@ pub trait HollowType: Sized + 'static {
     /// hand out handles whose records are located as the state's records
     /// are iterated, so that their reads locate nothing again.
     fn all(view: &Self::TypeView) -> impl Iterator<Item = Self::Value<'_>> + '_ {
-        Self::populated_ordinals(view)
-            .into_iter()
-            .flat_map(|ordinals| ordinals.iter())
+        bind::maybe(Self::populated_ordinals(view).map(OrdinalSet::iter))
             .filter_map(move |ordinal| Self::get(view, ordinal))
     }
 

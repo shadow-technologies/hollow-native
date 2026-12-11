@@ -14,6 +14,7 @@
 use std::fmt;
 use std::marker::PhantomData;
 
+use super::bind::maybe;
 use super::{BoxedView, HollowEnum, HollowType, ListView, MapView, SetView};
 use crate::read::{HollowStr, Key, ListRecord, MapRecord, Ordinal, SetRecord};
 
@@ -106,10 +107,7 @@ impl<'a, T: HollowType> ListRef<'a, T> {
     #[inline]
     pub fn iter(self) -> impl Iterator<Item = T::Value<'a>> + 'a {
         let element = self.view.element();
-        self.record()
-            .into_iter()
-            .flat_map(|r| r.iter())
-            .filter_map(move |ordinal| T::get(element, ordinal))
+        maybe(self.record().map(|r| r.iter())).filter_map(move |ordinal| T::get(element, ordinal))
     }
 
     /// Reads the list into a `Vec` of owned elements (Java's
@@ -122,9 +120,7 @@ impl<'a, T: HollowType> ListRef<'a, T> {
     /// that cannot be read.
     pub fn read_owned(self) -> Result<Vec<T>, super::Error> {
         let element = self.view.element();
-        self.record()
-            .into_iter()
-            .flat_map(|r| r.iter())
+        maybe(self.record().map(|r| r.iter()))
             .map(|ordinal| read_element::<T>(element, ordinal))
             .collect()
     }
@@ -205,10 +201,7 @@ impl<'a, T: HollowType> SetRef<'a, T> {
     #[inline]
     pub fn iter(self) -> impl Iterator<Item = T::Value<'a>> + 'a {
         let element = self.view.element();
-        self.record()
-            .into_iter()
-            .flat_map(|r| r.iter())
-            .filter_map(move |ordinal| T::get(element, ordinal))
+        maybe(self.record().map(|r| r.iter())).filter_map(move |ordinal| T::get(element, ordinal))
     }
 
     /// Whether the set holds the element record at `element` (Java's
@@ -232,9 +225,7 @@ impl<'a, T: HollowType> SetRef<'a, T> {
     /// As [`ListRef::read_owned`].
     pub fn read_owned(self) -> Result<Vec<T>, super::Error> {
         let element = self.view.element();
-        self.record()
-            .into_iter()
-            .flat_map(|r| r.iter())
+        maybe(self.record().map(|r| r.iter()))
             .map(|ordinal| read_element::<T>(element, ordinal))
             .collect()
     }
@@ -321,10 +312,7 @@ impl<'a, K: HollowType, V: HollowType> MapRef<'a, K, V> {
     /// The entries, in bucket order (Java's `entrySet`). Allocates nothing.
     #[inline]
     pub fn iter(self) -> impl Iterator<Item = (K::Value<'a>, V::Value<'a>)> + 'a {
-        self.record()
-            .into_iter()
-            .flat_map(|r| r.iter())
-            .filter_map(move |entry| self.entry(entry))
+        maybe(self.record().map(|r| r.iter())).filter_map(move |entry| self.entry(entry))
     }
 
     /// The value for the key record at `key` (Java's `get`); see
@@ -346,9 +334,7 @@ impl<'a, K: HollowType, V: HollowType> MapRef<'a, K, V> {
     ///
     /// As [`ListRef::read_owned`].
     pub fn read_owned(self) -> Result<Vec<(K, V)>, super::Error> {
-        self.record()
-            .into_iter()
-            .flat_map(|r| r.iter())
+        maybe(self.record().map(|r| r.iter()))
             .map(|(k, v)| {
                 Ok((
                     read_element::<K>(self.view.key(), k)?,

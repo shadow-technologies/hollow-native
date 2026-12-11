@@ -187,6 +187,15 @@ fn position(
     }
 }
 
+/// The items of `inner`, if there is one: `Option::into_iter().flatten()`
+/// without the state `Flatten` keeps to iterate from both ends, which the
+/// typed scan measurably paid for in every iteration of every type and
+/// collection (`bench --workload read-all-typed`).
+#[inline]
+pub(crate) fn maybe<I: Iterator>(mut inner: Option<I>) -> impl Iterator<Item = I::Item> {
+    std::iter::from_fn(move || inner.as_mut()?.next())
+}
+
 /// The position of a field the state does not hold: no schema has that
 /// many fields, so a read at it finds no field and returns `None`.
 const ABSENT: usize = usize::MAX;
@@ -448,11 +457,7 @@ impl<F> ObjectView<F> {
     /// a derived struct's [`HollowType::all`] hands out handles of.
     #[inline]
     pub fn all(&self) -> impl Iterator<Item = RecordAt<'_>> + '_ {
-        self.state
-            .as_deref()
-            .into_iter()
-            .flat_map(ObjectState::records)
-            .map(RecordAt::Located)
+        maybe(self.state.as_deref().map(ObjectState::records)).map(RecordAt::Located)
     }
 
     /// The record `at` refers to, for its fields to be read ([`Field::get`]):
@@ -565,10 +570,7 @@ impl<C: ColumnType + ?Sized> BoxedView<C> {
     #[inline]
     pub fn values(&self) -> impl Iterator<Item = C::Value<'_>> + '_ {
         let value = self.value;
-        self.state
-            .as_deref()
-            .into_iter()
-            .flat_map(ObjectState::records)
+        maybe(self.state.as_deref().map(ObjectState::records))
             .filter_map(move |record| record.read_as::<C>(value))
     }
 
@@ -653,10 +655,7 @@ impl<T: HollowType> ListView<T> {
     /// Every list of the type, located, in ascending ordinal order.
     #[inline]
     pub(crate) fn all(&self) -> impl Iterator<Item = ListRef<'_, T>> + '_ {
-        self.state
-            .as_deref()
-            .into_iter()
-            .flat_map(ListState::records)
+        maybe(self.state.as_deref().map(ListState::records))
             .map(move |record| ListRef::located(self, record))
     }
 
@@ -709,10 +708,7 @@ impl<T: HollowType> SetView<T> {
     /// Every set of the type, located, in ascending ordinal order.
     #[inline]
     pub(crate) fn all(&self) -> impl Iterator<Item = SetRef<'_, T>> + '_ {
-        self.state
-            .as_deref()
-            .into_iter()
-            .flat_map(SetState::records)
+        maybe(self.state.as_deref().map(SetState::records))
             .map(move |record| SetRef::located(self, record))
     }
 
@@ -767,10 +763,7 @@ impl<K: HollowType, V: HollowType> MapView<K, V> {
     /// Every map of the type, located, in ascending ordinal order.
     #[inline]
     pub(crate) fn all(&self) -> impl Iterator<Item = MapRef<'_, K, V>> + '_ {
-        self.state
-            .as_deref()
-            .into_iter()
-            .flat_map(MapState::records)
+        maybe(self.state.as_deref().map(MapState::records))
             .map(move |record| MapRef::located(self, record))
     }
 
