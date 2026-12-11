@@ -21,6 +21,4 @@
 */consume/refresh                   not implemented yet: consumer API and update planning
 */consume/generated-api             not implemented yet: generated typed API
 */produce/incremental               not implemented yet: incremental producer
-*/mixed/impl-continues-reference    not implemented yet: producer restore
-*/mixed/reference-continues-impl    not implemented yet: producer
 object-mapper/produce/object-mapper not implemented yet: object mapper
