@@ -163,7 +163,11 @@ impl ReadState {
     /// - [`Error::DeltaMismatch`] when the delta starts from another state;
     ///   nothing is read past the blob's header.
     /// - [`Error::Decode`] when the blob is truncated or corrupt, or the
-    ///   reader fails.
+    ///   reader fails. The whole blob is read and checked before anything
+    ///   is built. A delta declares the next state's size (its highest
+    ///   added ordinal), as in Java; a size whose memory cannot be had is
+    ///   a [`DecodeError::Corrupt`](crate::blob::DecodeError::Corrupt)
+    ///   too, rather than an abort.
     ///
     /// Either way `self` is unchanged, as it always is, and nothing of the
     /// partial work is visible anywhere.
