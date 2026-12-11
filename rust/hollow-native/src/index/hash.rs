@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use super::table::{Packed, PackedMut, bits_for};
 use super::value::{FieldReader, KEY_SEED, Mode, Query, Value, bucket_of, fold};
-use super::{Error, Updatable, object_type};
+use super::{Error, Rebuild, Updatable, Update, object_type};
 use crate::read::path::{self, KeyPath, PathRules, Segment, find_type};
 use crate::read::{Key, Ordinal, ReadState, TypeState};
 use crate::schema::FieldType;
@@ -92,9 +92,16 @@ struct Shape {
 }
 
 /// The paths bound to a state, and the tables of its matches. Shared by the
-/// indexes of the states that hold the same type states.
+/// indexes of the states that hold the same type states; the tables are
+/// also shared by the indexes of states that hold the same records in other
+/// type states.
 struct Table {
     plan: Plan,
+    arrays: Arc<Arrays>,
+}
+
+/// The packed tables of an index's matches.
+struct Arrays {
     /// Group + 1 per bucket; 0 is empty.
     buckets: Packed,
     size: u64,
@@ -268,39 +275,46 @@ impl HashIndex {
     /// state it reads (Java's `approxHeapFootprintInBytes`): its four
     /// tables.
     pub fn approx_heap_size(&self) -> usize {
-        let t = &self.inner.table;
+        let t = &self.inner.table.arrays;
         t.buckets.heap_size() + t.reps.heap_size() + t.offsets.heap_size() + t.selects.heap_size()
     }
 
-    /// The index over `next`. When none of the types the paths cross
-    /// changed (they are the same type states, [`TypeState::ptr_eq`], or
-    /// [`ReadState::changes_since`] reports no change in them: a set or
-    /// map type is a new state when a type its hash key reads changed,
-    /// with the same records), the result shares this index's tables;
-    /// otherwise it is rebuilt over `next`, as Java's listening hash index
-    /// rebuilds after every delta.
+    /// The index over `next`, reusing what it can:
+    ///
+    /// - When the types the paths cross are the same type states in `next`
+    ///   ([`TypeState::ptr_eq`]), the result shares this index's tables:
+    ///   O(paths).
+    /// - When they hold the same records ([`ReadState::changes_since`]
+    ///   reports no change in them), the paths are bound to `next` again
+    ///   and the tables shared: O(paths). A set or map type whose hash key
+    ///   reads a type a delta changed is a new type state with the same
+    ///   records, for example.
+    /// - Otherwise it is rebuilt over `next`, as Java's listening hash
+    ///   index rebuilds after every delta.
     ///
     /// # Errors
     ///
     /// The errors of [`HashIndex::new`] over `next`.
     pub fn updated(&self, next: &ReadState) -> Result<HashIndex, Error> {
+        self.update(next).map(|(index, _)| index)
+    }
+
+    /// [`updated`](HashIndex::updated), and how it was done.
+    pub(crate) fn update(&self, next: &ReadState) -> Result<(HashIndex, Update), Error> {
         let HashInner {
             state,
             shape,
             table,
         } = &self.inner;
-        let unchanged = || {
-            next.changes_since(state)
-                .is_some_and(|c| table.plan.types_read().all(|t| c.get(t).is_none()))
+        let index = |shape: &Arc<Shape>, table: Arc<Table>| HashIndex {
+            inner: HashInner {
+                state: next.clone(),
+                shape: Arc::clone(shape),
+                table,
+            },
         };
-        if table.plan.is_bound_to(next) || unchanged() {
-            return Ok(HashIndex {
-                inner: HashInner {
-                    state: next.clone(),
-                    shape: Arc::clone(shape),
-                    table: Arc::clone(table),
-                },
-            });
+        if table.plan.is_bound_to(next) {
+            return Ok((index(shape, Arc::clone(table)), Update::Shared));
         }
         let (plan, match_types) = Plan::compile(
             next,
@@ -308,6 +322,21 @@ impl HashIndex {
             &shape.select_path,
             &shape.match_paths,
         )?;
+        let reason = if match_types != shape.match_types || !plan.reads_like(&table.plan) {
+            Rebuild::KeyChanged
+        } else {
+            match next.changes_since(state) {
+                None => Rebuild::Unrelated,
+                Some(changes) if table.plan.types_read().all(|t| changes.get(t).is_none()) => {
+                    let rebound = Table {
+                        plan,
+                        arrays: Arc::clone(&table.arrays),
+                    };
+                    return Ok((index(shape, Arc::new(rebound)), Update::Rebound));
+                }
+                Some(_) => Rebuild::Changed,
+            }
+        };
         let shape = if match_types == shape.match_types {
             Arc::clone(shape)
         } else {
@@ -319,13 +348,7 @@ impl HashIndex {
             })
         };
         let table = Table::build(&shape, plan)?;
-        Ok(HashIndex {
-            inner: HashInner {
-                state: next.clone(),
-                shape,
-                table: Arc::new(table),
-            },
-        })
+        Ok((index(&shape, Arc::new(table)), Update::Rebuilt(reason)))
     }
 }
 
@@ -459,6 +482,35 @@ impl Plan {
                 .filter_map(|f| f.reader.path())
                 .flat_map(|p| p.states().map(|s| s.schema().name())),
         )
+    }
+
+    /// Whether `other` (bound to another state) crosses the same types
+    /// along the same paths, binds its bases at the same nodes and reads
+    /// the same fields: then the tables built with either fit both.
+    fn reads_like(&self, other: &Plan) -> bool {
+        let same_node = |a: &Node, b: &Node| {
+            a.state.name() == b.state.name()
+                && a.state.kind() == b.state.kind()
+                && a.base == b.base
+                && a.refs == b.refs
+                && (a.element, a.key, a.value) == (b.element, b.key, b.value)
+                && a.names == b.names
+        };
+        self.nodes.len() == other.nodes.len()
+            && self
+                .nodes
+                .iter()
+                .zip(&other.nodes)
+                .all(|(a, b)| same_node(a, b))
+            && (self.bases, self.select_base, self.flat)
+                == (other.bases, other.select_base, other.flat)
+            && self.match_bases == other.match_bases
+            && self.fields.len() == other.fields.len()
+            && self
+                .fields
+                .iter()
+                .zip(&other.fields)
+                .all(|(a, b)| a.slot == b.slot && a.reader.same_shape(&b.reader))
     }
 
     /// Whether `next` holds every type state the plan reads.
@@ -731,12 +783,14 @@ impl Table {
             buckets.set(b, id as u64 + 1);
         }
         Table {
-            buckets: buckets.freeze(),
-            size,
-            reps: PackedMut::of(reps),
-            offsets: PackedMut::of(&starts),
-            selects: PackedMut::of(&sorted),
-            groups: groups as u64,
+            arrays: Arc::new(Arrays {
+                buckets: buckets.freeze(),
+                size,
+                reps: PackedMut::of(reps),
+                offsets: PackedMut::of(&starts),
+                selects: PackedMut::of(&sorted),
+                groups: groups as u64,
+            }),
             plan,
         }
     }
@@ -744,7 +798,8 @@ impl Table {
     /// Base ordinal `slot` of group `id`'s representative.
     #[inline]
     fn rep(&self, id: u64, slot: usize) -> Ordinal {
-        self.reps
+        self.arrays
+            .reps
             .get(id * self.plan.match_bases.len() as u64 + slot as u64) as Ordinal
     }
 
@@ -786,20 +841,21 @@ impl Table {
     /// accepts, visiting each bucket at most once.
     #[inline]
     fn probe(&self, h: u64, mut matches: impl FnMut(u64) -> bool) -> Option<(u64, usize)> {
-        let mut b = bucket_of(h, self.size);
-        for _ in 0..self.size {
-            let slot = self.buckets.get(b);
+        let a = &*self.arrays;
+        let mut b = bucket_of(h, a.size);
+        for _ in 0..a.size {
+            let slot = a.buckets.get(b);
             if slot == 0 {
                 return None;
             }
             let id = slot - 1;
-            if id < self.groups && matches(id) {
-                let start = self.offsets.get(id);
-                let end = self.offsets.get(id + 1);
+            if id < a.groups && matches(id) {
+                let start = a.offsets.get(id);
+                let end = a.offsets.get(id + 1);
                 return Some((start, end.saturating_sub(start) as usize));
             }
             b += 1;
-            if b == self.size {
+            if b == a.size {
                 b = 0;
             }
         }
@@ -828,7 +884,7 @@ impl fmt::Debug for HashIndex {
             .field("type_name", &self.inner.shape.type_name)
             .field("select_path", &self.inner.shape.select_path)
             .field("match_paths", &self.inner.shape.match_paths)
-            .field("keys", &self.inner.table.groups)
+            .field("keys", &self.inner.table.arrays.groups)
             .finish()
     }
 }
@@ -859,8 +915,8 @@ impl<'a> Matches<'a> {
     /// [`len`](Matches::len).
     #[inline]
     pub fn get(&self, index: usize) -> Option<Ordinal> {
-        let table = &self.index?.inner.table;
-        (index < self.len).then(|| table.selects.get(self.start + index as u64) as Ordinal)
+        let arrays = &self.index?.inner.table.arrays;
+        (index < self.len).then(|| arrays.selects.get(self.start + index as u64) as Ordinal)
     }
 
     /// Whether `ordinal` was selected (Java's `contains`). O(log len): the

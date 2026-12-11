@@ -151,6 +151,53 @@ pub trait Updatable: Sized + Send + Sync + 'static {
     fn updated(&self, next: &ReadState) -> Result<Self, Error>;
 }
 
+/// How an index's `updated` made the index over the next state: what the
+/// tests and measurements check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Update {
+    /// The types the index reads are the same type states: its tables are
+    /// shared.
+    Shared,
+    /// They are other type states with the same records: the paths are
+    /// bound again, and the tables shared.
+    Rebound,
+    /// A copy of the table with the removed records taken out and the
+    /// added ones put in (unique key indexes).
+    Incremental,
+    /// Built from scratch, for this reason.
+    Rebuilt(Rebuild),
+}
+
+/// Why an update built the table from scratch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Rebuild {
+    /// What changed since the index's state is unknown
+    /// ([`ReadState::changes_since`] is `None`): a snapshot, or a state
+    /// that does not descend from it by deltas.
+    Unrelated,
+    /// The paths read other fields, or fields of other types.
+    KeyChanged,
+    /// The ordinals need another number of bits.
+    OrdinalWidth,
+    /// A record that a key reads through a reference was replaced by
+    /// another at its ordinal, so a record that did not change may have
+    /// another key.
+    ReplacedReference,
+    /// More than a tenth of the records were removed (Java's rule).
+    ManyRemoved,
+    /// The table would be fuller than `MAX_DELTA_LOAD` or emptier than
+    /// `MIN_DELTA_LOAD`.
+    Load,
+    /// The table would be larger than one built from scratch may be.
+    Memory,
+    /// The records a hash index reads changed: it is not updated
+    /// incrementally, as Java's is not.
+    Changed,
+    /// A record to remove was not in the table, or a record to add has a
+    /// key path crossing a null reference (which the build reports).
+    Failed,
+}
+
 /// The object state named `type_name` of `state`.
 fn object_type<'s>(state: &'s ReadState, type_name: &str) -> Result<&'s Arc<ObjectState>, Error> {
     match state.type_state(type_name) {

@@ -13,6 +13,8 @@
 
 use std::fmt::Write as _;
 
+mod updates;
+
 use super::*;
 use crate::read::tests::data;
 use crate::read::{FieldValue, KeyValue, Ordinal};
@@ -21,6 +23,7 @@ use crate::schema::FieldType;
 /// A probe value, owned: `int:1`, `long:-1`, `float:<bits>`,
 /// `double:<bits>`, `bool:true`, `string:<query-escaped>`, `bytes:<hex>`,
 /// or `null`.
+#[derive(Debug)]
 enum Probe {
     Int(i32),
     Long(i64),

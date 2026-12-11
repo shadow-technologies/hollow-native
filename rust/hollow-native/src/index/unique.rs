@@ -21,7 +21,7 @@ use std::sync::{Arc, OnceLock};
 
 use super::table::{PADDING_BITS, Packed, PackedMut, bits_for};
 use super::value::{FieldReader, KEY_SEED, Mode, Query, Value, bucket_of, fold};
-use super::{Error, Updatable, object_type};
+use super::{Error, Rebuild, Updatable, Update, object_type};
 use crate::read::path::{self, KeyPath, PathRules};
 use crate::read::{
     Converted, FieldKind, FieldValue, Key, ObjectState, Ordinal, OrdinalSet, ReadState,
@@ -106,50 +106,6 @@ struct Table {
     duplicates: OnceLock<bool>,
 }
 
-/// How [`UniqueKeyIndex::updated`] made the index over the next state:
-/// what the tests and measurements check.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Update {
-    /// The types the key reads are the same type states: the table is
-    /// shared.
-    Shared,
-    /// They are other type states with the same records: the paths are
-    /// bound again, and the buckets shared.
-    Rebound,
-    /// A copy of the table with the removed records taken out and the
-    /// added ones put in.
-    Incremental,
-    /// Built from scratch, for this reason.
-    Rebuilt(Rebuild),
-}
-
-/// Why an update built the table from scratch.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Rebuild {
-    /// What changed since the index's state is unknown
-    /// ([`ReadState::changes_since`] is `None`): a snapshot, or a state
-    /// that does not descend from it by deltas.
-    Unrelated,
-    /// The key reads other fields, or fields of other types.
-    KeyChanged,
-    /// The ordinals need another number of bits.
-    OrdinalWidth,
-    /// A record that a key reads through a reference was replaced by
-    /// another at its ordinal, so a record that did not change may have
-    /// another key.
-    ReplacedReference,
-    /// More than a tenth of the records were removed (Java's rule).
-    ManyRemoved,
-    /// The table would be fuller than [`MAX_DELTA_LOAD`] or emptier than
-    /// [`MIN_DELTA_LOAD`].
-    Load,
-    /// The table would be larger than one built from scratch may be.
-    Memory,
-    /// A record to remove was not in the table, or a record to add has a
-    /// key path crossing a null reference (which the build reports).
-    Failed,
-}
-
 /// The highest load of a table built from scratch.
 const MAX_BUILD_LOAD: f64 = 0.8;
 /// The load band a table updated by deltas stays in (Go's); outside it the
@@ -197,7 +153,7 @@ fn geometry(n: u64, w: u32) -> (u64, u32) {
 
 /// Java's `HashCodes.hashTableSize` for indexes: the power-of-two number
 /// of buckets Java's indexes use for `n` elements.
-fn java_index_table_size(n: u64) -> u64 {
+pub(super) fn java_index_table_size(n: u64) -> u64 {
     match n {
         0 => 1,
         1 | 2 => n * 2,
