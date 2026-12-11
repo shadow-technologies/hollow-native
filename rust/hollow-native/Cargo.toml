@@ -18,6 +18,7 @@ categories = ["data-structures", "encoding"]
 # shows the result; the ci workflow checks the package builds on its own).
 include = [
   "/src/**/*.rs",
+  "/src/**/*.md",
   "/examples/**/*.rs",
   "/README.md",
   "/LICENSE",
