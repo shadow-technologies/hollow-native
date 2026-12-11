@@ -54,4 +54,6 @@ mod read_data;
 #[cfg(test)]
 mod testing;
 #[cfg(test)]
+mod validate;
+#[cfg(test)]
 mod walkthrough;
