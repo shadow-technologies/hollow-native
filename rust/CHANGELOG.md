@@ -130,3 +130,18 @@ The Rust implementation is under construction and has not been released.
   key names a field path that does not lead to a value, as Java fails it.
   `ObjectRecord::set_ref` refuses an ordinal above 2^29 - 1 with
   `Error::OrdinalOutOfRange`.
+- `index`: `UniqueKeyIndex::updated` updates a copy of its table with the
+  records removed and added since the index's state
+  (`ReadState::changes_since`, across one delta or several, reverse deltas
+  included), as Java's delta update of a listening index does, and
+  rebuilds after a snapshot or when that is not worthwhile or not sound:
+  more than a tenth of the records removed, the table outside a load of
+  0.3 to 0.85 or larger than a fresh table may be, the ordinals needing
+  another width, or a record that a key reaches through a reference
+  replaced by another at its ordinal. The result answers every lookup, the
+  duplicate keys included, as a fresh build does. `UniqueKeyIndex::updated`
+  and `HashIndex::updated` also keep their tables, bound to the new type
+  states, when the records they read did not change but their type states
+  did (a set or map type whose hash key reads a type a delta changed is
+  rebound with the same records); the hash index rebuilds otherwise, as
+  Java's does.

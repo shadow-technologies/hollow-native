@@ -41,11 +41,12 @@
 //! however a consumer has moved on since. To follow a consumer, an index is
 //! updated into a new value for the next state with
 //! [`updated`](UniqueKeyIndex::updated), which reuses what it can: the
-//! whole index when the types it reads did not change, and a full rebuild
-//! otherwise. (A unique key index will also update a copy of its table with
-//! a delta's removed and added records, as Java's does, once states record
-//! the changes between them.) A consumer does this for every version it
-//! publishes, before publishing it, for the indexes attached to it.
+//! whole index when the types it reads are the same type states, its tables
+//! when they hold the same records ([`ReadState::changes_since`]), and for a
+//! unique key index a copy of its table with the records removed since
+//! taken out and those added put in, as Java's delta update does; it
+//! rebuilds otherwise. A consumer does this for every version it publishes,
+//! before publishing it, for the indexes attached to it.
 //!
 //! # Memory
 //!
