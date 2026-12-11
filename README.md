@@ -2,10 +2,10 @@
 
 Native implementations of [Hollow](https://hollow.how), Netflix's format for
 disseminating in-memory data sets from a single producer to many consumers:
-Go, released, and Rust, in development. Both are built to read and write the
-same blobs as Java Hollow, so that producers and consumers written in either
-language can be mixed with Java ones; the parity suite measures how far each
-one does.
+Go, released, and Rust, complete and not yet released. Both read and write
+the same blobs as Java Hollow, so that producers and consumers written in
+either language can be mixed with Java ones; the parity suite establishes
+that each one does.
 
 Current status:
 
@@ -17,12 +17,13 @@ Current status:
   [Deliberate differences](docs/compatibility/differences.md) and
   [Not ported](docs/compatibility/not-ported.md).
 - The Rust implementation under [`rust/`](rust/hollow-native/README.md) is
-  in development and not yet released: the crates `hollow-native` and
+  complete and not yet released: the crates `hollow-native` and
   `hollow-native-derive`, which will be published on crates.io from tags
   `rust/vX.Y.Z`. It runs through the same parity suite as Go, with its own
   driver, and matches Java Hollow on every check: its known-gaps file,
   [`parity/known-gaps/rust.txt`](parity/known-gaps/rust.txt), lists none.
-  [`rust/CHANGELOG.md`](rust/CHANGELOG.md) records what is built.
+  [`rust/CHANGELOG.md`](rust/CHANGELOG.md) describes what its first release
+  contains.
 - The upstream Java implementation is included as the reference under
   `third_party/hollow-java`.
 

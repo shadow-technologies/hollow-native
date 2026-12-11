@@ -2,7 +2,7 @@
 
 Thank you for helping. hollow-native holds native implementations of
 Netflix's [Hollow](https://hollow.how) data format: Go, released, and Rust,
-in development.
+complete and not yet released.
 Its purpose is to be compatible with Java Hollow, so most of what follows is
 about keeping that true.
 
@@ -45,8 +45,9 @@ Without a JDK the parity suite skips. Set `HOLLOW_PARITY_REQUIRE_JAVA=1`, as
 continuous integration does, to make that a failure instead.
 
 The Rust implementation is a Cargo workspace in `rust/`: the library
-`hollow-native`, the derive crate `hollow-native-derive` (being added), and
-the parity driver `hollow-parity`. It needs Rust 1.85 or later (`rust-version` in
+`hollow-native`, the derive crate `hollow-native-derive` (`#[derive(Hollow)]`,
+behind the library's `derive` feature), the parity driver `hollow-parity`,
+and the documentation site's samples `hollow-docsite`. It needs Rust 1.85 or later (`rust-version` in
 `rust/Cargo.toml`, the oldest the code needs; see
 [RELEASING.md](RELEASING.md#supported-rust-versions)), and code and tests
 must build with that version. From `rust/`:
@@ -103,9 +104,8 @@ from Java with its root cause. It only shrinks:
 - an entry whose checks all pass must be deleted, and the suite fails until
   it is;
 - `-parity.strict` fails on listed gaps too, and releases are made in strict
-  mode, so a release has no known gap. The Go file is empty today; keep it
-  that way. The Rust file, `rust.txt`, follows the same rules: it only
-  shrinks, and it must be empty for the first Rust release.
+  mode, so a release has no known gap. Both files, `go.txt` and
+  `rust.txt`, are empty today; keep them that way.
 
 ### Adding a scenario or a check
 
