@@ -205,6 +205,11 @@ are more forgiving: a field the data lacks reads as `None`
 ([Read data](read-data.md#record-handles)). To look records up by the key
 the data declares, whatever it is, use `UniqueIndex::primary_key`.
 
+!!! differs "Differs from Java"
+    Java's index throws when a key field is not found, and takes the
+    field's type from the data. Here a key field of another type than the
+    model's is refused too, and the error is that version's alone.
+
 !!! note "One record per key"
     A primary key, or any unique key, should identify exactly one record. The
     producer does not enforce this: two different records with the same key

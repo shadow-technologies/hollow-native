@@ -416,6 +416,10 @@ not `listing.cost()`. A consumer that needs every field, a tool for
 example, reads private fields through the
 [generic API](read-data.md#the-generic-api), which knows no visibility.
 
+!!! differs "Differs from Java"
+    Java's generated API makes every getter public. Here a getter is as
+    visible as its field.
+
 ### Field names
 
 A field may have any name, a Rust keyword written raw (`r#type` is `type`)
