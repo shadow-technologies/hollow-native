@@ -535,6 +535,9 @@ struct Groups<'p> {
     hashes: Vec<u64>,
     /// `plan.match_bases.len()` base ordinals per group.
     reps: Vec<Ordinal>,
+    /// `plan.fields.len()` key values per group, so that a match is
+    /// compared with its group without reading the representative again.
+    keys: Vec<Value<'p>>,
     /// The key of the match being grouped.
     values: Vec<Value<'p>>,
 }
@@ -546,6 +549,7 @@ impl<'p> Groups<'p> {
             slots: Vec::new(),
             hashes: Vec::new(),
             reps: Vec::new(),
+            keys: Vec::new(),
             values: Vec::with_capacity(plan.fields.len()),
         }
     }
@@ -570,7 +574,7 @@ impl<'p> Groups<'p> {
             self.grow();
         }
         let mask = self.slots.len() - 1;
-        let bases = plan.match_bases.len();
+        let fields = plan.fields.len();
         let mut b = h as usize & mask;
         loop {
             let slot = self.slots[b];
@@ -580,24 +584,16 @@ impl<'p> Groups<'p> {
                 self.hashes.push(h);
                 self.reps
                     .extend(plan.match_bases.iter().map(|&base| row[base]));
+                self.keys.extend_from_slice(&self.values);
                 return Some(id);
             }
             let id = slot as usize - 1;
-            if self.hashes[id] == h && self.same_key(&self.reps[id * bases..(id + 1) * bases]) {
+            if self.hashes[id] == h && self.keys[id * fields..(id + 1) * fields] == self.values[..]
+            {
                 return Some(id as u32);
             }
             b = (b + 1) & mask;
         }
-    }
-
-    /// Whether the representative with base ordinals `rep` has the key in
-    /// `values`.
-    fn same_key(&self, rep: &[Ordinal]) -> bool {
-        self.plan
-            .fields
-            .iter()
-            .zip(&self.values)
-            .all(|(field, value)| field.reader.read(rep[field.slot]).as_ref() == Some(value))
     }
 
     fn grow(&mut self) {

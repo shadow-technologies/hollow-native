@@ -52,11 +52,11 @@ impl PackedMut {
     /// The array of `values`, each as wide as the largest needs.
     pub(super) fn of(values: &[u32]) -> Packed {
         let max = values.iter().copied().max().unwrap_or(0);
-        let mut array = PackedMut::new(values.len() as u64, bits_for(u64::from(max)));
-        for (i, &v) in values.iter().enumerate() {
-            array.set(i as u64, u64::from(v));
+        let width = bits_for(u64::from(max));
+        Packed {
+            data: PackedArray::from_values(values.iter().map(|&v| u64::from(v)), width),
+            width,
         }
-        array.freeze()
     }
 
     /// Value `i`, which is below the array's length.

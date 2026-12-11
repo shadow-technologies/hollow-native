@@ -191,6 +191,42 @@ impl PackedArray {
     }
 }
 
+impl PackedArray {
+    /// The array of `values`, each written in `width` bits (at most 64),
+    /// back to back: what setting them one by one into a
+    /// [`PackedArrayMut`] gives, in one sequential pass.
+    pub(crate) fn from_values(values: impl ExactSizeIterator<Item = u64>, width: u32) -> Self {
+        let mask = width_mask(width);
+        let data_bytes = usize::try_from((values.len() as u64 * u64::from(width)).div_ceil(64) * 8)
+            .expect("packed array larger than memory");
+        let mut bytes = Vec::with_capacity(data_bytes + PADDING_BYTES);
+        // The bits not yet written, low bits first: `pending` of them.
+        let (mut acc, mut pending) = (0u64, 0u32);
+        for v in values {
+            let v = v & mask;
+            acc |= v << pending;
+            if pending + width >= 64 {
+                bytes.extend_from_slice(&acc.to_le_bytes());
+                // The bits of `v` that did not fit (none when it ended the
+                // word exactly).
+                let written = 64 - pending;
+                acc = if written == 64 { 0 } else { v >> written };
+                pending = pending + width - 64;
+            } else {
+                pending += width;
+            }
+        }
+        if pending > 0 {
+            bytes.extend_from_slice(&acc.to_le_bytes());
+        }
+        debug_assert_eq!(bytes.len(), data_bytes);
+        bytes.resize(data_bytes + PADDING_BYTES, 0);
+        PackedArray {
+            bytes: bytes.into_boxed_slice(),
+        }
+    }
+}
+
 /// A bit-packed array being built: a fixed number of zero-initialized bits
 /// that can be set, copied and adjusted, then frozen into a [`PackedArray`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -501,5 +537,25 @@ mod tests {
             Err(DecodeError::UnexpectedEof)
         ));
         assert_eq!(read(&[0]).unwrap(), PackedArray::default());
+    }
+
+    /// Packing values in one pass gives what setting them one by one gives,
+    /// at every width.
+    #[test]
+    fn from_values_packs_as_set_does() {
+        let mut rng = crate::test_util::Rng::new(11);
+        for width in 0..=64 {
+            for len in [0, 1, 2, 63, 64, 65, 130] {
+                let values: Vec<u64> = (0..len)
+                    .map(|_| rng.next_u64() & width_mask(width))
+                    .collect();
+                let mut slow = PackedArrayMut::new(len * u64::from(width));
+                for (i, &v) in values.iter().enumerate() {
+                    slow.set(i as u64 * u64::from(width), width, v);
+                }
+                let fast = PackedArray::from_values(values.iter().copied(), width);
+                assert_eq!(fast, slow.freeze(), "width {width}, {len} values");
+            }
+        }
     }
 }
