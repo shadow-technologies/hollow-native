@@ -94,11 +94,14 @@ pub(super) fn apply_delta<R: Read>(state: &ReadState, reader: R) -> Result<ReadS
             delta_origin_tag: header.origin_randomized_tag,
         });
     }
-    let deltas = read_types(&mut input, state)?;
+    let mut deltas = read_types(&mut input, state)?;
     let changes = DeltaChanges::new(
         deltas
-            .iter()
-            .map(|d| (state.types()[d.index].name().into(), d.touched.clone()))
+            .iter_mut()
+            .map(|d| {
+                let name = state.types()[d.index].name().into();
+                (name, std::mem::take(&mut d.touched))
+            })
             .collect(),
     );
     let types = rebuild(state, deltas)?;

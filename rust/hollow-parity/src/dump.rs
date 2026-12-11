@@ -569,46 +569,84 @@ mod tests {
         assert_eq!(line, r#""a\"b\\c\u007f\u001f\u00e9\ud83d\ude00""#);
     }
 
-    /// Every step leaves its dumps or an error file: a step kind not
-    /// implemented yet fails cleanly, and ends the command.
-    #[test]
-    fn unimplemented_steps_write_an_error_file() {
+    /// Runs `dump` with `steps` over a directory holding the edge-dedup
+    /// snapshot, delta and reverse delta, and returns the output directory.
+    fn dump_edge_dedup(test: &str, steps: &[&str]) -> PathBuf {
         let dir =
-            std::env::temp_dir().join(format!("hollow-parity-dump-test-{}", std::process::id()));
+            std::env::temp_dir().join(format!("hollow-parity-dump-{test}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
         let blobs = dir.join("blobs");
         let out = dir.join("out");
         fs::create_dir_all(&blobs).unwrap();
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hollow-native/tests/data");
-        fs::copy(
-            data.join("edge-dedup-snapshot-1.blob"),
-            blobs.join("snapshot-1"),
-        )
-        .unwrap();
-        let args = Args::parse(
-            [
-                "--blobs",
-                blobs.to_str().unwrap(),
-                "--out",
-                out.to_str().unwrap(),
+        for blob in ["snapshot-1", "delta-1-2", "reversedelta-2-1"] {
+            fs::copy(
+                data.join(format!("edge-dedup-{blob}.blob")),
+                blobs.join(blob),
+            )
+            .unwrap();
+        }
+        let mut argv = vec![
+            "--blobs".to_owned(),
+            blobs.to_str().unwrap().to_owned(),
+            "--out".to_owned(),
+            out.to_str().unwrap().to_owned(),
+        ];
+        argv.extend(steps.iter().map(|s| (*s).to_owned()));
+        run(&Args::parse(argv).unwrap()).unwrap();
+        out
+    }
+
+    /// Every step leaves its dumps or an error file; a failed step ends the
+    /// command. Deltas and reverse deltas apply to the session's state.
+    #[test]
+    fn steps_write_dumps_or_an_error_file() {
+        let out = dump_edge_dedup(
+            "steps",
+            &[
                 "snapshot:1",
                 "delta:1-2",
+                "reversedelta:2-1",
+                "delta:2-3",
                 "snapshot:1",
-            ]
-            .map(String::from),
-        )
-        .unwrap();
-        run(&args).unwrap();
-        for kind in ["ordinal.dump", "checksum.dump", "logical.dump"] {
-            assert!(step_file(&out, 0, kind).exists(), "{kind}");
+            ],
+        );
+        for i in 0..3 {
+            for kind in ["ordinal.dump", "checksum.dump", "logical.dump"] {
+                assert!(step_file(&out, i, kind).exists(), "step {i} {kind}");
+            }
         }
-        let error = fs::read_to_string(step_file(&out, 1, "error")).unwrap();
-        assert!(error.contains("not implemented yet"), "{error}");
-        assert!(!step_file(&out, 2, "ordinal.dump").exists());
-        let checksum = fs::read_to_string(step_file(&out, 0, "checksum.dump")).unwrap();
+        let checksum = |i| fs::read_to_string(step_file(&out, i, "checksum.dump")).unwrap();
         assert_eq!(
-            checksum,
+            checksum(0),
             "#hollow-parity-dump v1 checksum\nchecksum -1941499162\n"
         );
-        fs::remove_dir_all(&dir).unwrap();
+        assert_ne!(checksum(1), checksum(0));
+        assert_eq!(checksum(2), checksum(0), "the reverse delta leads back");
+        let error = fs::read_to_string(step_file(&out, 3, "error")).unwrap();
+        assert!(error.contains("delta-2-3"), "{error}");
+        assert!(!step_file(&out, 4, "ordinal.dump").exists());
+        fs::remove_dir_all(out.parent().unwrap()).unwrap();
+    }
+
+    /// A delta needs a state loaded by a snapshot step, as in the Java and
+    /// Go drivers; a delta that does not start from the state is refused;
+    /// refresh steps are not implemented yet.
+    #[test]
+    fn refused_steps_write_an_error_file() {
+        let out = dump_edge_dedup("refused", &["delta:1-2"]);
+        let error = fs::read_to_string(step_file(&out, 0, "error")).unwrap();
+        assert_eq!(error, "delta step before any snapshot");
+        fs::remove_dir_all(out.parent().unwrap()).unwrap();
+
+        let out = dump_edge_dedup("foreign", &["snapshot:1", "reversedelta:2-1"]);
+        let error = fs::read_to_string(step_file(&out, 1, "error")).unwrap();
+        assert!(error.contains("does not originate"), "{error}");
+        fs::remove_dir_all(out.parent().unwrap()).unwrap();
+
+        let out = dump_edge_dedup("refresh", &["refresh:1"]);
+        let error = fs::read_to_string(step_file(&out, 0, "error")).unwrap();
+        assert!(error.contains("not implemented yet"), "{error}");
+        fs::remove_dir_all(out.parent().unwrap()).unwrap();
     }
 }

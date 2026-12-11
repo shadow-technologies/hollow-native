@@ -44,7 +44,7 @@ pub(super) struct TypeDelta {
     pub(super) populated: OrdinalSet,
     /// The ordinals the delta removed or added (or both), ascending: what
     /// [`ReadState::changes_since`](super::super::ReadState::changes_since)
-    /// composes.
+    /// composes. Taken for the state's lineage before the type is rebuilt.
     pub(super) touched: Box<[Ordinal]>,
     /// The highest populated ordinal of the state the delta applies to: the
     /// records beyond it are holes, which a rebuild need not copy.
