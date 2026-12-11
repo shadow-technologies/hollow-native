@@ -8,7 +8,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::flat::FlatRecord;
-use super::hash_key::{self, PathError};
+use super::hash_key;
 use super::mapped::WritePlan;
 use super::record::{self, Kind};
 use super::types::TypeInfo;
@@ -17,6 +17,7 @@ use crate::encoding::varint::NULL;
 use crate::model::HollowType;
 use crate::read::{Key, KeyValue};
 use crate::schema::Schema;
+use crate::schema::path::PathError;
 
 /// The changes an incremental cycle makes to the previous state, keyed by
 /// type and primary key: the event map of Java's
@@ -159,6 +160,7 @@ impl Mutations {
         let types = &self.inner.types;
         let enc = Arc::new(KeyEncoder::new(
             &|name: &str| types.get(name).map(|t| &t.schema),
+            types.len(),
             type_name,
         )?);
         lock(&self.inner.encoders).insert(type_name.to_owned(), enc.clone());
@@ -373,6 +375,7 @@ impl KeyEncoder {
     /// into the referenced type's only field or single-field key).
     fn new<'s>(
         lookup: &impl Fn(&str) -> Option<&'s Schema>,
+        type_count: usize,
         type_name: &str,
     ) -> Result<KeyEncoder, Error> {
         let schema = lookup(type_name).ok_or_else(|| Error::UnknownType {
@@ -395,18 +398,19 @@ impl KeyEncoder {
         };
         let mut paths = Vec::with_capacity(key.len());
         for path in key {
-            let steps = hash_key::resolve(lookup, type_name, path).map_err(|err| {
-                let reason = match err {
-                    PathError::NotBindable => {
-                        format!("primary key {path} crosses a type that is not registered")
+            let steps =
+                hash_key::resolve_key(lookup, type_count, type_name, path).map_err(|err| {
+                    let reason = match err {
+                        PathError::NotBindable(_) => {
+                            format!("primary key {path} crosses a type that is not registered")
+                        }
+                        PathError::Invalid(why) => why,
+                    };
+                    Error::KeyMismatch {
+                        type_name: type_name.to_owned(),
+                        reason,
                     }
-                    PathError::Invalid(why) => why,
-                };
-                Error::KeyMismatch {
-                    type_name: type_name.to_owned(),
-                    reason,
-                }
-            })?;
+                })?;
             let steps = steps
                 .into_iter()
                 .map(|(name, field)| {

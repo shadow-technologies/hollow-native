@@ -87,6 +87,7 @@ use crate::encoding::mutf8;
 
 mod binary;
 mod evolution;
+pub(crate) mod path;
 mod text;
 
 #[cfg(test)]
@@ -257,6 +258,21 @@ impl Schema {
             Schema::Set(_) => SchemaKind::Set,
             Schema::Map(_) => SchemaKind::Map,
         }
+    }
+
+    /// The names of the types the type refers to, in field order (a map's
+    /// key type, then its value type), repeated as often as they appear.
+    pub(crate) fn referenced_types(&self) -> impl Iterator<Item = &str> {
+        let (fields, others): (&[Field], [Option<&str>; 2]) = match self {
+            Schema::Object(o) => (o.fields(), [None, None]),
+            Schema::List(l) => (&[], [Some(l.element_type()), None]),
+            Schema::Set(s) => (&[], [Some(s.element_type()), None]),
+            Schema::Map(m) => (&[], [Some(m.key_type()), Some(m.value_type())]),
+        };
+        fields
+            .iter()
+            .filter_map(|f| f.field_type().referenced_type())
+            .chain(others.into_iter().flatten())
     }
 }
 

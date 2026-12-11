@@ -7,23 +7,28 @@
 //! the key's paths. These hashes are visible in blobs: a consumer looks a
 //! key up in the bucket its hash names.
 //!
-//! Key paths are bound with the rules of the read side's unique keys
-//! ([`crate::read`], `path.rs`), here over the write state's schemas: a path
+//! Key paths are resolved by the crate's one resolver
+//! ([`crate::schema::path`]), here over the write state's schemas: a path
 //! follows reference fields and, unless it ends in `!`, expands a final
 //! reference into the referenced type's only field or its single-field
 //! primary key. A path through a type that is not registered cannot be
-//! bound; Java then falls back to ordinal hashing, and so does this.
+//! bound; Java then falls back to ordinal hashing, and so does this. A
+//! path whose expansion never ends (a type that refers to itself) is an
+//! error, where Java overflows its stack.
 //!
 //! Java's hasher cannot hash a null `string`, `bytes` or reference field
 //! (`parity/README.md`, "Upstream behaviour worth knowing"); here, as in
 //! Go, they hash as 0.
+
+use std::collections::HashMap;
 
 use super::ordinal_map::Frozen;
 use super::record::{self, Kind};
 use super::types::TypeState;
 use crate::encoding::hash::{hash_bytes, hash_int};
 use crate::encoding::varint::NULL;
-use crate::schema::{FieldType, Schema};
+use crate::schema::Schema;
+use crate::schema::path::{self, PathError, PathRules, StepKind};
 
 /// One field of a bound key path: the records of the object type it is read
 /// from, their field kinds, and the field's position.
@@ -38,76 +43,31 @@ pub(super) struct KeyHasher<'a> {
     paths: Vec<Vec<Step<'a>>>,
 }
 
-/// Why a key path cannot be bound.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum PathError {
-    /// A type it crosses is not registered: Java falls back to ordinals.
-    NotBindable,
-    /// The path does not name a field, steps into a value, or cannot be
-    /// expanded.
-    Invalid(String),
-}
-
-/// Binds the key path `path` from the type `root`, returning its steps as
-/// (type name, field position).
-pub(super) fn resolve<'s>(
-    lookup: &impl Fn(&str) -> Option<&'s Schema>,
+/// Resolves the key path `path` from the type `root` over the schemas
+/// `lookup` finds (of which there are `type_count`), by the rules of keys;
+/// returns its steps as (type name, field position).
+pub(super) fn resolve_key<'s>(
+    lookup: impl Fn(&str) -> Option<&'s Schema>,
+    type_count: usize,
     root: &str,
     path: &str,
 ) -> Result<Vec<(&'s str, usize)>, PathError> {
-    let (path, auto_expand) = match path.strip_suffix('!') {
-        Some(p) => (p, false),
-        None => (path, true),
-    };
-    if path.is_empty() {
+    if path.is_empty() || path == "!" {
         return Err(PathError::Invalid(format!("key {root}: empty field path")));
     }
-    let invalid = |why: String| PathError::Invalid(format!("key {root}.{path}: {why}"));
-    let mut steps = Vec::new();
-    let mut segment_type: &str = root;
-    let segments: Vec<&str> = path.split('.').collect();
-    let mut last_type: Option<&'s FieldType> = None;
-    for (i, segment) in segments.iter().enumerate() {
-        let schema = lookup(segment_type).ok_or(PathError::NotBindable)?;
-        let Schema::Object(object) = schema else {
-            return Err(invalid(format!("{segment_type} is not an object type")));
-        };
-        let Some(position) = object.fields().iter().position(|f| f.name() == *segment) else {
-            return Err(invalid(format!(
-                "type {segment_type} has no field {segment}"
-            )));
-        };
-        let field = &object.fields()[position];
-        steps.push((object.name(), position));
-        last_type = Some(field.field_type());
-        match field.field_type().referenced_type() {
-            Some(target) => segment_type = target,
-            None if i + 1 < segments.len() => {
-                return Err(invalid(format!("field {segment} is not a reference")));
-            }
-            None => {}
-        }
-    }
-    while auto_expand && matches!(last_type, Some(FieldType::Reference(_))) {
-        let schema = lookup(segment_type).ok_or(PathError::NotBindable)?;
-        let Schema::Object(object) = schema else {
-            return Err(invalid(format!("cannot expand into {segment_type}")));
-        };
-        if object.fields().len() == 1 {
-            let field = &object.fields()[0];
-            steps.push((object.name(), 0));
-            last_type = Some(field.field_type());
-            if let Some(target) = field.field_type().referenced_type() {
-                segment_type = target;
-            }
-        } else if let Some([key]) = object.primary_key() {
-            steps.extend(resolve(lookup, object.name(), key)?);
-            return Ok(steps);
-        } else {
-            return Err(invalid(format!("cannot expand into {segment_type}")));
-        }
-    }
-    Ok(steps)
+    let steps =
+        path::resolve(lookup, type_count, root, path, PathRules::KEY).map_err(|err| match err {
+            PathError::Invalid(why) => PathError::Invalid(format!("key {root}.{path}: {why}")),
+            not_bindable => not_bindable,
+        })?;
+    // Key paths have field steps only.
+    Ok(steps
+        .iter()
+        .filter_map(|step| match step.kind {
+            StepKind::Field(i) => Some((step.type_name(), i)),
+            _ => None,
+        })
+        .collect())
 }
 
 impl<'a> KeyHasher<'a> {
@@ -119,25 +79,24 @@ impl<'a> KeyHasher<'a> {
     ///
     /// The reason a path is not valid.
     pub(super) fn new(
-        types: &[&'a TypeState],
+        types: &HashMap<&str, &'a TypeState>,
         element: &str,
         key: &[String],
     ) -> Result<Option<KeyHasher<'a>>, String> {
         if key.is_empty() {
             return Ok(None);
         }
-        let find = |name: &str| types.iter().copied().find(|t| t.name() == name);
-        let lookup = |name: &str| find(name).map(|t| &t.info.schema);
+        let lookup = |name: &str| types.get(name).map(|t| &t.info.schema);
         let mut paths = Vec::with_capacity(key.len());
         for path in key {
-            let steps = match resolve(&lookup, element, path) {
+            let steps = match resolve_key(lookup, types.len(), element, path) {
                 Ok(steps) => steps,
-                Err(PathError::NotBindable) => return Ok(None),
+                Err(PathError::NotBindable(_)) => return Ok(None),
                 Err(PathError::Invalid(why)) => return Err(why),
             };
             let mut bound = Vec::with_capacity(steps.len());
             for (type_name, field) in steps {
-                let Some(t) = find(type_name) else {
+                let Some(t) = types.get(type_name) else {
                     return Ok(None);
                 };
                 let Some(records) = t.frozen.as_ref() else {
@@ -231,74 +190,5 @@ fn field_hash(kind: Kind, rec: &[u8], mut pos: usize) -> i32 {
             hash_bytes(&rec[pos..pos + n])
         }
         Kind::Reference => record::read_var(rec, &mut pos) as i32,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::schema::parse_all;
-
-    fn bind(text: &str, root: &str, path: &str) -> Result<Vec<(String, usize)>, PathError> {
-        let schemas = parse_all(text).unwrap();
-        let lookup = |name: &str| schemas.iter().find(|s| s.name() == name);
-        resolve(&lookup, root, path)
-            .map(|steps| steps.into_iter().map(|(t, f)| (t.to_owned(), f)).collect())
-    }
-
-    const MODEL: &str = "
-        Movie @PrimaryKey(id) { long id; String title; Country country; }
-        String { string value; }
-        Country @PrimaryKey(code) { String code; int population; }
-        Pair { int a; int b; }
-        Holder { Pair pair; }
-    ";
-
-    #[test]
-    fn paths_follow_references_and_expand() {
-        let s = |t: &str, f| (t.to_owned(), f);
-        assert_eq!(bind(MODEL, "Movie", "id"), Ok(vec![s("Movie", 0)]));
-        // A reference expands into a single-field type.
-        assert_eq!(
-            bind(MODEL, "Movie", "title"),
-            Ok(vec![s("Movie", 1), s("String", 0)])
-        );
-        // ... and into a single-field primary key, recursively.
-        assert_eq!(
-            bind(MODEL, "Movie", "country"),
-            Ok(vec![s("Movie", 2), s("Country", 0), s("String", 0)])
-        );
-        // "!" stops the expansion.
-        assert_eq!(bind(MODEL, "Movie", "title!"), Ok(vec![s("Movie", 1)]));
-        assert_eq!(
-            bind(MODEL, "Movie", "country.population"),
-            Ok(vec![s("Movie", 2), s("Country", 1)])
-        );
-    }
-
-    #[test]
-    fn bad_paths() {
-        assert!(matches!(
-            bind(MODEL, "Movie", "nope"),
-            Err(PathError::Invalid(_))
-        ));
-        assert!(matches!(
-            bind(MODEL, "Movie", "id.x"),
-            Err(PathError::Invalid(_))
-        ));
-        assert!(matches!(
-            bind(MODEL, "Holder", "pair"),
-            Err(PathError::Invalid(_))
-        ));
-        assert!(matches!(
-            bind(MODEL, "Movie", ""),
-            Err(PathError::Invalid(_))
-        ));
-        assert_eq!(bind(MODEL, "Nobody", "id"), Err(PathError::NotBindable));
-        assert_eq!(
-            bind("A { B b; }", "A", "b"),
-            Err(PathError::NotBindable),
-            "expanding into a type that is not registered"
-        );
     }
 }

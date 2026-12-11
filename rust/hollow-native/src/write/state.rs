@@ -269,20 +269,6 @@ impl StateInner {
     }
 }
 
-/// The types a type refers to.
-fn references(schema: &Schema) -> Vec<&str> {
-    match schema {
-        Schema::Object(o) => o
-            .fields()
-            .iter()
-            .filter_map(|f| f.field_type().referenced_type())
-            .collect(),
-        Schema::List(l) => vec![l.element_type()],
-        Schema::Set(s) => vec![s.element_type()],
-        Schema::Map(m) => vec![m.key_type(), m.value_type()],
-    }
-}
-
 fn type_kind(schema: &Schema) -> TypeKind {
     match schema {
         Schema::Object(_) => TypeKind::Object,
@@ -1083,8 +1069,10 @@ impl WriteState {
         }
         let names = lock(&inner.registry).clone();
         for ts in inner.types.iter_mut() {
-            if let Some(missing) = references(&ts.info.schema)
-                .into_iter()
+            if let Some(missing) = ts
+                .info
+                .schema
+                .referenced_types()
                 .find(|r| !names.contains_key(*r))
             {
                 return Err(Error::UnknownType {
@@ -1108,6 +1096,7 @@ impl WriteState {
         self.prepare_for_write()?;
         let inner = &self.inner;
         let types: Vec<&TypeState> = inner.types.iter(inner.len()).collect();
+        let by_name: HashMap<&str, &TypeState> = types.iter().map(|&t| (t.name(), t)).collect();
         let mut jobs = Vec::new();
         for &ts in &types {
             let (Some(records), Some(plan)) = (ts.frozen.as_ref(), ts.plan.as_ref()) else {
@@ -1122,12 +1111,14 @@ impl WriteState {
                 _ => None,
             };
             let hasher = match hasher {
-                Some((element, key)) => KeyHasher::new(&types, element, key).map_err(|reason| {
-                    Error::InvalidHashKey {
-                        type_name: ts.name().to_owned(),
-                        reason,
-                    }
-                })?,
+                Some((element, key)) => {
+                    KeyHasher::new(&by_name, element, key).map_err(|reason| {
+                        Error::InvalidHashKey {
+                            type_name: ts.name().to_owned(),
+                            reason,
+                        }
+                    })?
+                }
                 None => None,
             };
             let (from, to, plan) = match kind {

@@ -4,6 +4,7 @@
 //! `AbstractHollowProducer.runCycle` and `restore`, and the listeners and
 //! validators they report to.
 
+use std::collections::HashSet;
 use std::io::{self, Read, Write};
 use std::panic::{self, AssertUnwindSafe};
 use std::thread;
@@ -525,35 +526,23 @@ impl ProducerInner {
 /// the data model lacks (Go's `restoredSchemas`).
 fn restored_schemas(model: &WriteState, state: &ReadState) -> Vec<Schema> {
     let mut schemas = model.schemas();
+    let mut known: HashSet<String> = schemas.iter().map(|s| s.name().to_owned()).collect();
+    // A worklist: `schemas` grows as it is walked.
     let mut i = 0;
     while i < schemas.len() {
-        let missing: Vec<Schema> = references(&schemas[i])
-            .into_iter()
-            .filter(|dep| !schemas.iter().any(|s| s.name() == *dep))
+        let missing: Vec<Schema> = schemas[i]
+            .referenced_types()
+            .filter(|dep| !known.contains(*dep))
             .filter_map(|dep| state.type_state(dep).map(|t| t.schema().clone()))
             .collect();
         for schema in missing {
-            if !schemas.iter().any(|s| s.name() == schema.name()) {
+            if known.insert(schema.name().to_owned()) {
                 schemas.push(schema);
             }
         }
         i += 1;
     }
     schemas
-}
-
-/// The types a schema refers to.
-fn references(schema: &Schema) -> Vec<&str> {
-    match schema {
-        Schema::Object(o) => o
-            .fields()
-            .iter()
-            .filter_map(|f| f.field_type().referenced_type())
-            .collect(),
-        Schema::List(l) => vec![l.element_type()],
-        Schema::Set(s) => vec![s.element_type()],
-        Schema::Map(m) => vec![m.key_type(), m.value_type()],
-    }
 }
 
 /// Loads `version` from a blob store, from the nearest snapshot at or

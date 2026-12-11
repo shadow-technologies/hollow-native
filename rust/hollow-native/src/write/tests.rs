@@ -892,6 +892,39 @@ fn an_invalid_hash_key_fails_the_write() {
     ));
 }
 
+/// A hash key whose expansion never ends fails the write, where it looped
+/// (a type that refers to itself, allocating without bound) or overflowed
+/// the stack (two single-field primary keys that name each other).
+#[test]
+fn a_hash_key_that_expands_forever_fails_the_write() {
+    for model in [
+        "A { A next; } S Set<A> @HashKey(next);",
+        "A @PrimaryKey(b) { B b; int x; } B @PrimaryKey(a) { A a; int y; } S Set<A> @HashKey(b);",
+    ] {
+        let mut state = state_with(model);
+        let (a, s) = (
+            state.object_type("A").unwrap(),
+            state.set_type("S").unwrap(),
+        );
+        let mut w = state.writer();
+        let element = w.object(&a).add().unwrap();
+        w.add_set(&s, &[element]).unwrap();
+        assert!(
+            matches!(
+                state.write_snapshot(Vec::new()),
+                Err(Error::InvalidHashKey { reason, .. }) if reason.contains("never ends")
+            ),
+            "{model}"
+        );
+        // Mutations bind primary keys by the same rules.
+        let changes = state.mutations();
+        assert!(matches!(
+            changes.delete_key("A", 1i32),
+            Err(Error::KeyMismatch { .. } | Error::NoPrimaryKey { .. })
+        ));
+    }
+}
+
 /// The blobs of one state are the same bytes whatever the number of threads
 /// that encode them.
 #[test]
