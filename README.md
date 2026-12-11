@@ -2,9 +2,10 @@
 
 Native implementations of [Hollow](https://hollow.how), Netflix's format for
 disseminating in-memory data sets from a single producer to many consumers:
-Go today, Rust planned. They read and write the same blobs as Java Hollow, so
-producers and consumers written in either language can be mixed with Java
-ones.
+Go, released, and Rust, in development. Both are built to read and write the
+same blobs as Java Hollow, so that producers and consumers written in either
+language can be mixed with Java ones; the parity suite measures how far each
+one does.
 
 Current status:
 
@@ -15,8 +16,14 @@ Current status:
   [Status by area](docs/compatibility/status.md),
   [Deliberate differences](docs/compatibility/differences.md) and
   [Not ported](docs/compatibility/not-ported.md).
-- A Rust implementation is planned and not yet scaffolded. The parity suite
-  is language-neutral: it plugs in by shipping a driver.
+- The Rust implementation under [`rust/`](rust/hollow-native/README.md) is
+  in development and not yet released: the crates `hollow-native` and
+  `hollow-native-derive`, which will be published on crates.io from tags
+  `rust/vX.Y.Z`. It runs through the same parity suite as Go, with its own
+  driver, and its acknowledged differences from Java are listed in
+  [`parity/known-gaps/rust.txt`](parity/known-gaps/rust.txt); a release
+  will have none. [`rust/CHANGELOG.md`](rust/CHANGELOG.md) records what is
+  built.
 - The upstream Java implementation is included as the reference under
   `third_party/hollow-java`.
 
@@ -30,8 +37,8 @@ go get github.com/shadow-technologies/hollow-native/go@latest
 
 [`go/README.md`](go/README.md) has an example and the package list, and
 [`go/CHANGELOG.md`](go/CHANGELOG.md) what each release contains.
-[RELEASING.md](RELEASING.md) describes versioning, the supported Go versions
-and how releases are made.
+[RELEASING.md](RELEASING.md) describes versioning, the supported Go and Rust
+versions and how releases are made.
 
 Compatibility is defined by the parity suite in [`parity/`](parity/README.md),
 which runs an implementation and Java Hollow over the same scenarios and
@@ -40,8 +47,8 @@ compares what each produces and reads.
 The documentation is a [Zensical](https://zensical.org) site in [`docs/`](docs/index.md), shared by all
 implementations: language-neutral [concepts](docs/concepts/index.md) and
 [compatibility](docs/compatibility/index.md) pages, and one section per
-language with the same page set (the [Go section](docs/go/index.md); Rust is
-planned). Start with [Install and first run](docs/go/get-started.md), or
+language with the same page set (the [Go section](docs/go/index.md); the
+Rust section is not written yet). Start with [Install and first run](docs/go/get-started.md), or
 [Migrate from Java](docs/go/from-java.md) if you know Java Hollow.
 [About these docs](docs/project/about-these-docs.md) explains how to build
 it, and the [documentation blueprint](docs/project/blueprint.md) the
