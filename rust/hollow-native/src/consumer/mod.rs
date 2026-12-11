@@ -139,7 +139,7 @@ pub(crate) mod plan;
 mod retriever;
 mod watcher;
 
-pub use crate::blob::Blob;
+use crate::blob::Blob;
 pub use bundle::{Attach, Attachment, Bundle};
 pub use client::{
     CancelToken, Consumer, ConsumerBuilder, DoubleSnapshotConfig, ListenerId, Metrics,
