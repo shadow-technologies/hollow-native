@@ -6,7 +6,8 @@
 use std::error::Error;
 use std::io::Write;
 
-use hollow_native::consumer::{Attachment, Consumer};
+use hollow_native::Hollow;
+use hollow_native::consumer::{Attachment, Bundle, Consumer};
 use hollow_native::index::{HashIndex, UniqueKeyIndex};
 use hollow_native::model::{self, Model, PrimaryKeyIndex, UniqueIndex, View};
 use hollow_native::read::{FieldValue, ReadState};
@@ -25,21 +26,10 @@ struct MovieIndexes {
 fn attach_indexes(consumer: &Consumer) -> Result<MovieIndexes, model::Error> {
     let movies = Model::<Movie>::new()?;
     Ok(MovieIndexes {
-        by_id: consumer.attach_index({
-            let movies = movies.clone();
-            move |state| PrimaryKeyIndex::new(&movies, state)
-        }),
-        by_title: consumer.attach_index({
-            let movies = movies.clone();
-            move |state| UniqueIndex::new(&movies, state, ["title"])
-        }),
-        by_title_and_year: consumer.attach_index({
-            let movies = movies.clone();
-            move |state| UniqueIndex::new(&movies, state, ["title", "releaseYear"])
-        }),
-        by_actor_name: consumer.attach_index(move |state| {
-            model::HashIndex::new(&movies, state, ["actors.element.actorName"])
-        }),
+        by_id: consumer.attach(movies.primary_key_index()),
+        by_title: consumer.attach(movies.unique_index(["title"])),
+        by_title_and_year: consumer.attach(movies.unique_index(["title", "releaseYear"])),
+        by_actor_name: consumer.attach(movies.hash_index(["actors.element.actorName"])),
     })
 }
 
@@ -84,6 +74,52 @@ fn actors_of(out: &mut impl Write, state: &ReadState, title: &str) -> Result<(),
         }
     }
     Ok(())
+}
+
+/// `Movie` as a consumer that finds movies by title models it: its key is
+/// the title, where the producer's model keys `Movie` by `id`.
+#[derive(Hollow)]
+#[hollow(name = "Movie")]
+struct MovieByTitle {
+    #[hollow(key, inline)]
+    title: String,
+    release_year: i32,
+}
+
+/// `Movie` as a consumer models it that expects a key field the data's
+/// `Movie` does not have.
+#[derive(Hollow)]
+#[hollow(name = "Movie")]
+struct MovieByImdbId {
+    #[hollow(key, inline)]
+    imdb_id: String,
+}
+
+fn model_keys(out: &mut impl Write, state: &ReadState) -> Result<(), Box<dyn Error>> {
+    // Indexed by the model's key, the title, whatever key the data declares.
+    let by_title = PrimaryKeyIndex::new(&Model::<MovieByTitle>::new()?, state)?;
+    if let Some(year) = by_title.find("John Wick").and_then(|m| m.release_year()) {
+        writeln!(out, "John Wick: {year}")?;
+    }
+    // A key field the state's type does not hold: no index for this state.
+    if let Err(err) = PrimaryKeyIndex::new(&Model::<MovieByImdbId>::new()?, state) {
+        writeln!(out, "{err}")?;
+    }
+    Ok(())
+}
+
+/// A generic index (or an index of your own that implements `Updatable`),
+/// attached with a closure that builds it for a state.
+fn attach_generic(consumer: &Consumer) -> Attachment<HashIndex> {
+    consumer.attach_index(|state| HashIndex::new(state, "Movie", ["actors.element.actorId"]))
+}
+
+/// The movies an actor played in, by the generic index of the request's
+/// bundle: its ordinals are ordinals of the bundle's state.
+fn movies_of_actor(bundle: &Bundle, by_actor: &Attachment<HashIndex>, actor_id: i64) -> usize {
+    bundle
+        .get(by_actor)
+        .map_or(0, |index| index.find_matches(actor_id).len())
 }
 
 fn find_in_set(out: &mut impl Write, movie: MovieRef<'_>, actor_id: i64) -> std::io::Result<()> {
@@ -251,7 +287,12 @@ mod tests {
         find_by_compound_key(&mut out, state).unwrap();
         writeln!(out, "---").unwrap();
         find_by_actor(&mut out, state).unwrap();
+        writeln!(out, "---").unwrap();
+        model_keys(&mut out, state).unwrap();
         check_output("index-and-query", &String::from_utf8(out).unwrap());
+
+        let by_actor = attach_generic(&consumer);
+        assert_eq!(movies_of_actor(&consumer.current(), &by_actor, 102), 2);
     }
 
     #[test]

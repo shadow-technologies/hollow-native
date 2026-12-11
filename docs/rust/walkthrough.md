@@ -265,9 +265,9 @@ fn new_consumer(publish_dir: &Path) -> Result<Movies, Box<dyn Error>> {
     let movies = Model::<movie_api::Movie>::new()?;
     let actors = Model::<movie_api::Actor>::new()?;
     // Attach before the first refresh, so that every version carries them.
-    let view = consumer.attach(movies.clone());
-    let by_id = consumer.attach_index(move |state| PrimaryKeyIndex::new(&movies, state));
-    let actors_by_id = consumer.attach_index(move |state| PrimaryKeyIndex::new(&actors, state));
+    let by_id = consumer.attach(movies.primary_key_index());
+    let actors_by_id = consumer.attach(actors.primary_key_index());
+    let view = consumer.attach(movies);
 
     consumer.refresh()?;
     Ok(Movies {
@@ -437,10 +437,13 @@ above.
 Most consumers look records up by key rather than iterating over all of
 them. The consumer above attached a primary key index for `Movie`, a
 [`PrimaryKeyIndex`][hollow_native::model::PrimaryKeyIndex] whose key type
-the derive checks at compile time (`i64` here):
+the derive checks at compile time (`i64` here).
+[`Model::primary_key_index`][hollow_native::model::Model::primary_key_index]
+returns the attachment that builds the index for a version and updates it
+for the next:
 
 ```rust
-let by_id = consumer.attach_index(move |state| PrimaryKeyIndex::new(&movies, state));
+let by_id = consumer.attach(movies.primary_key_index());
 ```
 
 A request takes the index from the bundle and finds a record's handle:

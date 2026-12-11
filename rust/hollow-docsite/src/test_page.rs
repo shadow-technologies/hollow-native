@@ -71,7 +71,7 @@ mod tests {
     use std::collections::HashSet;
 
     use hollow_native::index::UniqueKeyIndex;
-    use hollow_native::model::{Model, PrimaryKeyIndex};
+    use hollow_native::model::Model;
     use hollow_native::producer::{
         FilesystemAnnouncer, FilesystemPublisher, InMemoryBlobStager, InMemoryPublisher, Producer,
     };
@@ -130,8 +130,7 @@ mod tests {
         )?;
 
         let consumer = Consumer::builder(store).build();
-        let movies = Model::<Movie>::new()?;
-        let by_id = consumer.attach_index(move |state| PrimaryKeyIndex::new(&movies, state));
+        let by_id = consumer.attach(Model::<Movie>::new()?.primary_key_index());
         consumer.refresh_to(v1)?;
         assert!(consumer.current().get(&by_id)?.find(3).is_some());
 

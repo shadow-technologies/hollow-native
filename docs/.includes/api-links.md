@@ -139,6 +139,7 @@
 [hollow_native::consumer::Consumer::refresh_with]: https://docs.rs/hollow-native/latest/hollow_native/consumer/struct.Consumer.html#method.refresh_with
 [hollow_native::consumer::ConsumerBuilder]: https://docs.rs/hollow-native/latest/hollow_native/consumer/struct.ConsumerBuilder.html
 [hollow_native::consumer::DoubleSnapshotConfig]: https://docs.rs/hollow-native/latest/hollow_native/consumer/struct.DoubleSnapshotConfig.html
+[hollow_native::consumer::Error::AttachmentFailed]: https://docs.rs/hollow-native/latest/hollow_native/consumer/enum.Error.html#variant.AttachmentFailed
 [hollow_native::consumer::FilesystemAnnouncementWatcher]: https://docs.rs/hollow-native/latest/hollow_native/consumer/struct.FilesystemAnnouncementWatcher.html
 [hollow_native::consumer::FilesystemRetriever]: https://docs.rs/hollow-native/latest/hollow_native/consumer/struct.FilesystemRetriever.html
 [hollow_native::consumer::Follower]: https://docs.rs/hollow-native/latest/hollow_native/consumer/struct.Follower.html
@@ -149,6 +150,7 @@
 [hollow_native::consumer::choose_delta]: https://docs.rs/hollow-native/latest/hollow_native/consumer/fn.choose_delta.html
 [hollow_native::index]: https://docs.rs/hollow-native/latest/hollow_native/index/index.html
 [hollow_native::index::Error]: https://docs.rs/hollow-native/latest/hollow_native/index/enum.Error.html
+[hollow_native::index::Error::InvalidFieldPath]: https://docs.rs/hollow-native/latest/hollow_native/index/enum.Error.html#variant.InvalidFieldPath
 [hollow_native::index::HashIndex]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.HashIndex.html
 [hollow_native::index::HashIndex::approx_heap_size]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.HashIndex.html#method.approx_heap_size
 [hollow_native::index::HashIndex::new]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.HashIndex.html#method.new
@@ -159,6 +161,7 @@
 [hollow_native::index::UniqueKeyIndex::check_key]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.UniqueKeyIndex.html#method.check_key
 [hollow_native::index::UniqueKeyIndex::new]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.UniqueKeyIndex.html#method.new
 [hollow_native::index::UniqueKeyIndex::primary_key]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.UniqueKeyIndex.html#method.primary_key
+[hollow_native::index::Updatable]: https://docs.rs/hollow-native/latest/hollow_native/index/trait.Updatable.html
 [hollow_native::model]: https://docs.rs/hollow-native/latest/hollow_native/model/index.html
 [hollow_native::model::Error]: https://docs.rs/hollow-native/latest/hollow_native/model/enum.Error.html
 [hollow_native::model::HashIndex]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.HashIndex.html
@@ -167,7 +170,11 @@
 [hollow_native::model::MapOf]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.MapOf.html
 [hollow_native::model::MapRef]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.MapRef.html
 [hollow_native::model::Model]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.Model.html
+[hollow_native::model::Model::hash_index]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.Model.html#method.hash_index
+[hollow_native::model::Model::hash_index_with_select]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.Model.html#method.hash_index_with_select
+[hollow_native::model::Model::primary_key_index]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.Model.html#method.primary_key_index
 [hollow_native::model::Model::schemas]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.Model.html#method.schemas
+[hollow_native::model::Model::unique_index]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.Model.html#method.unique_index
 [hollow_native::model::PrimaryKeyIndex]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.PrimaryKeyIndex.html
 [hollow_native::model::PrimaryKeyIndex::find]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.PrimaryKeyIndex.html#method.find
 [hollow_native::model::SetOf]: https://docs.rs/hollow-native/latest/hollow_native/model/struct.SetOf.html

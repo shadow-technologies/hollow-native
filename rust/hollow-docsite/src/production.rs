@@ -207,6 +207,18 @@ fn pin_movie_shards(producer: &mut Producer, shards: u32) -> Result<(), Box<dyn 
     Ok(())
 }
 
+/// Prints an error and each of its causes. Each error's `Display` describes
+/// its own layer only, and `source()` returns the layer below.
+fn print_error(out: &mut impl io::Write, err: &dyn Error) -> io::Result<()> {
+    writeln!(out, "error: {err}")?;
+    let mut source = err.source();
+    while let Some(cause) = source {
+        writeln!(out, "  caused by: {cause}")?;
+        source = cause.source();
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
@@ -338,5 +350,40 @@ mod tests {
         let mut out = Vec::new();
         writeln!(out, "Movie shards: {shards}").unwrap();
         check_output("production", &String::from_utf8(out).unwrap());
+    }
+
+    #[test]
+    fn error_chain() {
+        // A snapshot cut short in the store: the refresh fails, and its
+        // error is printed with its causes.
+        let store: Arc<dyn ObjectStore> = Arc::new(MemoryStore::default());
+        let next = AtomicI64::new(0);
+        let mut producer = Producer::builder(BlobPublisher {
+            store: Arc::clone(&store),
+            namespace: "movies".into(),
+        })
+        .announcer(ObjectStoreAnnouncer {
+            store: Arc::clone(&store),
+            namespace: "movies".into(),
+        })
+        .version_minter(move || next.fetch_add(1, Ordering::Relaxed) + 1)
+        .build()
+        .unwrap();
+        publish(&mut producer, &movies(10));
+        let mut snapshot = Vec::new();
+        store
+            .get("movies/snapshot-1")
+            .unwrap()
+            .unwrap()
+            .read_to_end(&mut snapshot)
+            .unwrap();
+        snapshot.truncate(snapshot.len() - 8);
+        store.put("movies/snapshot-1", &mut &snapshot[..]).unwrap();
+        let cache = TempDir::new("production-corrupt");
+        let consumer = new_object_store_consumer(store, "movies", cache.path());
+        let err = consumer.refresh().unwrap_err();
+        let mut out = Vec::new();
+        print_error(&mut out, &err).unwrap();
+        check_output("production-errors", &String::from_utf8(out).unwrap());
     }
 }

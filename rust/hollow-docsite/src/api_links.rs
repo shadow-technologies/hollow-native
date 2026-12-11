@@ -35,6 +35,7 @@
 //! - [`hollow_native::consumer::Consumer::refresh_with`]
 //! - [`hollow_native::consumer::ConsumerBuilder`]
 //! - [`hollow_native::consumer::DoubleSnapshotConfig`]
+//! - [`hollow_native::consumer::Error::AttachmentFailed`]
 //! - [`hollow_native::consumer::FilesystemAnnouncementWatcher`]
 //! - [`hollow_native::consumer::FilesystemRetriever`]
 //! - [`hollow_native::consumer::Follower`]
@@ -45,6 +46,7 @@
 //! - [`hollow_native::consumer::choose_delta`]
 //! - [`hollow_native::index`]
 //! - [`hollow_native::index::Error`]
+//! - [`hollow_native::index::Error::InvalidFieldPath`]
 //! - [`hollow_native::index::HashIndex`]
 //! - [`hollow_native::index::HashIndex::approx_heap_size`]
 //! - [`hollow_native::index::HashIndex::new`]
@@ -55,6 +57,7 @@
 //! - [`hollow_native::index::UniqueKeyIndex::check_key`]
 //! - [`hollow_native::index::UniqueKeyIndex::new`]
 //! - [`hollow_native::index::UniqueKeyIndex::primary_key`]
+//! - [`hollow_native::index::Updatable`]
 //! - [`hollow_native::model`]
 //! - [`hollow_native::model::Error`]
 //! - [`hollow_native::model::HashIndex`]
@@ -63,7 +66,11 @@
 //! - [`hollow_native::model::MapOf`]
 //! - [`hollow_native::model::MapRef`]
 //! - [`hollow_native::model::Model`]
+//! - [`hollow_native::model::Model::hash_index`]
+//! - [`hollow_native::model::Model::hash_index_with_select`]
+//! - [`hollow_native::model::Model::primary_key_index`]
 //! - [`hollow_native::model::Model::schemas`]
+//! - [`hollow_native::model::Model::unique_index`]
 //! - [`hollow_native::model::PrimaryKeyIndex`]
 //! - [`hollow_native::model::PrimaryKeyIndex::find`]
 //! - [`hollow_native::model::SetOf`]
@@ -167,6 +174,7 @@ use hollow_native::consumer::CancelToken as _;
 use hollow_native::consumer::Consumer as _;
 use hollow_native::consumer::ConsumerBuilder as _;
 use hollow_native::consumer::DoubleSnapshotConfig as _;
+use hollow_native::consumer::Error as _;
 use hollow_native::consumer::FilesystemAnnouncementWatcher as _;
 use hollow_native::consumer::FilesystemRetriever as _;
 use hollow_native::consumer::Follower as _;
@@ -180,6 +188,7 @@ use hollow_native::index::Error as _;
 use hollow_native::index::HashIndex as _;
 use hollow_native::index::Matches as _;
 use hollow_native::index::UniqueKeyIndex as _;
+use hollow_native::index::Updatable as _;
 use hollow_native::model as _;
 use hollow_native::model::Error as _;
 use hollow_native::model::HashIndex as _;
