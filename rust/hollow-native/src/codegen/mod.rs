@@ -339,6 +339,11 @@ pub fn generate(schemas: &[Schema], config: &Config) -> Result<String, Error> {
             format!("The Hollow type `{}`:\n\n```text\n{text}\n```", s.name)
         };
         push_doc(&mut out, "", &doc);
+        if s.ident.len() > 1 && !s.ident.contains(|c: char| c.is_ascii_lowercase()) {
+            // A name in capitals (`URL`) is kept as it is, so that it stays
+            // apart from `Url`; clippy would have it in camel case.
+            out.push_str("#[allow(clippy::upper_case_acronyms)]\n");
+        }
         out.push_str(&format!(
             "#[derive(Clone, Debug, Default, PartialEq, {})]\n",
             config.derive_path

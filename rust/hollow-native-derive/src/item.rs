@@ -92,8 +92,8 @@ impl Item {
                 )),
             },
             Data::Enum(data) => Ok(Item::Enum(parse_enum(input, data)?)),
-            Data::Union(data) => Err(Error::new_spanned(
-                &data.union_token,
+            Data::Union(data) => Err(Error::new(
+                data.union_token.span,
                 "#[derive(Hollow)] does not apply to a union: derive it on a struct with named fields or a fieldless enum",
             )),
         }

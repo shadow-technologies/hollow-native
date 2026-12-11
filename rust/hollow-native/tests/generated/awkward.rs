@@ -27,6 +27,7 @@ pub struct Cell {
 #[doc = "\tlong x;"]
 #[doc = "}"]
 #[doc = "```"]
+#[allow(clippy::upper_case_acronyms)]
 #[derive(Clone, Debug, Default, PartialEq, ::hollow_native::Hollow)]
 pub struct FOO {
     #[doc = "`long x`"]
@@ -241,6 +242,7 @@ pub struct Foo2 {
 #[doc = "\tVec vec;"]
 #[doc = "}"]
 #[doc = "```"]
+#[allow(clippy::upper_case_acronyms)]
 #[derive(Clone, Debug, Default, PartialEq, ::hollow_native::Hollow)]
 #[hollow(name = "x\"y\n*/ z")]
 pub struct XYZ {

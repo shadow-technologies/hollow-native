@@ -189,7 +189,7 @@ fn expand_struct(s: &StructItem) -> TokenStream {
 
     let debug_fields = mapped.iter().map(|(f, _)| {
         let fi = &f.ident;
-        let label = lit(&fi.to_string().trim_start_matches("r#").to_owned());
+        let label = lit(fi.to_string().trim_start_matches("r#"));
         quote!(.field(#label, &self.#fi()))
     });
 

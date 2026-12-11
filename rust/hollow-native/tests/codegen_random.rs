@@ -481,7 +481,7 @@ impl<'a> Lexer<'a> {
             } else if self.eat("#[doc = ") {
                 self.string();
                 self.expect("]");
-            } else if self.eat("#[derive(") {
+            } else if self.eat("#[allow(") || self.eat("#[derive(") {
                 let end = self.s.find(")]").unwrap();
                 self.s = &self.s[end + 2..];
             } else {
