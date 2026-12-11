@@ -46,5 +46,18 @@ The Rust implementation is under construction and has not been released.
   order; `SetRecord::contains` and `MapRecord::get` probe by ordinal.
   `HollowStr` gains `code_point_count`, `len_utf16` and `is_empty`.
   `ReadState::checksum` and `checksum_with_common_schemas` compute Java's
-  `HollowChecksum`. Still `todo!()`: applying deltas, `changes_since`, and
-  hash-key lookups (`find`, `hash_key_types`).
+  `HollowChecksum`. Still `todo!()`: hash-key lookups (`find`,
+  `hash_key_types`).
+- `read`: applying deltas works. `ReadState::apply_delta` applies a delta
+  or reverse delta and returns the next state, leaving the state it was
+  called on untouched: the whole delta is read and checked before anything
+  is built (a delta of another origin is `Error::DeltaMismatch`, a
+  truncated or corrupt one a `DecodeError`, and neither leaves anything
+  behind), then only the shards the delta changes are rebuilt, in parallel
+  on up to `ReadOptions::max_threads` scoped threads; every other type and
+  shard is shared with the old state (`TypeState::ptr_eq`). Resharded types
+  and data model changes are followed as Java follows them, and the
+  snapshot's filter keeps applying. `ReadState::changes_since` reports the
+  ordinals removed and added between a state and an older state of its
+  chain; a state retains that record of the deltas applied after it only
+  while it is alive.

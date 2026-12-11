@@ -34,9 +34,11 @@ use crate::schema::{Schema, SchemaKind};
 /// for the length of a task (a request), not indefinitely.
 ///
 /// A state also keeps, for as long as it is alive, a record of the deltas
-/// applied after it: the ordinals each one removed and added, not their
-/// data. That is what [`changes_since`](ReadState::changes_since) reads,
-/// and it costs a few bits per changed record per delta.
+/// applied after it: the ordinals each one removed or added in each type,
+/// four bytes per ordinal, not the records. That is what
+/// [`changes_since`](ReadState::changes_since) reads. The record of a delta
+/// is freed with the oldest state that keeps it: a consumer that holds
+/// only its current state retains no record at all.
 ///
 /// # Threading
 ///
@@ -285,6 +287,12 @@ impl ReadState {
     /// It works because a state records the changes of the deltas applied
     /// after it for as long as it is alive (see [`ReadState`]): the cost is
     /// O(changed records), not O(size of the state).
+    ///
+    /// A state records one delta applied to it. Applying the same delta
+    /// again leads to the same version, which shares that record. Applying
+    /// another one replaces the record when no state derived through it is
+    /// alive any more, and otherwise leaves the new state unrecorded: this
+    /// method then returns `None` for it, never a wrong answer.
     pub fn changes_since(&self, ancestor: &ReadState) -> Option<StateChanges> {
         changes::changes_since(self, ancestor)
     }

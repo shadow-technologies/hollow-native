@@ -10,9 +10,8 @@
 //! packed layout, without decoding them into Rust values first.
 //!
 //! **Under construction.** Reading snapshots, filtering them, reading
-//! their records and computing their checksum work. Applying deltas
-//! ([`ReadState::apply_delta`], [`ReadState::changes_since`]) and
-//! hash-key lookups ([`SetRecord::find`], [`MapRecord::find`],
+//! their records, computing their checksum and applying deltas work.
+//! Hash-key lookups ([`SetRecord::find`], [`MapRecord::find`],
 //! [`SetState::hash_key_types`], [`MapState::hash_key_types`]) are
 //! declared and documented but not implemented yet: they panic with
 //! `todo!()`.
