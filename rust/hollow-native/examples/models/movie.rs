@@ -143,10 +143,7 @@ const _: () = {
             view: &Self::TypeView,
             ordinal: ::hollow_native::read::Ordinal,
         ) -> ::core::option::Option<ActorRef<'_>> {
-            ::core::option::Option::Some(ActorRef {
-                view,
-                at: view.at(ordinal),
-            })
+            view.at(ordinal).map(|at| ActorRef { view, at })
         }
 
         fn all(view: &Self::TypeView) -> impl ::core::iter::Iterator<Item = ActorRef<'_>> + '_ {
@@ -334,10 +331,7 @@ const _: () = {
             view: &Self::TypeView,
             ordinal: ::hollow_native::read::Ordinal,
         ) -> ::core::option::Option<MovieRef<'_>> {
-            ::core::option::Option::Some(MovieRef {
-                view,
-                at: view.at(ordinal),
-            })
+            view.at(ordinal).map(|at| MovieRef { view, at })
         }
 
         fn all(view: &Self::TypeView) -> impl ::core::iter::Iterator<Item = MovieRef<'_>> + '_ {

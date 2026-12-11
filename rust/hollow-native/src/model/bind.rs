@@ -447,10 +447,12 @@ impl<F> ObjectView<F> {
     }
 
     /// The record at `ordinal`, not located yet: what a handle built from
-    /// a reference holds ([`HollowType::get`]).
+    /// a reference holds ([`HollowType::get`]); `None` when the state does
+    /// not hold the type.
     #[inline]
-    pub fn at(&self, ordinal: Ordinal) -> RecordAt<'_> {
-        RecordAt::Ordinal(ordinal)
+    pub fn at(&self, ordinal: Ordinal) -> Option<RecordAt<'_>> {
+        self.state.as_ref()?;
+        Some(RecordAt::Ordinal(ordinal))
     }
 
     /// Every record of the type, located, in ascending ordinal order: what

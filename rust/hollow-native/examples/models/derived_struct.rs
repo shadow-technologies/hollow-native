@@ -72,10 +72,7 @@ macro_rules! derived_struct {
                     view: &Self::TypeView,
                     ordinal: ::hollow_native::read::Ordinal,
                 ) -> ::core::option::Option<$handle<'_>> {
-                    ::core::option::Option::Some($handle {
-                        view,
-                        at: view.at(ordinal),
-                    })
+                    view.at(ordinal).map(|at| $handle { view, at })
                 }
 
                 fn all(view: &Self::TypeView) -> impl ::core::iter::Iterator<Item = $handle<'_>> + '_ {
