@@ -82,16 +82,21 @@ reader therefore never sees a state and an index of different versions,
 and never waits for an index to be built.
 
 [`Consumer::attach`][hollow_native::consumer::Consumer::attach] registers
-anything that implements [`Attach`][hollow_native::consumer::Attach] (a
+anything that implements [`Attach`][hollow_native::consumer::Attach]: a
 [`Model`][hollow_native::model::Model], which gives a typed
-[`View`][hollow_native::model::View] per version, or any closure from a
-`&ReadState` to a value), and
-[`attach_index`][hollow_native::consumer::Consumer::attach_index] an index,
-which the consumer then updates from the previous version's index with the
-delta's changes when that is cheaper than a rebuild. Both return an
-[`Attachment`][hollow_native::consumer::Attachment] handle, which reads its
-value from any bundle in O(1), typed: `bundle.get(&by_id)` is a
-`Result<&PrimaryKeyIndex<Movie>, consumer::Error>`. The
+[`View`][hollow_native::model::View] per version
+(`consumer.attach(movies.clone())`); a typed index, whose attachment the
+model gives (`consumer.attach(movies.primary_key_index())`, and
+`unique_index`, `hash_index`, `hash_index_with_select`:
+[Index and query](index-and-query.md#indexes-attached-to-a-consumer)); or
+any closure from a `&ReadState` to a value, built from scratch for every
+version. [`attach_index`][hollow_native::consumer::Consumer::attach_index]
+attaches any other index, a generic one or one of your own, from a closure
+that builds it. The consumer updates an attached index from the previous
+version's with the delta's changes when that is cheaper than a rebuild.
+Each returns an [`Attachment`][hollow_native::consumer::Attachment] handle,
+which reads its value from any bundle in O(1), typed: `bundle.get(&by_id)`
+is a `Result<&PrimaryKeyIndex<Movie>, consumer::Error>`. The
 [Walkthrough](walkthrough.md#consuming-a-data-snapshot) attaches a view and
 two indexes.
 
@@ -116,8 +121,12 @@ up to `max_threads` threads, before it publishes the bundle.
     failure is the refresh's.
 
 An attachment builder that panics is not an error result: the panic
-propagates out of the refresh, nothing is published, and the consumer stays
-on the bundle it had.
+propagates out of the refresh call, nothing is published, the refresh lock
+is released as the panic unwinds, and the consumer stays on the bundle it
+had, usable, its next refresh planned from there. A refresh listener that
+panics does the same (but in `refresh_successful`, which comes after the
+new bundle is published). A [`Follower`](#refreshing) catches such a
+panic, counts it in `Metrics::follower_panics`, and keeps following.
 
 ## Refreshing
 

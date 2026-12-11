@@ -409,6 +409,17 @@ your monitoring once, when the service starts:
   cycle; nothing needs cleaning up.
 * **The producer process dies**: start a new one and
   [restore](produce.md#restoring-at-startup) before its first cycle.
+* **The machine crashes**: the filesystem implementations sync what they
+  write. `FilesystemPublisher` syncs each blob and the directory before
+  the producer announces it; `FilesystemAnnouncer` writes the announcement
+  under a temporary name, syncs it, renames it and syncs the directory, so
+  that after a crash the announcement file holds the previous version or
+  the new one, complete, never part of one (a temporary file named
+  `.announced.version.*.tmp` may be left behind); a local blob store saves
+  a blob under a temporary name and renames it once synced, so that a file
+  under a blob's name is always complete. Adapters of your own should give
+  the same guarantee: a blob is durable before `publish` returns, and an
+  announcement never names a blob that a crash could lose.
 * **A refresh fails**: the consumer keeps serving a complete state, the one
   it had or the last one it reached, and the next check of the announcement
   or call to `refresh` tries again. With double snapshots allowed, a refresh
@@ -418,9 +429,43 @@ your monitoring once, when the service starts:
   propagates out of the cycle or refresh call, and the producer or consumer
   is left consistent with what it published (a follower catches it, counts
   it in `Metrics::follower_panics` and keeps following).
+* **An attachment cannot be built for a version**: the version is
+  published without it, and `bundle.get` returns
+  `consumer::Error::AttachmentFailed` for that attachment alone; the next
+  version builds it again ([Attachments](consume.md#attachments)).
 * **Bad data was announced**: [pin](#pinning-consumers) consumers to the last
   good version, fix the source, then restore the producer from the pinned
   version before unpinning.
+
+Each error's `Display` describes its own layer, and its `source()` returns
+the error of the layer below, so that no message is printed twice. Log an
+error with its causes by walking `source()`:
+
+```rust
+/// Prints an error and each of its causes. Each error's `Display` describes
+/// its own layer only, and `source()` returns the layer below.
+fn print_error(out: &mut impl io::Write, err: &dyn Error) -> io::Result<()> {
+    writeln!(out, "error: {err}")?;
+    let mut source = err.source();
+    while let Some(cause) = source {
+        writeln!(out, "  caused by: {cause}")?;
+        source = cause.source();
+    }
+    Ok(())
+}
+```
+
+A refresh that met a snapshot cut short in the store prints:
+
+```text title="Output"
+error: loading snapshot-1 failed
+  caused by: in type Movie
+  caused by: unexpected end of hollow blob data
+```
+
+The error types are enums, so code that must react to a cause matches on
+the variant (`consumer::Error::Read`, `producer::Error::Validation`, ...)
+rather than on the text.
 
 ## Capacity
 
@@ -430,7 +475,24 @@ everything during a double snapshot
 ([Memory, sharding and double snapshots](../concepts/memory-and-sharding.md)).
 States are immutable and shared: a delta builds the types and shards it
 changes and shares the others with the previous state, which is freed when
-the last bundle holding it is dropped. The settings that bound it:
+the last bundle holding it is dropped.
+
+A producer holds its write state, with the records of the cycle being
+added and those of the last announced state (the delta and reverse delta
+are written from both), and the read state of the last announced version,
+which is what its consumers hold. Writing a blob streams it: the type
+shards are encoded on several threads and written, in order, as soon as
+each one's turn comes, with the encoders at most two shards per thread and
+32 MiB of encoded bytes ahead, so that writing a blob adds the shards in
+flight to the producer's memory, not the whole blob. Measured with the
+library's `write_memory` test, a measurement ignored by default (a
+93.5 MiB snapshot in 4 MiB shards, on Linux), writing it raised the peak resident set by 0 MiB above the write
+state's with one thread and 3 to 9 MiB with four. Where the staged blobs
+go is the other part: `FilesystemBlobStager`, the default, writes them to
+files, while `InMemoryBlobStager` keeps a cycle's blobs in memory until it
+ends.
+
+The settings that bound both:
 
 ### Shard size
 
