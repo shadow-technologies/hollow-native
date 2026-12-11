@@ -92,3 +92,26 @@ The Rust implementation is under construction and has not been released.
   `index::Error::TooManyMatches`, for a hash index of more than 2^32 - 1
   matches. Field paths, nulls, NaN and duplicates behave as Java's indexes
   on Go's Java-verified edge cases.
+- `write`: the write state works (Java's `HollowWriteStateEngine` and
+  `HollowBlobWriter`). `WriteState` registers types (`add_type`,
+  `add_type_with_shards`), takes records from any number of threads through
+  per-thread `Writer`s (`object` with `ObjectRecord`'s setters, `add_list`,
+  `add_set`, `add_map`), carries records over (`add_all_objects_from_previous_cycle`,
+  `add_ordinal_from_previous_cycle`, `remove_ordinal_from_this_cycle`),
+  writes snapshots, deltas, reverse deltas and header blobs that Java reads,
+  byte for byte the size of Java's and Go's, runs the cycle
+  (`prepare_for_next_cycle`, `reset_to_last_prepare_for_next_cycle`,
+  `has_changed_since_last_cycle`, header tags and randomized tags), chooses,
+  pins and reshards shard counts, and restores from a read state
+  (`restore_from`, `restored_from`). Adds go through a striped concurrent
+  ordinal map without `unsafe` whose ordinals stay dense under any
+  interleaving; blobs are encoded shard by shard on several threads, with
+  the same bytes whatever their number. Still `todo!()`: the object mapper
+  (`Writer::add`, `WriteState::register`), `Mutations` and
+  `apply_mutations`, and compaction.
+- `write`: `Writer::add_set` stores an element given twice twice, as Java's
+  `HollowSetWriteRecord` does (the draft said once). New
+  `Error::InvalidHashKey`, which a write returns for a set or map whose hash
+  key names a field path that does not lead to a value, as Java fails it.
+  `ObjectRecord::set_ref` refuses an ordinal above 2^29 - 1 with
+  `Error::OrdinalOutOfRange`.
