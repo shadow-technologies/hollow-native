@@ -146,8 +146,10 @@
 [hollow_native::consumer::choose_delta]: https://docs.rs/hollow-native/latest/hollow_native/consumer/fn.choose_delta.html
 [hollow_native::index]: https://docs.rs/hollow-native/latest/hollow_native/index/index.html
 [hollow_native::index::Error]: https://docs.rs/hollow-native/latest/hollow_native/index/enum.Error.html
+[hollow_native::index::HashIndex::approx_heap_size]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.HashIndex.html#method.approx_heap_size
 [hollow_native::index::HashIndex::new]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.HashIndex.html#method.new
 [hollow_native::index::HashIndex::with_select]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.HashIndex.html#method.with_select
+[hollow_native::index::UniqueKeyIndex::approx_heap_size]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.UniqueKeyIndex.html#method.approx_heap_size
 [hollow_native::index::UniqueKeyIndex::check_key]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.UniqueKeyIndex.html#method.check_key
 [hollow_native::index::UniqueKeyIndex::new]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.UniqueKeyIndex.html#method.new
 [hollow_native::index::UniqueKeyIndex::primary_key]: https://docs.rs/hollow-native/latest/hollow_native/index/struct.UniqueKeyIndex.html#method.primary_key
@@ -214,6 +216,8 @@
 [hollow_native::read::ReadOptions]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ReadOptions.html
 [hollow_native::read::ReadState]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ReadState.html
 [hollow_native::read::ReadState::changes_since]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ReadState.html#method.changes_since
+[hollow_native::read::ReadState::checksum]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ReadState.html#method.checksum
+[hollow_native::read::ReadState::checksum_with_common_schemas]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ReadState.html#method.checksum_with_common_schemas
 [hollow_native::read::ReadState::object_type]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.ReadState.html#method.object_type
 [hollow_native::read::SetRecord::find]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.SetRecord.html#method.find
 [hollow_native::read::TypeFilter]: https://docs.rs/hollow-native/latest/hollow_native/read/struct.TypeFilter.html
