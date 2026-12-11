@@ -15,7 +15,7 @@ use std::fmt;
 use std::marker::PhantomData;
 
 use super::bind::maybe;
-use super::{BoxedView, HollowEnum, HollowType, ListView, MapView, SetView};
+use super::{EnumView, HollowEnum, HollowType, ListView, MapView, SetView};
 use crate::read::{HollowStr, Key, ListRecord, MapRecord, Ordinal, SetRecord};
 
 /// Where a collection handle's record is: located, or an ordinal to locate.
@@ -367,7 +367,7 @@ impl<K: HollowType, V: HollowType> fmt::Debug for MapRef<'_, K, V> {
 /// A record of an enum type read through a typed view: its `_name`, and the
 /// variant it names. `Copy`, two words.
 pub struct EnumRef<'a, E> {
-    view: &'a BoxedView<str>,
+    view: &'a EnumView,
     ordinal: Ordinal,
     variant: PhantomData<fn() -> E>,
 }
@@ -375,7 +375,7 @@ pub struct EnumRef<'a, E> {
 impl<'a, E: HollowEnum> EnumRef<'a, E> {
     /// The record at `ordinal` of the enum type bound as `view`: what a
     /// derived enum's [`HollowType::get`] returns.
-    pub fn new(view: &'a BoxedView<str>, ordinal: Ordinal) -> EnumRef<'a, E> {
+    pub fn new(view: &'a EnumView, ordinal: Ordinal) -> EnumRef<'a, E> {
         EnumRef {
             view,
             ordinal,
@@ -390,13 +390,15 @@ impl<'a, E: HollowEnum> EnumRef<'a, E> {
 
     /// The `_name` as stored, `None` when it is null.
     pub fn name(self) -> Option<HollowStr<'a>> {
-        self.view.get(self.ordinal)
+        self.view.name(self.ordinal)
     }
 
     /// The variant the record names, `None` when its name is null or names
-    /// no variant (a newer producer's).
+    /// no variant (a newer producer's). A lookup: each record's variant is
+    /// found when the view is bound.
+    #[inline]
     pub fn get(self) -> Option<E> {
-        self.name().and_then(E::from_name)
+        E::from_index(self.view.variant(self.ordinal)?)
     }
 
     /// The variant, for [`HollowType::read_owned`].
@@ -406,8 +408,11 @@ impl<'a, E: HollowEnum> EnumRef<'a, E> {
     /// [`Error::Null`](super::Error::Null) and
     /// [`Error::UnknownEnumName`](super::Error::UnknownEnumName).
     pub fn read_owned(self) -> Result<E, super::Error> {
+        if let Some(variant) = self.get() {
+            return Ok(variant);
+        }
         let name = self.name().ok_or(super::Error::Null)?;
-        E::from_name(name).ok_or_else(|| super::Error::UnknownEnumName {
+        Err(super::Error::UnknownEnumName {
             name: name.to_string(),
         })
     }
@@ -426,7 +431,7 @@ impl<E> fmt::Debug for EnumRef<'_, E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("EnumRef")
             .field("ordinal", &self.ordinal)
-            .field("name", &self.view.get(self.ordinal))
+            .field("name", &self.view.name(self.ordinal))
             .finish()
     }
 }

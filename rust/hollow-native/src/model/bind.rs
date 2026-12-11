@@ -16,10 +16,10 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use super::describe::{Described, Shape};
-use super::{Field, HollowType, ListRef, MapRef, Mode, SetRef};
+use super::{Field, HollowEnum, HollowType, ListRef, MapRef, Mode, SetRef};
 use crate::read::{
-    ColumnType, ListRecord, ListState, MapRecord, MapState, ObjectRecord, ObjectState, Ordinal,
-    OrdinalSet, ReadState, SetRecord, SetState, reads_as,
+    ColumnType, HollowStr, ListRecord, ListState, MapRecord, MapState, ObjectRecord, ObjectState,
+    Ordinal, OrdinalSet, ReadState, SetRecord, SetState, reads_as,
 };
 use crate::schema::FieldType;
 
@@ -254,6 +254,15 @@ impl BindContext<'_> {
             value,
             value_type: PhantomData,
         }
+    }
+
+    /// Binds an enum type: the column of its `_name`, and each record's
+    /// variant of `E`, looked up once here (an enum type has a record per
+    /// name), so that reading a variant is an array lookup.
+    pub fn enumeration<E: HollowEnum>(&mut self) -> EnumView {
+        let names = self.one_field::<str>();
+        let variants = Variants::of::<E>(&names);
+        EnumView { names, variants }
     }
 
     /// Binds a list type of `T`, and `T`.
@@ -591,6 +600,97 @@ impl<C: ColumnType + ?Sized> fmt::Debug for BoxedView<C> {
             .field("state", &self.state)
             .field("in_state", &(self.value != ABSENT))
             .finish()
+    }
+}
+
+/// An enum type bound to a read state ([`BindContext::enumeration`]): the
+/// [`TypeView`](HollowType::TypeView) of a derived enum. It holds the
+/// `_name` column and, for each record, the index of the variant its name
+/// names, so that [`EnumRef::get`](super::EnumRef::get) is a lookup.
+pub struct EnumView {
+    names: BoxedView<str>,
+    variants: Variants,
+}
+
+impl EnumView {
+    /// The `_name` of the record at `ordinal`, `None` when it is null or
+    /// there is no record.
+    #[inline]
+    pub fn name(&self, ordinal: Ordinal) -> Option<HollowStr<'_>> {
+        self.names.get(ordinal)
+    }
+
+    /// The index (in [`HollowEnum::NAMES`]) of the variant the record at
+    /// `ordinal` names; `None` when its name is null or names no variant,
+    /// or there is no record.
+    #[inline]
+    pub fn variant(&self, ordinal: Ordinal) -> Option<usize> {
+        self.variants.get(ordinal)
+    }
+
+    /// The ordinals of the type's records, `None` when the state does not
+    /// hold the type.
+    pub fn populated_ordinals(&self) -> Option<&OrdinalSet> {
+        self.names.populated_ordinals()
+    }
+}
+
+impl fmt::Debug for EnumView {
+    /// The `_name` column's summary.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EnumView")
+            .field("names", &self.names)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The variant of each record of an enum type: one entry per ordinal up to
+/// the last populated one (the variant's index plus one, 0 for none), or,
+/// when the ordinals are much sparser than the records (a table sized by
+/// the largest ordinal would then be large for the data), the populated
+/// ordinals with their variants, sorted.
+enum Variants {
+    Dense(Box<[u32]>),
+    Sparse(Box<[(Ordinal, u32)]>),
+}
+
+impl Variants {
+    fn of<E: HollowEnum>(names: &BoxedView<str>) -> Variants {
+        let Some(ordinals) = names.populated_ordinals() else {
+            return Variants::Dense(Box::new([]));
+        };
+        let variant = |ordinal| {
+            let name = names.get(ordinal)?;
+            let index = E::NAMES.iter().position(|n| name == *n)?;
+            u32::try_from(index + 1).ok()
+        };
+        let last = ordinals.last().map_or(0, |o| o as usize + 1);
+        if last <= 4 * ordinals.len() + 64 {
+            let mut table = vec![0; last];
+            for ordinal in ordinals.iter() {
+                table[ordinal as usize] = variant(ordinal).unwrap_or(0);
+            }
+            Variants::Dense(table.into_boxed_slice())
+        } else {
+            Variants::Sparse(
+                ordinals
+                    .iter()
+                    .filter_map(|o| Some((o, variant(o)?)))
+                    .collect(),
+            )
+        }
+    }
+
+    #[inline]
+    fn get(&self, ordinal: Ordinal) -> Option<usize> {
+        let entry = match self {
+            Variants::Dense(table) => *table.get(ordinal as usize)?,
+            Variants::Sparse(entries) => {
+                let at = entries.binary_search_by_key(&ordinal, |e| e.0).ok()?;
+                entries[at].1
+            }
+        };
+        (entry as usize).checked_sub(1)
     }
 }
 

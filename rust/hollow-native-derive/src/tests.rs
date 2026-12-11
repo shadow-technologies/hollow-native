@@ -224,7 +224,7 @@ fn the_struct_expansion_has_every_item() {
     let out = expand(quote! {
         pub(crate) struct Movie {
             #[hollow(key)]
-            id: i64,
+            pub id: i64,
             #[hollow(key, inline)]
             title: String,
             #[hollow(element(type_name = "TagSet", hash_key = ""))]
@@ -249,7 +249,19 @@ fn the_struct_expansion_has_every_item() {
         "const__HOLLOW_FIELD_2:__model::FieldOptions=__model::FieldOptions::new().with_element(&__HOLLOW_FIELD_2_ELEMENT);",
         "impl__model::FieldforMovie{",
         "impl__model::PrimaryKeyforMovie{typeKey<'k>=(<i64as__model::KeyField>::Key<'k>,<Stringas__model::KeyField>::Key<'k>,);}",
-        "#[inline(always)]pub(crate)fnid(self)->::core::option::Option<<i64as__model::Field<__model::Standard>>::Value<'a>>",
+        // Each getter has its field's visibility: `id` is public, `title`
+        // private to the module.
+        "#[inline(always)]pubfnid(self)->::core::option::Option<<i64as__model::Field<__model::Standard>>::Value<'a>>",
+        "#[inline(always)]fntitle(self)->",
+        // Getters are called by path, never as methods: a field named
+        // after a trait method (`clone`) would call the trait's.
+        "read_owned(MovieRef::id(value))",
+        ".field(\"title\",&MovieRef::title(*self))",
+        // No method of a prelude trait is called as a method: the
+        // expansion compiles under `#![no_implicit_prelude]`.
+        "::core::iter::Iterator::map(view.all(),",
+        // `deprecated` fields and structs do not warn from the expansion.
+        "#[allow(deprecated)]const_:()={",
         "cache:::core::default::Default::default(),",
         "pub(crate)fnread_owned(self)",
         "pub(crate)fnordinal(self)",
@@ -334,7 +346,12 @@ fn the_enum_expansion_maps_names_both_ways() {
     for part in [
         "cx.one_field(\"_name\",::hollow_native::schema::FieldType::String)",
         "Genre::Drama=>\"DRAMA\",Genre::Comedy=>\"Comedy\",",
-        "ifname==\"DRAMA\"{return::core::option::Option::Some(Genre::Drama);}",
+        // `name` takes `&self`: the enum need not be `Copy`.
+        "fnname(&self)->&'staticstr{matchself{",
+        "constNAMES:&'static[&'staticstr]=&[\"DRAMA\",\"Comedy\"];",
+        "0usize=>::core::option::Option::Some(Genre::Drama),1usize=>::core::option::Option::Some(Genre::Comedy),",
+        // Each record's variant is looked up when the type is bound.
+        "cx.enumeration::<Genre>()",
         "impl__model::KeyFieldforGenre{typeKey<'k>=&'kstr;}",
     ] {
         assert!(out.contains(part), "missing {part}\nin {out}");
@@ -843,4 +860,64 @@ fn self_reference_is_refused() {
             parent: Option<Box<Node>>,
         }
     ));
+}
+
+/// A typed key is a tuple of the key fields' key forms, implemented up to
+/// twelve: a thirteenth `key` field is refused, pointing to `primary_key`
+/// (it failed with E0277 inside the expansion).
+#[test]
+fn more_than_twelve_key_fields_are_refused() {
+    let fields = |n: usize| {
+        let fields = (0..n).map(|i| {
+            let ident = syn::Ident::new(&format!("f{i}"), proc_macro2::Span::call_site());
+            quote!(#[hollow(key)] #ident: i32,)
+        });
+        quote!(struct K { #(#fields)* })
+    };
+    let out = expand(fields(12));
+    assert!(out.contains("impl__model::PrimaryKeyforK"), "{out}");
+    assert_refused(
+        fields(13),
+        &["at most 12 `key` fields", "#[hollow(primary_key = \"a, b, ...\")]"],
+    );
+}
+
+/// The expansion borrows the fields, which a packed struct cannot lend
+/// (E0793 inside the expansion): refused with the derive's own message.
+#[test]
+fn packed_structs_are_refused() {
+    for input in [
+        quote!(#[repr(packed)] struct P { a: i32 }),
+        quote!(#[repr(C, packed(2))] struct P { a: i32 }),
+    ] {
+        assert_refused(input, &["`#[repr(packed)]`", "remove `packed`"]);
+    }
+    expand(quote!(#[repr(C)] struct P { a: i32 }));
+    expand(quote!(#[repr(align(8))] struct P { a: i32 }));
+}
+
+/// Names reach the generated documentation as code spans no name can end:
+/// a type name with a code fence and an HTML tag, a field name with a
+/// backtick and a line break, render as text.
+#[test]
+fn names_in_generated_documentation_render_as_text() {
+    let out = expand(quote! {
+        #[hollow(name = "X```\n<img src=x onerror=alert(1)>")]
+        struct S {
+            #[hollow(key, name = "a`b\nc")]
+            a: i32,
+        }
+    });
+    for part in [
+        // The handle.
+        "Arecordof````X```\\\\n<imgsrc=xonerror=alert(1)>````readinplace",
+        // The getter.
+        "The``a`b\\\\nc``field:",
+        // The typed key.
+        "Thekeyof````X```\\\\n<imgsrc=xonerror=alert(1)>````'s",
+    ] {
+        assert!(out.contains(part), "missing {part}\nin {out}");
+    }
+    assert_eq!(crate::expand::doc_code("Movie"), "`Movie`");
+    assert_eq!(crate::expand::doc_code("x`"), "`` x` ``");
 }

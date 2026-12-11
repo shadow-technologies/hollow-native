@@ -1081,3 +1081,318 @@ fn typed_indexes_find_handles() {
     let studios_model = Model::<mapped::Studio>::new().unwrap();
     assert!(UniqueIndex::primary_key(&studios_model, &read).is_err());
 }
+
+// -------------------------------------------------------------------- //
+// What a derive input may hold
+
+/// Fields named after the methods of the traits a handle implements, or
+/// that are in the prelude: the generated code calls getters by path, so
+/// none of them calls the trait's method (`Debug` on a handle with a field
+/// `clone` recursed until the stack overflowed; one with `fmt` did not
+/// compile).
+mod method_names {
+    use hollow_native::Hollow;
+
+    #[derive(Hollow, Debug, Default, PartialEq)]
+    pub(crate) struct Awkward {
+        #[hollow(key)]
+        pub(crate) clone: i32,
+        pub(crate) clone_from: i32,
+        pub(crate) clone_into: i32,
+        pub(crate) fmt: i32,
+        pub(crate) to_owned: i32,
+        pub(crate) to_string: i32,
+        pub(crate) into: i32,
+        pub(crate) try_into: i32,
+        pub(crate) from: i32,
+        pub(crate) try_from: i32,
+        pub(crate) eq: i32,
+        pub(crate) ne: i32,
+        pub(crate) lt: i32,
+        pub(crate) le: i32,
+        pub(crate) gt: i32,
+        pub(crate) ge: i32,
+        pub(crate) cmp: i32,
+        pub(crate) partial_cmp: i32,
+        pub(crate) max: i32,
+        pub(crate) min: i32,
+        pub(crate) clamp: i32,
+        pub(crate) hash: i32,
+        pub(crate) default: i32,
+        pub(crate) drop: i32,
+        pub(crate) borrow: i32,
+        pub(crate) borrow_mut: i32,
+        pub(crate) as_ref: i32,
+        pub(crate) as_mut: i32,
+        pub(crate) into_iter: i32,
+        pub(crate) next: i32,
+        pub(crate) extend: i32,
+        pub(crate) type_id: i32,
+        pub(crate) view: Option<String>,
+        pub(crate) at: Option<String>,
+    }
+}
+
+#[test]
+fn fields_may_be_named_after_trait_methods() {
+    let test = concat!(module_path!(), "::fields_may_be_named_after_trait_methods");
+    test_util::on_small_stack(test, || {
+        let value = method_names::Awkward {
+            clone: 1,
+            fmt: 2,
+            drop: 3,
+            type_id: 4,
+            view: Some("v".to_owned()),
+            ..Default::default()
+        };
+        let mut state = WriteState::new();
+        state.writer().add(&value).unwrap();
+        let read = snapshot(&mut state);
+        let view = Model::<method_names::Awkward>::new().unwrap().bind(&read);
+        let handle = view.all().next().unwrap();
+        // Method syntax reaches the getters (inherent methods first).
+        assert_eq!(
+            (handle.clone(), handle.fmt(), handle.drop(), handle.type_id()),
+            (Some(1), Some(2), Some(3), Some(4))
+        );
+        assert_eq!(handle.view().map(String::from).as_deref(), Some("v"));
+        let debug = format!("{handle:?}");
+        assert!(debug.starts_with("AwkwardRef { ordinal: 0, clone: Some(1), clone_from: Some(0)"), "{debug}");
+        assert!(debug.contains("type_id: Some(4)"), "{debug}");
+        assert_eq!(handle.read_owned().unwrap(), value);
+    });
+}
+
+/// The expansion calls no method of a prelude trait as a method, so it
+/// compiles in a module without the prelude.
+mod no_prelude {
+    #![no_implicit_prelude]
+
+    #[derive(::hollow_native::Hollow, ::std::fmt::Debug, ::std::cmp::PartialEq)]
+    pub(crate) struct Bare {
+        #[hollow(key)]
+        pub(crate) id: i64,
+        pub(crate) names: ::std::vec::Vec<::std::string::String>,
+        pub(crate) tone: Tone,
+        pub(crate) maybe: ::std::option::Option<::std::boxed::Box<Bare2>>,
+    }
+
+    #[derive(::hollow_native::Hollow, ::std::fmt::Debug, ::std::cmp::PartialEq)]
+    pub(crate) struct Bare2 {
+        #[hollow(inline)]
+        pub(crate) text: ::std::string::String,
+    }
+
+    #[derive(::hollow_native::Hollow, ::std::fmt::Debug, ::std::cmp::PartialEq)]
+    pub(crate) enum Tone {
+        Dark,
+        Light,
+    }
+}
+
+#[test]
+fn the_derive_needs_no_prelude() {
+    let value = no_prelude::Bare {
+        id: 3,
+        names: vec!["a".to_owned(), "b".to_owned()],
+        tone: no_prelude::Tone::Light,
+        maybe: Some(Box::new(no_prelude::Bare2 {
+            text: "t".to_owned(),
+        })),
+    };
+    let mut state = WriteState::new();
+    state.writer().add(&value).unwrap();
+    let read = snapshot(&mut state);
+    let model = Model::<no_prelude::Bare>::new().unwrap();
+    let view = model.bind(&read);
+    assert_eq!(view.all().next().unwrap().read_owned().unwrap(), value);
+    let by_id = PrimaryKeyIndex::new(&model, &read).unwrap();
+    assert_eq!(by_id.find(3).and_then(|b| b.tone()?.get()), Some(no_prelude::Tone::Light));
+}
+
+/// Deprecated fields, variants and types do not warn from the expansion
+/// (the module denies the lint: a warning would not compile).
+mod deprecations {
+    #![deny(deprecated)]
+    #![allow(dead_code)]
+
+    use hollow_native::Hollow;
+
+    #[derive(Hollow)]
+    pub(crate) struct Old {
+        #[deprecated = "use `b`"]
+        pub(crate) a: i32,
+        pub(crate) b: i32,
+        pub(crate) mood: Mood,
+    }
+
+    #[derive(Hollow)]
+    pub(crate) enum Mood {
+        #[deprecated = "use `New`"]
+        Old,
+        New,
+    }
+
+    #[derive(Hollow)]
+    #[deprecated = "use `Old`"]
+    pub(crate) struct Gone {
+        pub(crate) x: i32,
+    }
+}
+
+#[test]
+#[allow(deprecated, reason = "the test reads the deprecated items")]
+fn deprecated_items_map_without_warnings() {
+    let value = deprecations::Old {
+        a: 1,
+        b: 2,
+        mood: deprecations::Mood::Old,
+    };
+    let mut state = WriteState::new();
+    state.writer().add(&value).unwrap();
+    state.writer().add(&deprecations::Gone { x: 5 }).unwrap();
+    let read = snapshot(&mut state);
+    let old = Model::<deprecations::Old>::new().unwrap().bind(&read);
+    let handle = old.all().next().unwrap();
+    assert_eq!((handle.a(), handle.b()), (Some(1), Some(2)));
+    assert!(matches!(handle.mood().and_then(|m| m.get()), Some(deprecations::Mood::Old)));
+    let gone = Model::<deprecations::Gone>::new().unwrap().bind(&read);
+    assert_eq!(gone.all().next().and_then(|g| g.x()), Some(5));
+}
+
+/// An enum need not be `Copy` (nor `Clone`) to derive: `HollowEnum::name`
+/// takes `&self`.
+mod plain_enum {
+    use hollow_native::Hollow;
+
+    #[derive(Hollow, Debug, PartialEq)]
+    pub(crate) enum Plain {
+        #[hollow(name = "FIRST")]
+        First,
+        Second,
+    }
+
+    #[derive(Hollow, Debug, PartialEq)]
+    pub(crate) struct Holder {
+        #[hollow(key)]
+        pub(crate) plain: Plain,
+        pub(crate) others: Vec<Plain>,
+    }
+}
+
+#[test]
+fn an_enum_need_not_be_copy() {
+    use plain_enum::{Holder, Plain};
+    let value = Holder {
+        plain: Plain::Second,
+        others: vec![Plain::First, Plain::Second, Plain::First],
+    };
+    let mut state = WriteState::new();
+    state.writer().add(&value).unwrap();
+    let read = snapshot(&mut state);
+    let model = Model::<Holder>::new().unwrap();
+    let view = model.bind(&read);
+    let handle = view.all().next().unwrap();
+    assert_eq!(handle.plain().and_then(|p| p.get()), Some(Plain::Second));
+    let others: Vec<Plain> = handle
+        .others()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e.get())
+        .collect();
+    assert_eq!(others, [Plain::First, Plain::Second, Plain::First]);
+    assert_eq!(handle.read_owned().unwrap(), value);
+    // The key of an enum field is its `_name`.
+    let index = PrimaryKeyIndex::new(&model, &read).unwrap();
+    assert!(index.find("Second").is_some());
+    assert!(index.find("FIRST").is_none());
+}
+
+/// A typed key of seven, and of twelve, `key` fields: the key is a tuple,
+/// implemented up to twelve (it stopped at six, and seven `key` fields did
+/// not compile).
+mod wide_keys {
+    use hollow_native::Hollow;
+
+    #[derive(Hollow, Debug, Default)]
+    pub(crate) struct Seven {
+        #[hollow(key)]
+        pub(crate) a: i32,
+        #[hollow(key)]
+        pub(crate) b: i64,
+        #[hollow(key, inline)]
+        pub(crate) c: String,
+        #[hollow(key)]
+        pub(crate) d: bool,
+        #[hollow(key)]
+        pub(crate) e: i32,
+        #[hollow(key)]
+        pub(crate) f: i32,
+        #[hollow(key)]
+        pub(crate) g: i32,
+        pub(crate) value: i32,
+    }
+
+    #[derive(Hollow, Debug, Default)]
+    pub(crate) struct Twelve {
+        #[hollow(key)]
+        pub(crate) k0: i32,
+        #[hollow(key)]
+        pub(crate) k1: i32,
+        #[hollow(key)]
+        pub(crate) k2: i32,
+        #[hollow(key)]
+        pub(crate) k3: i32,
+        #[hollow(key)]
+        pub(crate) k4: i32,
+        #[hollow(key)]
+        pub(crate) k5: i32,
+        #[hollow(key)]
+        pub(crate) k6: i32,
+        #[hollow(key)]
+        pub(crate) k7: i32,
+        #[hollow(key)]
+        pub(crate) k8: i32,
+        #[hollow(key)]
+        pub(crate) k9: i32,
+        #[hollow(key)]
+        pub(crate) k10: i32,
+        #[hollow(key)]
+        pub(crate) k11: i64,
+        pub(crate) value: i32,
+    }
+}
+
+#[test]
+fn typed_keys_have_up_to_twelve_fields() {
+    use wide_keys::{Seven, Twelve};
+    let mut state = WriteState::new();
+    for i in 0..5 {
+        let seven = Seven {
+            a: i,
+            c: format!("c{i}"),
+            g: 7,
+            value: 100 + i,
+            ..Default::default()
+        };
+        let twelve = Twelve {
+            k3: i,
+            k11: i64::from(i) * 2,
+            value: 200 + i,
+            ..Default::default()
+        };
+        let mut writer = state.writer();
+        writer.add(&seven).unwrap();
+        writer.add(&twelve).unwrap();
+    }
+    let read = snapshot(&mut state);
+    let sevens = PrimaryKeyIndex::new(&Model::<Seven>::new().unwrap(), &read).unwrap();
+    let found = sevens.find((3, 0i64, "c3", false, 0, 0, 7)).unwrap();
+    assert_eq!(found.value(), Some(103));
+    assert!(sevens.find((3, 0i64, "c3", false, 0, 0, 8)).is_none());
+    let twelves = PrimaryKeyIndex::new(&Model::<Twelve>::new().unwrap(), &read).unwrap();
+    let found = twelves
+        .find((0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 8i64))
+        .unwrap();
+    assert_eq!(found.value(), Some(204));
+}

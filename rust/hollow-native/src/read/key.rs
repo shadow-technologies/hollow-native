@@ -76,7 +76,7 @@ pub enum KeyValue<'a> {
 /// - [`KeyValue`], one field of any type;
 /// - `[KeyValue]`, a key of as many fields as the slice is long, for keys
 ///   built at run time;
-/// - tuples of up to six keys, whose fields are their members' fields in
+/// - tuples of up to twelve keys, whose fields are their members' fields in
 ///   order: `(i64, &str)` is a compound key of a `long` and a `string`;
 /// - references to any of these.
 ///
@@ -197,6 +197,12 @@ tuple_key!(A B C);
 tuple_key!(A B C D);
 tuple_key!(A B C D E);
 tuple_key!(A B C D E F);
+tuple_key!(A B C D E F G);
+tuple_key!(A B C D E F G H);
+tuple_key!(A B C D E F G H I);
+tuple_key!(A B C D E F G H I J);
+tuple_key!(A B C D E F G H I J K);
+tuple_key!(A B C D E F G H I J K L);
 
 /// A key value converted to the type of the field it is compared with, as
 /// the table on [`KeyValue`] converts it.
