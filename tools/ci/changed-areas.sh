@@ -11,9 +11,14 @@
 #             performance comparison and the public fake-data chain run.
 #   rust      the Rust workspace (rust/), the parity suite (parity/ and its
 #             orchestrator go/parity/), the Java reference or the license
-#             files changed: the Rust jobs and the Rust parity run run. A
-#             change under rust/ alone does not run the Go jobs, and one
-#             under go/ outside go/parity/ does not run the Rust jobs.
+#             files changed: the Rust jobs and the Rust parity run run.
+#
+#             What belongs to one implementation only sets its own area: a
+#             change under rust/, or to parity/known-gaps/rust*.txt, does
+#             not run the Go jobs; a change under go/ outside the shared
+#             orchestrator (which includes the Go driver, go/parity/godriver/
+#             and go/cmd/hollow-parity/), or to parity/known-gaps/go*.txt,
+#             does not run the Rust jobs.
 #   docs      documentation changed (any Markdown file, docs/, mkdocs.yml,
 #             overrides/): the site is built and the documentation tests run.
 #   fixtures  the Java fixture tools or the Java reference changed: the
@@ -34,9 +39,17 @@
 # parity/README.md): they set docs only.
 #
 # Usage: tools/ci/changed-areas.sh BASE [HEAD]
-# BASE and HEAD are git revisions; HEAD defaults to HEAD.
+#        tools/ci/changed-areas.sh --files < list-of-paths
+# BASE and HEAD are git revisions; HEAD defaults to HEAD. With --files the
+# changed files are read from standard input, one path per line, instead of
+# from git: tools/ci/changed-areas-test.sh checks the rules that way.
 set -euo pipefail
 
+from_stdin=false
+if [[ "${1:-}" == --files ]]; then
+  from_stdin=true
+  shift
+fi
 base="${1:-}"
 head="${2:-HEAD}"
 
@@ -46,7 +59,16 @@ docs=false
 fixtures=false
 workflows=false
 
-if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+# changed prints the changed files, each followed by a NUL.
+changed() {
+  if $from_stdin; then
+    tr '\n' '\0'
+  else
+    git diff --name-only -z "$base" "$head"
+  fi
+}
+
+if ! $from_stdin && { [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; }; then
   code=true rust=true docs=true fixtures=true workflows=true
 else
   while IFS= read -r -d '' file; do
@@ -56,6 +78,10 @@ else
         ;;
       .github/workflows/* | tools/release/*)
         workflows=true
+        ;;
+      # GitHub's own templates: no job checks them, although they are
+      # Markdown.
+      .github/pull_request_template.md | .github/ISSUE_TEMPLATE/*)
         ;;
       # Before the directories below: go/README.md, go/CHANGELOG.md and
       # rust/CHANGELOG.md are documentation, checked by the documentation
@@ -72,9 +98,18 @@ else
       tools/java-fixtures/*)
         code=true fixtures=true
         ;;
-      # The parity suite is shared: its orchestrator lives in the Go module,
-      # but it runs the Rust driver too. The license files are copied into
-      # both the Go module and the Rust crates.
+      # What the parity suite holds for one implementation only: its list
+      # of acknowledged gaps, and the Go driver (the Rust driver is under
+      # rust/). Before the shared parity directories below.
+      parity/known-gaps/go*.txt | go/parity/godriver/* | go/cmd/hollow-parity/*)
+        code=true
+        ;;
+      parity/known-gaps/rust*.txt)
+        rust=true
+        ;;
+      # The rest of the parity suite is shared: its orchestrator lives in
+      # the Go module, but it runs the Rust driver too. The license files
+      # are copied into both the Go module and the Rust crates.
       parity/* | go/parity/* | LICENSE | NOTICE)
         code=true rust=true
         ;;
@@ -85,7 +120,7 @@ else
         rust=true
         ;;
     esac
-  done < <(git diff --name-only -z "$base" "$head")
+  done < <(changed)
 fi
 
 echo "code=$code"

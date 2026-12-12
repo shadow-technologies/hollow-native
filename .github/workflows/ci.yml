@@ -414,6 +414,9 @@ jobs:
           tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
       - run: '"$RUNNER_TEMP/actionlint" -color'
       - run: shellcheck --version && shellcheck --severity=warning tools/release/*.sh tools/ci/*.sh
+      # The table of which change runs which jobs (a change to the rules
+      # runs every job, this one included).
+      - run: tools/ci/changed-areas-test.sh
 
   # One result for the whole workflow, whatever ran: a job skipped because
   # its area did not change counts as passed.
