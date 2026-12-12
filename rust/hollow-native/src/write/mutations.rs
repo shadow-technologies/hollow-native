@@ -211,6 +211,22 @@ impl Mutations {
         let top_entry = &flat.entries()[flat.top()];
         let type_name = top_entry.info.name().to_owned();
         let enc = self.encoder(&type_name)?;
+        if let Some(path) = enc.reference_path() {
+            // The record's reference is a position in the flat record, the
+            // previous state's an ordinal: the keys could never be
+            // compared (Java throws "Cannot extract POJO primary key from a
+            // REFERENCE mapped field type").
+            return Err(Error::KeyMismatch {
+                type_name,
+                reason: format!(
+                    "primary key path {} ends at a reference, which cannot key a record to \
+                     add or delete: key the type by fields of the referenced type \
+                     ({}.<field>), or delete by the referenced ordinal with delete_key",
+                    path.name,
+                    path.name.trim_end_matches('!')
+                ),
+            });
+        }
         let mut key = Vec::new();
         if let Some(path) = enc.encode(&mut key, flat.top() as Ordinal, &|t, o| {
             flat.record_of(t, o)
@@ -237,10 +253,12 @@ impl Mutations {
     /// # Errors
     ///
     /// [`Error::NoPrimaryKey`], the errors of [`Writer::add`] encoding the
-    /// value, and [`Error::Value`] for a record whose key field is null
-    /// (it could not be found again). [`Error::UnknownType`] when `T` was
-    /// not registered with the write state before these mutations were
-    /// created ([`WriteState::register`](super::WriteState::register), or
+    /// value, [`Error::Value`] for a record whose key field is null (it
+    /// could not be found again), and [`Error::KeyMismatch`] for a primary
+    /// key path that ends at a reference (a trailing `!`): a record cannot
+    /// be keyed by one, as in Java; [`delete_key`](Mutations::delete_key)
+    /// can. [`Error::UnknownType`] when `T` was not registered with the
+    /// write state before these mutations were created ([`WriteState::register`](super::WriteState::register), or
     /// the producer's `initialize_data_model_for`): a mutation changes the
     /// previous state and cannot add a type to the data model.
     pub fn add_or_modify<T: HollowType>(&self, value: &T) -> Result<(), Error> {
@@ -274,6 +292,9 @@ impl Mutations {
     /// [`Key`], converted to the key fields' types as
     /// [`KeyValue`](crate::read::KeyValue) documents: `6i64`,
     /// `("The Matrix", 1999)`, or a slice of `KeyValue`s built at run time.
+    ///
+    /// A key path that ends at a reference takes the referenced record's
+    /// ordinal in the previous state ([`KeyValue::Ref`], or an integer).
     ///
     /// # Errors
     ///
@@ -447,6 +468,16 @@ impl KeyEncoder {
         Ok(KeyEncoder {
             type_name: type_name.to_owned(),
             paths,
+        })
+    }
+
+    /// The first key path that ends at a reference (a trailing `!`: a path
+    /// that would end at one otherwise does not bind), if any.
+    fn reference_path(&self) -> Option<&KeyPath> {
+        self.paths.iter().find(|p| {
+            p.steps
+                .last()
+                .is_some_and(|s| s.kinds.get(s.field) == Some(&Kind::Reference))
         })
     }
 

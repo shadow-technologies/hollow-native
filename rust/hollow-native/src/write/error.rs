@@ -133,7 +133,9 @@ pub enum Error {
     /// A key given to [`Mutations::delete_key`](super::Mutations::delete_key)
     /// does not fit the type's primary key: the wrong number of values, or a
     /// value that does not convert to its field's type (see
-    /// [`KeyValue`](crate::read::KeyValue)).
+    /// [`KeyValue`](crate::read::KeyValue)); or a record given to another
+    /// mutation is of a type whose primary key ends at a reference, which
+    /// cannot key a record.
     KeyMismatch {
         /// The type's name.
         type_name: String,

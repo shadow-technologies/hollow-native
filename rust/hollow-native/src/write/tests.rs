@@ -10,7 +10,7 @@ use std::thread;
 
 use super::*;
 use crate::blob::BlobHeader;
-use crate::read::{FieldValue, ReadState, TypeState as ReadType};
+use crate::read::{FieldValue, KeyValue, ReadState, TypeState as ReadType};
 use crate::schema;
 use crate::test_util::Rng;
 
@@ -1003,6 +1003,100 @@ fn a_hash_key_that_expands_forever_fails_the_write() {
             changes.delete_key("A", 1i32),
             Err(Error::KeyMismatch { .. } | Error::NoPrimaryKey { .. })
         ));
+    }
+}
+
+/// A primary key that ends at a reference (a trailing `!`) cannot key a
+/// record to add or delete: the record's reference is a position in the
+/// mutation, the previous state's an ordinal, so keys matched the wrong
+/// records or none (`add_or_modify` added duplicates, `delete` removed
+/// nothing or the wrong record). Java throws
+/// ("Cannot extract POJO primary key from a REFERENCE mapped field type").
+/// A key given as values to `delete_key` names the referenced ordinal, as
+/// the previous state stores it, and does match.
+#[test]
+fn mutations_refuse_a_record_keyed_by_a_reference() {
+    use crate::schema::{Field, FieldType, ObjectSchema};
+    let state = WriteState::new();
+    let m_fields = vec![
+        Field::new("n", FieldType::Reference("N".into())),
+        Field::new("s", FieldType::String),
+    ];
+    state
+        .add_type(ObjectSchema::new("M", m_fields, &["n!"]).unwrap().into())
+        .unwrap();
+    state
+        .add_type(
+            ObjectSchema::new("N", vec![Field::new("v", FieldType::Int)], &[])
+                .unwrap()
+                .into(),
+        )
+        .unwrap();
+    let mut state = state;
+    let (m, n) = (
+        state.object_type("M").unwrap(),
+        state.object_type("N").unwrap(),
+    );
+    {
+        let mut w = state.writer();
+        for (v, s) in [(1, "a"), (2, "b")] {
+            let r = w.object(&n).set_int(0, v).add().unwrap();
+            w.object(&m).set_ref(0, r).set_str(1, s).add().unwrap();
+        }
+    }
+    let prior = snapshot(&mut state);
+    state.prepare_for_next_cycle();
+    let changes = state.mutations();
+    let replace = changes.add_or_modify_with(|w| {
+        let r = w.object(&n).set_int(0, 1).add()?;
+        w.object(&m).set_ref(0, r).set_str(1, "a2").add()
+    });
+    let absent = changes.add_if_absent_with(|w| {
+        let r = w.object(&n).set_int(0, 2).add()?;
+        w.object(&m).set_ref(0, r).set_str(1, "b2").add()
+    });
+    match (replace, absent) {
+        (Err(e1), Err(e2)) => {
+            for e in [e1, e2] {
+                assert!(
+                    matches!(&e, Error::KeyMismatch { reason, .. } if reason.contains("ends at a reference")),
+                    "{e}"
+                );
+            }
+        }
+        results => {
+            // Before the fix: both changes keyed by the position 0 of N in
+            // their mutation, which the previous state reads as the ordinal
+            // of N(1): "a" was replaced by "a2", and "b2" was found absent
+            // as "a", while "b" was never matched.
+            state.apply_mutations(changes, Some(&prior)).unwrap();
+            let after = snapshot(&mut state);
+            let records = &logical(&after)["M"];
+            panic!("{results:?} were accepted, and the state holds {records:?}");
+        }
+    }
+    // By value, the key is the referenced ordinal: N(1) is at 0.
+    let changes = state.mutations();
+    changes.delete_key("M", &[KeyValue::Ref(0)][..]).unwrap();
+    state.apply_mutations(changes, Some(&prior)).unwrap();
+    let after = snapshot(&mut state);
+    assert_eq!(logical(&after)["M"], ["((2),\"b\")"]);
+
+    // Without `!`, a path that would end at a reference (to an object type
+    // of two fields, or to a collection) does not expand: the key is
+    // refused, for keys given as values too. `!` is the only way to end at
+    // a reference.
+    for model in [
+        "M @PrimaryKey(n) { N n; } N { int v; int w; }",
+        "M @PrimaryKey(n) { L n; } L List<N>; N { int v; }",
+    ] {
+        let state = state_with(model);
+        let changes = state.mutations();
+        let e = changes.delete_key("M", 0i32).unwrap_err();
+        assert!(
+            matches!(&e, Error::KeyMismatch { reason, .. } if reason.contains("cannot be expanded")),
+            "{model}: {e}"
+        );
     }
 }
 
