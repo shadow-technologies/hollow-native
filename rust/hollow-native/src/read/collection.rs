@@ -438,9 +438,11 @@ impl SetState {
     /// (Java's `getKeyDeriver().getFieldTypes()`).
     ///
     /// `None` when the type declares no hash key, or when the key cannot be
-    /// bound to this state because a type on a key path is not in it
-    /// (filtered out, or absent from the data model); Java then has no key
-    /// deriver either, and [`SetRecord::find`] finds nothing.
+    /// bound to this state: a type on a key path is not in it (filtered
+    /// out, or absent from the data model), where Java has no key deriver
+    /// either, or a path does not resolve in it (a filter left out a field
+    /// it reads), where Java's reader throws. [`SetRecord::find`] then
+    /// finds nothing, and [`SetRecord::contains`] scans the set.
     pub fn hash_key_types(&self) -> Option<&[FieldType]> {
         self.binding.key().map(|key| key.types())
     }

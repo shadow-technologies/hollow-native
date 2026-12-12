@@ -590,6 +590,61 @@ fn the_checksum_leaves_out_what_java_refuses_to_compare() {
     }
 }
 
+/// A set whose hash key reads a field a filter left out loads, its key
+/// unbound: `hash_key_types` is `None`, `find` finds nothing, and
+/// `contains` scans. Java's reader throws there: the key's path is not
+/// found (`FieldPaths` NOT_FOUND), and `HollowSetTypeReadState.
+/// buildKeyDeriver` tolerates only NOT_BINDABLE (a type left out), as
+/// `HollowMapTypeReadState`'s does.
+#[test]
+fn a_hash_key_on_a_filtered_out_field_is_left_unbound() {
+    let write = crate::write::WriteState::new();
+    let text =
+        "A @PrimaryKey(id) { int id; int x; } S Set<A> @HashKey(id); M Map<A,A> @HashKey(id);";
+    for schema in crate::schema::parse_all(text).unwrap() {
+        write.add_type(schema).unwrap();
+    }
+    let a_type = write.object_type("A").unwrap();
+    let (s_type, m_type) = (write.set_type("S").unwrap(), write.map_type("M").unwrap());
+    let mut w = write.writer();
+    let a: Vec<_> = (0..4)
+        .map(|v| {
+            w.object(&a_type)
+                .set_int(0, v)
+                .set_int(1, -v)
+                .add()
+                .unwrap()
+        })
+        .collect();
+    w.add_set(&s_type, &a[1..]).unwrap();
+    w.add_map(&m_type, &[(a[2], a[0])]).unwrap();
+    drop(w);
+    let mut write = write;
+    let mut blob = Vec::new();
+    write.write_snapshot(&mut blob).unwrap();
+
+    let full = ReadState::read_snapshot(&blob[..]).unwrap();
+    let sets = full.set_type("S").unwrap();
+    assert_eq!(sets.hash_key_types(), Some(&[FieldType::Int][..]));
+    assert_eq!(sets.record(0).unwrap().find(2), Some(a[2]));
+
+    let filter = TypeFilter::new().exclude("A").include_field("A", "x");
+    let state = ReadOptions::new()
+        .filter(filter)
+        .read_snapshot(&blob[..])
+        .unwrap();
+    let (sets, maps) = (state.set_type("S").unwrap(), state.map_type("M").unwrap());
+    assert_eq!(sets.hash_key_types(), None);
+    assert_eq!(maps.hash_key_types(), None);
+    let set = sets.record(0).unwrap();
+    assert_eq!(set.find(2), None);
+    assert!(set.contains(a[2]) && !set.contains(a[0]));
+    let map = maps.record(0).unwrap();
+    assert_eq!(map.find(2), None);
+    assert_eq!(map.get(a[2]), Some(a[0]));
+    read_everything(&state);
+}
+
 /// An empty state has no types, and its tag is Java's initial one.
 #[test]
 fn the_empty_state() {

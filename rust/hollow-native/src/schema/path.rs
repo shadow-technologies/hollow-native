@@ -193,7 +193,10 @@ fn expand_into<'s>(
 /// what expanding into each type gives: checking every key of a data model
 /// is then linear in its size, however long its chains of single-field
 /// keys (a hostile blob's schemas may chain every type to the next). What
-/// [`resolve`] accepts, it accepts, with the same reasons.
+/// [`resolve`] accepts, it accepts, with the same reasons, but for an empty
+/// path (or `!` alone), which it refuses: [`resolve`] expands it from the
+/// type itself, as Java does, but a data model declared or generated in
+/// Rust names its key fields.
 pub(crate) struct KeyChecker<'s, L> {
     lookup: L,
     /// The outcome of expanding into each type met so far.
