@@ -88,6 +88,9 @@ pub(super) struct TypeState {
     /// Set from a restore under a schema with fields the read state lacks
     /// until the next cycle (see [`super::restore`]).
     pub(super) restored: Option<Box<Restored>>,
+    /// Set by a restore until the next cycle: a reset hands the free
+    /// ordinals out largest first again, as Java's does (it restores again).
+    pub(super) fresh_restore: bool,
 }
 
 impl TypeState {
@@ -106,6 +109,7 @@ impl TypeState {
             reset_num_shards: AtomicU32::new(shards),
             rev_num_shards: 0,
             restored: None,
+            fresh_restore: false,
         }
     }
 
@@ -175,6 +179,7 @@ impl TypeState {
         self.previous = std::mem::take(&mut self.current_set);
         self.map.thaw(&frozen, &self.previous);
         self.restored = None;
+        self.fresh_restore = false;
         self.current = Populated::default();
         *self.reset_num_shards.get_mut() = *self.num_shards.get_mut();
         self.plan = None;
@@ -189,6 +194,9 @@ impl TypeState {
         self.map.thaw(&frozen, &self.previous);
         if let Some(restored) = &mut self.restored {
             restored.reset(&self.map, &frozen);
+        }
+        if self.fresh_restore {
+            self.map.free_largest_first();
         }
         self.current = Populated::default();
         *self.num_shards.get_mut() = *self.reset_num_shards.get_mut();

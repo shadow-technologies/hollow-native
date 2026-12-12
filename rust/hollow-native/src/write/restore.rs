@@ -6,7 +6,9 @@
 //! under the same ordinal as a record of the previous cycle, so that the
 //! next cycle's delta starts from the read state. A record identical to one
 //! put before is stored but not indexed; holes stay holes, and new records
-//! fill them first.
+//! fill them first: largest first in the first cycle after the restore, as
+//! Java's `FreeOrdinalTracker` hands them out then (refilled in ascending
+//! order and not sorted), smallest first afterwards.
 //!
 //! An object type whose registered schema differs from the read state's is
 //! restored field by field, by name: a field the read state lacks, or holds
@@ -203,6 +205,8 @@ pub(super) fn restore_type(ts: &mut TypeState, read: &read::TypeState) {
         _ => {}
     }
     ts.map.finish_puts();
+    ts.map.free_largest_first();
+    ts.fresh_restore = true;
 }
 
 fn put(ts: &mut TypeState, ordinal: u32, rec: &[u8]) {

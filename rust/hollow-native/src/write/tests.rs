@@ -670,19 +670,24 @@ fn a_reshard_alone_is_a_change() {
 }
 
 /// Restoring keeps every record at its ordinal, holes included; new records
-/// fill the holes smallest first.
+/// fill the holes first: in the first cycle after the restore largest first
+/// (a reset included), as Java's `FreeOrdinalTracker` hands them out after a
+/// restore (refilled in ascending order, not sorted), smallest first in
+/// later cycles.
 #[test]
 fn restore_from_a_state_with_holes() {
     let (mut state, t) = int_model();
     add_ints(&state, &t, &[0, 1, 2, 3, 4, 5]);
     let _ = cycle(&mut state);
     add_ints(&state, &t, &[1, 4]);
-    let (read, _, _) = cycle(&mut state); // ordinals 1 and 4; holes at 0, 2, 3, 5
+    let (read, _, _) = cycle(&mut state); // ordinals 1 and 4; holes at 0, 2, 3
 
     let mut restored = WriteState::restored_from(&read).unwrap();
     let t = restored.object_type("T").unwrap();
     assert_eq!(add_ints(&restored, &t, &[4, 1]), [4, 1]);
-    assert_eq!(add_ints(&restored, &t, &[100, 101]), [0, 2]);
+    assert_eq!(add_ints(&restored, &t, &[100, 101]), [3, 2]);
+    restored.reset_to_last_prepare_for_next_cycle();
+    assert_eq!(add_ints(&restored, &t, &[4, 1, 100, 101]), [4, 1, 3, 2]);
     let header = {
         let mut delta = Vec::new();
         let _ = snapshot(&mut restored);
@@ -695,6 +700,11 @@ fn restore_from_a_state_with_holes() {
         restored.restore_from(&read),
         Err(Error::PriorState { .. })
     ));
+    // Later cycles fill holes smallest first.
+    restored.prepare_for_next_cycle();
+    add_ints(&restored, &t, &[4]);
+    let _ = cycle(&mut restored); // ordinal 4; holes at 0 to 3
+    assert_eq!(add_ints(&restored, &t, &[4, 7, 8]), [4, 0, 1]);
 }
 
 /// A shard count the write state already holds, pinned or chosen when the

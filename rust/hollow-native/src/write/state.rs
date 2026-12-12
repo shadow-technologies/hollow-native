@@ -801,7 +801,10 @@ impl WriteState {
     /// Seeds a state that holds no records with `state` as its previous
     /// state (Java's `restoreFrom`), so that the next cycle writes a delta
     /// from it: every record keeps its ordinal, holes included, and new
-    /// records fill the holes first.
+    /// records fill the holes first (largest first in that cycle, as in
+    /// Java). After a restore under a schema with fields `state` lacks, a
+    /// record added in that cycle takes the ordinal of the restored record
+    /// it equals in the other fields, if no add took it yet, as in Java.
     ///
     /// Only registered types are restored; types `state` has and this one
     /// does not are ignored. An object type whose registered schema differs

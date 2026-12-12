@@ -42,7 +42,8 @@
 //! Ordinals come from an atomic counter or, while there are free ordinals
 //! (holes left by records removed in an earlier cycle), from a free list
 //! under its own lock, smallest first as Java's `FreeOrdinalTracker` hands
-//! them out. An ordinal is taken only under the lock of the stripe that
+//! them out (largest first in the cycle after a restore, as Java's after
+//! its `reservePreviouslyPopulatedOrdinals`). An ordinal is taken only under the lock of the stripe that
 //! will store the record, after the stripe was searched for it, and is
 //! always used: an add never takes an ordinal it may give back, which is
 //! what left holes in Go's map under contention. So after any interleaving
@@ -612,6 +613,13 @@ impl OrdinalMap {
             }
         }
         self.reset_free(&stored);
+    }
+
+    /// Hands the free ordinals out largest first, until the map is thawed:
+    /// Java's `FreeOrdinalTracker` after a restore, which is refilled in
+    /// ascending order and not sorted.
+    pub(super) fn free_largest_first(&mut self) {
+        get_mut(&mut self.free).reverse();
     }
 
     /// Sets `next` past the highest ordinal of `stored` and the free list to
