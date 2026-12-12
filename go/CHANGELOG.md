@@ -80,6 +80,17 @@ is in
   would, and wrote different (equally valid) blobs. Later cycles still fill
   holes smallest first. Nothing to change in code that uses ordinals only
   as Hollow hands them out.
+- After a restore under a data model that added fields to an object type
+  (a producer redeployed with a grown model), a record that equals a
+  restored one in the fields both schemas have keeps the restored ordinal,
+  as in Java. Before, every such record got a new ordinal in the first
+  cycle: the first delta removed and added the whole type again, together
+  with every record referring to it, and left the old ordinals as holes
+  (in the parity scenario `references-model-grows`, a delta of 2,873 bytes
+  instead of Java's 2,171). Consumers ended up with the same data either
+  way; the delta is now as small as Java's. In that first cycle the adds to
+  such a type are serialized, so they do not scale across goroutines; later
+  cycles, and other types, are unaffected.
 
 ## [0.1.0] - 2026-12-10
 

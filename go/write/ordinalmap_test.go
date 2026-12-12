@@ -554,3 +554,43 @@ func (m *ordinalMap) getOrAssignMarked(b []byte, populated *bitSet) (ordinal int
 	}
 	return ordinal, added
 }
+
+// Removing a bucket keeps every other entry reachable from its home bucket,
+// across clusters of colliding hashes and the wrap at the table's end.
+func TestStripeRemoveKeepsEntriesReachable(t *testing.T) {
+	for seed := range 50 {
+		var s stripeState
+		s.buckets = make([]uint64, 64)
+		live := map[uint64]bool{}
+		// Hashes crowd a few home buckets, some near the end of the table.
+		for i := range 40 {
+			h := uint32((seed*7+i*i)%5*13 + 50)
+			e := uint64(h)<<32 | uint64(i+1)
+			s.insertEntry(e)
+			live[e] = true
+		}
+		for i := 0; i < 40; i += 1 + (seed+i)%3 {
+			mask := len(s.buckets) - 1
+			for b, e := range s.buckets {
+				if e != 0 && int32(uint32(e))-1 == int32(i) {
+					s.remove(b)
+					delete(live, e)
+					break
+				}
+			}
+			for e := range live {
+				for b := int(uint32(e>>32)) & mask; ; b = (b + 1) & mask {
+					if s.buckets[b] == e {
+						break
+					}
+					if s.buckets[b] == 0 {
+						t.Fatalf("seed %d: after removing %d, entry %x is unreachable", seed, i, e)
+					}
+				}
+			}
+			if int(s.count) != len(live) {
+				t.Fatalf("seed %d: count %d, %d entries", seed, s.count, len(live))
+			}
+		}
+	}
+}

@@ -197,7 +197,10 @@ Because it loads the announced state the way a consumer does, the restore
 works when the producer publishes [snapshots between deltas](#snapshots-between-deltas).
 Initialize the data model first (`InitializeDataModelFromStructs` or
 `InitializeDataModel`), so that the producer can carry restored types over to
-a changed data model; the [Walkthrough](walkthrough.md#restoring-at-startup)
+a changed data model. A type whose schema gained fields keeps its ordinals:
+in the first cycle, a record equal to a restored one in the fields both
+schemas have takes the restored record's ordinal, as in Java, so the first
+delta changes only what changed. The [Walkthrough](walkthrough.md#restoring-at-startup)
 shows the complete start-up sequence. A state you already hold, such as a
 consumer's `Engine()`, can be restored with `Producer.RestoreState` instead;
 the consumer's state is not modified by the producer and stays usable. It
