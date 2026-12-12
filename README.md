@@ -56,6 +56,22 @@ if you know Java Hollow.
 it, and the [documentation blueprint](docs/project/blueprint.md) the
 structure a new language section follows.
 
+## Version compatibility
+
+<!-- versions:matrix:begin -->
+<!-- Generated from docs/compatibility/versions.json by go test ./internal/docsite -run TestDocsVersionMatrix -update; edit that file, not this section. -->
+
+| Java Hollow | Go | Rust |
+| --- | --- | --- |
+| 7.17.0 | v0.1.0 | not released yet |
+
+<!-- versions:matrix:end -->
+
+Each cell lists the releases of an implementation that passed the parity
+suite in strict mode against that release of Java Hollow. Other Java Hollow
+releases are untested. [Version compatibility](docs/compatibility/versions.md)
+lists every release and says what the pairing promises.
+
 ## Contributing
 
 Contributions are welcome: [CONTRIBUTING.md](CONTRIBUTING.md) explains how to

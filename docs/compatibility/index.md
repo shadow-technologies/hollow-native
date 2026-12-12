@@ -21,7 +21,9 @@ The reference is Java Hollow 7.17.0, included in this repository as the git
 submodule `third_party/hollow-java` at a pinned commit
 ([Reference baseline](reference-baseline.md)). Every fixture and comparison
 uses that version; upgrading it means regenerating the fixtures and updating
-these pages in the same change.
+these pages in the same change. [Version compatibility](versions.md) shows
+which Java Hollow release each release of an implementation was verified
+against.
 
 ## What the suite runs
 

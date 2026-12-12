@@ -63,6 +63,7 @@ nav:
       - API reference: rust/api-reference.md
   - Compatibility:
       - compatibility/index.md
+      - Version compatibility: compatibility/versions.md
       - Status by area: compatibility/status.md
       - Measured performance: compatibility/performance.md
       - Deliberate differences: compatibility/differences.md
