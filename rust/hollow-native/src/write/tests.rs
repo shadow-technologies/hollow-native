@@ -697,6 +697,61 @@ fn restore_from_a_state_with_holes() {
     ));
 }
 
+/// A shard count the write state already holds, pinned or chosen when the
+/// type was first written, must equal the read state's: a state that chose
+/// one shard for a type empty at its first write, restored from a state of
+/// four, would write its next delta with one shard and no resharding tag.
+/// Java (`HollowWriteStateEngine.restoreFrom`) and Go refuse it, with
+/// resharding allowed or not.
+#[test]
+fn restore_refuses_a_chosen_shard_count_that_differs() {
+    let source = WriteState::new();
+    source
+        .add_type_with_shards(schema::Schema::parse("T { int v; }").unwrap(), 4)
+        .unwrap();
+    let mut source = source;
+    let t = source.object_type("T").unwrap();
+    add_ints(&source, &t, &[1, 2, 3, 4, 5]);
+    let read = snapshot(&mut source);
+    assert_eq!(read.object_type("T").unwrap().shard_count(), 4);
+    for resharding in [false, true] {
+        let mut state = state_with("T { int v; }");
+        state.set_type_resharding(resharding);
+        let _ = cycle(&mut state);
+        assert_eq!(state.shard_count("T"), Some(1), "chosen at the first write");
+        match state.restore_from(&read) {
+            Err(err) => assert!(
+                matches!(
+                    err,
+                    Error::ShardCount {
+                        shards: 4,
+                        registered: Some(1),
+                        ..
+                    }
+                ),
+                "{err}"
+            ),
+            Ok(()) => {
+                let t = state.object_type("T").unwrap();
+                add_ints(&state, &t, &[1, 2, 3, 4, 5, 6]);
+                let _ = snapshot(&mut state);
+                let mut delta = Vec::new();
+                state.write_delta(&mut delta).unwrap();
+                let applied = read.apply_delta(&delta[..]);
+                panic!(
+                    "restored with {:?} shards; the delta applies as {:?}",
+                    state.shard_count("T"),
+                    applied.map(|s| s.object_type("T").unwrap().shard_count())
+                );
+            }
+        }
+    }
+    // A count not chosen yet is taken from the read state.
+    let mut state = state_with("T { int v; }");
+    state.restore_from(&read).unwrap();
+    assert_eq!(state.shard_count("T"), Some(4));
+}
+
 /// Restoring under another data model copies fields by name; fields the
 /// read state lacks or holds with another type are null. Floats and doubles
 /// are copied as bits; a duplicate record is restored under its ordinal.

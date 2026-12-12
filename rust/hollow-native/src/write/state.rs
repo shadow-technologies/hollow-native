@@ -805,8 +805,10 @@ impl WriteState {
     ///
     /// Only registered types are restored; types `state` has and this one
     /// does not are ignored. An object type whose registered schema differs
-    /// from `state`'s is restored field by field, by name. A pinned shard
-    /// count must equal `state`'s. `state` must hold the whole data set:
+    /// from `state`'s is restored field by field, by name. A shard count
+    /// the state already holds (pinned, or chosen when the type was first
+    /// written) must equal `state`'s, resharding allowed or not, as in
+    /// Java; a type without one takes `state`'s. `state` must hold the whole data set:
     /// one read with a [`TypeFilter`](crate::read::TypeFilter) that left out
     /// a type or a field of its snapshot is refused, since the next delta
     /// would corrupt every consumer that holds what it lacks.
@@ -818,7 +820,8 @@ impl WriteState {
     /// or when `state` holds a record at an ordinal above 2^29 - 1 in a
     /// registered type (a state produced with Java's partitioned ordinal
     /// map, which this one cannot continue); [`Error::ShardCount`] for a
-    /// pinned count that differs from `state`'s. Nothing is restored then.
+    /// shard count held that differs from `state`'s. Nothing is restored
+    /// then.
     pub fn restore_from(&mut self, state: &ReadState) -> Result<(), Error> {
         let inner = &mut self.inner;
         if inner.closed {
@@ -865,7 +868,9 @@ impl WriteState {
                 });
             }
             let (shards, read) = (ts.shards(), t.shard_count());
-            if ts.is_pinned() && read != 0 && shards != read {
+            // A count already held, pinned or chosen when the type was
+            // first written, is kept: Java and Go refuse another.
+            if shards != 0 && read != 0 && shards != read {
                 return Err(Error::ShardCount {
                     type_name: t.name().to_owned(),
                     shards: read,
