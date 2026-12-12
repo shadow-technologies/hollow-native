@@ -19,7 +19,9 @@ is in
     (`RunTimeout`), which `ExecDriver` implements. `Suite` now kills an
     external driver's command, with every process it started (its process
     group, on Unix), when `CommandTimeout` expires. Before, it reported the
-    hang and left the process running.
+    hang and left the process running. A driver in a group of its own no
+    longer receives the terminal's Ctrl-C, so a run that is interrupted or
+    terminated kills the external drivers it is running before it ends.
   - A baseline implementation in the performance comparison:
     `PerfOptions.BaselineName` and `BaselineCommand` run a second driver
     on every workload, alternating with the reference and the

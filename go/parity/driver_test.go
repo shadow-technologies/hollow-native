@@ -7,6 +7,7 @@ package parity
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -135,5 +136,59 @@ func TestSuiteReportsHangOfOtherDrivers(t *testing.T) {
 	s := &Suite{CommandTimeout: 100 * time.Millisecond}
 	if err := s.run(d, "produce"); err == nil || !strings.Contains(err.Error(), "hang") {
 		t.Fatalf("run = %v, want a hang", err)
+	}
+}
+
+// TestInterruptKillsRunningDriver checks that interrupting the process that
+// runs the suite kills an external driver it is running: the driver is in a
+// process group of its own (so that a hang can be killed with everything it
+// started), which also means the terminal's Ctrl-C does not reach it.
+//
+// The test runs itself as a helper process that starts a driver which never
+// ends, interrupts the helper, and requires the driver and its child gone.
+func TestInterruptKillsRunningDriver(t *testing.T) {
+	if script := os.Getenv("HOLLOW_PARITY_INTERRUPT_HELPER"); script != "" {
+		// The helper: run the driver, which hangs, until interrupted.
+		_ = ExecDriver{ImplName: "fake", Command: []string{script}}.Run("dump")
+		return
+	}
+	script, pids := fakeDriver(t, hangingBody)
+	helper := exec.Command(os.Args[0], "-test.run=^TestInterruptKillsRunningDriver$")
+	helper.Env = append(os.Environ(), "HOLLOW_PARITY_INTERRUPT_HELPER="+script)
+	if err := helper.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = helper.Process.Kill() }()
+	// Wait for the driver to have started its child.
+	dir := filepath.Dir(script)
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "child.pid")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the helper did not start the fake driver")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	driver := pids()
+	if err := helper.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	err := helper.Wait()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		t.Fatalf("the interrupted helper ended with %v, want it to die of the interrupt", err)
+	}
+	if status, ok := exit.Sys().(syscall.WaitStatus); !ok || !status.Signaled() || status.Signal() != syscall.SIGINT {
+		t.Errorf("the helper ended with %v, want it killed by the interrupt it received", err)
+	}
+	for _, pid := range driver {
+		for wait := time.Now().Add(10 * time.Second); !gone(pid); {
+			if time.Now().After(wait) {
+				t.Fatalf("driver process %d is still running after the suite's process was interrupted", pid)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
 	}
 }

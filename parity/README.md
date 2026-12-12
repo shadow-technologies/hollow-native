@@ -76,7 +76,9 @@ performance comparison and the fake-data test, which compare an
 implementation with Java. The suite bounds each driver command
 (two minutes): an external driver still running then is killed, with every
 process it started (on Unix, its process group), and the check reports the
-hang.
+hang. Interrupting the run (Ctrl-C) or terminating it kills the external
+driver it is running in the same way, before the run ends: a driver in a
+group of its own would not receive the interrupt.
 
 Reports are written to `parity/build/report/`: `<impl>.md` / `<impl>.json`
 (the functional matrix with an example difference per check, `go.md` for

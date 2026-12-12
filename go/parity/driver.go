@@ -9,6 +9,7 @@ package parity
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -88,12 +89,22 @@ func (d ExecDriver) RunTimeout(timeout time.Duration, args ...string) error {
 	// A grandchild that survives the kill and still holds the output pipe
 	// open must not keep Wait from returning.
 	cmd.WaitDelay = killWaitDelay
-	out, err := cmd.CombinedOutput()
+	// The driver's output, standard output and error together.
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Start()
+	if err == nil {
+		// In a process group of its own the driver does not receive the
+		// terminal's Ctrl-C: an interrupted run kills it instead.
+		untrack := trackProcessGroup(cmd.Process.Pid)
+		err = cmd.Wait()
+		untrack()
+	}
 	if err != nil && ctx.Err() == context.DeadlineExceeded {
-		return fmt.Errorf("%s %s: no result after %s (hang); killed\n%s", d.ImplName, args[0], timeout, head(string(out), 40))
+		return fmt.Errorf("%s %s: no result after %s (hang); killed\n%s", d.ImplName, args[0], timeout, head(out.String(), 40))
 	}
 	if err != nil {
-		return fmt.Errorf("%s %s: %w\n%s", d.ImplName, args[0], err, head(string(out), 40))
+		return fmt.Errorf("%s %s: %w\n%s", d.ImplName, args[0], err, head(out.String(), 40))
 	}
 	return nil
 }
