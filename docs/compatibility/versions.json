@@ -1,0 +1,24 @@
+{
+  "implementations": [
+    {
+      "name": "go",
+      "label": "Go",
+      "changelog": "go/CHANGELOG.md",
+      "tagPrefix": "go/v"
+    },
+    {
+      "name": "rust",
+      "label": "Rust",
+      "changelog": "rust/CHANGELOG.md",
+      "tagPrefix": "rust/v"
+    }
+  ],
+  "releases": [
+    {
+      "implementation": "go",
+      "version": "0.1.0",
+      "date": "2026-12-10",
+      "java": "7.17.0"
+    }
+  ]
+}
