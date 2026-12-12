@@ -223,6 +223,21 @@ pub(crate) enum Converted<'a> {
     Null,
 }
 
+/// `v` as an `int`, or `None` when it is out of an `int`'s range.
+///
+/// Never inlined, on purpose. Inlined into a lookup whose key is a string
+/// literal, the range check (`v + 2^31 < 2^32`) is hoisted above the test of
+/// which value the key holds and computed on the literal's address, and
+/// LLVM folds the 2^31 into the reference to the literal: a relocation that
+/// cannot be resolved, so the program fails to link ("relocation
+/// R_X86_64_PC32 out of range", seen with rustc 1.100.1 at `opt-level = 1`
+/// with incremental compilation off). A call is never hoisted, and only a
+/// `long` given for an `int` or a reference pays for it.
+#[inline(never)]
+pub(crate) fn narrow(v: i64) -> Option<i32> {
+    i32::try_from(v).ok()
+}
+
 impl<'a> KeyValue<'a> {
     /// The value converted for a field of `kind`, or `None` when it does
     /// not convert.
@@ -232,7 +247,7 @@ impl<'a> KeyValue<'a> {
         Some(match (kind, self) {
             (_, V::Null) => Converted::Null,
             (FieldKind::Int, V::Int(v)) => Converted::Int(v),
-            (FieldKind::Int, V::Long(v)) => Converted::Int(i32::try_from(v).ok()?),
+            (FieldKind::Int, V::Long(v)) => Converted::Int(narrow(v)?),
             (FieldKind::Long, V::Long(v)) => Converted::Long(v),
             (FieldKind::Long, V::Int(v)) => Converted::Long(i64::from(v)),
             (FieldKind::Float, V::Float(v)) => Converted::Float(v),
@@ -244,7 +259,7 @@ impl<'a> KeyValue<'a> {
             (FieldKind::Bytes, V::Bytes(b)) => Converted::Bytes(b),
             (FieldKind::Reference, V::Ref(o)) => Converted::Ref(i32::try_from(o).ok()?),
             (FieldKind::Reference, V::Int(v)) => Converted::Ref(v),
-            (FieldKind::Reference, V::Long(v)) => Converted::Ref(i32::try_from(v).ok()?),
+            (FieldKind::Reference, V::Long(v)) => Converted::Ref(narrow(v)?),
             _ => return None,
         })
     }

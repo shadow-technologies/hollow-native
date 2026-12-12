@@ -15,7 +15,7 @@ use super::types::TypeInfo;
 use super::{Error, Ordinal, Writer};
 use crate::encoding::varint::NULL;
 use crate::model::HollowType;
-use crate::read::{Key, KeyValue};
+use crate::read::{Key, KeyValue, narrow};
 use crate::schema::Schema;
 use crate::schema::path::PathError;
 
@@ -582,7 +582,7 @@ fn encode_value(out: &mut Vec<u8>, kind: Kind, value: KeyValue<'_>) -> Result<()
         (Kind::Int, KeyValue::Long(v)) => {
             push_int(
                 out,
-                i32::try_from(v).map_err(|_| format!("{v} is out of int's range"))?,
+                narrow(v).ok_or_else(|| format!("{v} is out of int's range"))?,
             );
         }
         (Kind::Long, KeyValue::Long(v)) => push_long(out, v),
