@@ -5,6 +5,7 @@ package write
 import (
 	"cmp"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -14,6 +15,13 @@ import (
 	"github.com/shadow-technologies/hollow-native/go/read"
 	"github.com/shadow-technologies/hollow-native/go/schema"
 )
+
+// ErrFilteredState is returned when an engine is restored from a read state
+// that was read with a type filter. Such a state lacks records the
+// published state holds, so the delta of the next cycle would add the
+// records of a left-out type again at ordinals consumers already use, and
+// leave their old records in place.
+var ErrFilteredState = errors.New("restore needs the whole published state: the read state was read with a type filter")
 
 // RestoreFromRead returns an engine holding the state of a read engine as
 // its previous state, with every type the read state has, so that the next
@@ -47,9 +55,15 @@ func RestoreFromRead(state read.Engine) (*Engine, error) {
 // does not have are ignored. A registered object type whose schema differs
 // from the read state's is restored field by field, by name. A type with a
 // fixed shard count must match the read state's.
+//
+// The read state must be the whole published state: one read with a type
+// filter ([read.Engine.Filtered]) is refused with [ErrFilteredState].
 func (e *Engine) RestoreFrom(state read.Engine) error {
 	if e.isWriting() {
 		return fmt.Errorf("restore requires an engine that has not written a blob")
+	}
+	if state.Filtered() {
+		return ErrFilteredState
 	}
 	for _, t := range state.Types {
 		ts := e.typeState(t.Schema.Name)

@@ -200,7 +200,9 @@ Initialize the data model first (`InitializeDataModelFromStructs` or
 a changed data model; the [Walkthrough](walkthrough.md#restoring-at-startup)
 shows the complete start-up sequence. A state you already hold, such as a
 consumer's `Engine()`, can be restored with `Producer.RestoreState` instead;
-the consumer's state is not modified by the producer and stays usable.
+the consumer's state is not modified by the producer and stays usable. It
+must be the whole published state: the state of a consumer that reads with a
+type filter is refused.
 
 !!! differs "Differs from Java"
     Java's `restore` falls back to the nearest version below the requested

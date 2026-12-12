@@ -49,11 +49,15 @@ func readSnapshot(r io.Reader, filter Filter) (Engine, error) {
 			if err := discardType(in, s, numShards, false); err != nil {
 				return Engine{}, fmt.Errorf("skip type %s: %w", s.Name, err)
 			}
+			engine.filtered = true
 			continue
 		}
 		ts, err := readTypeSnapshot(in, s, numShards, filter)
 		if err != nil {
 			return Engine{}, fmt.Errorf("read type %s: %w", s.Name, err)
+		}
+		if len(ts.Schema.Fields) != len(s.Fields) {
+			engine.filtered = true
 		}
 		engine.Types = append(engine.Types, ts)
 	}
