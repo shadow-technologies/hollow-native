@@ -794,10 +794,15 @@ fn the_removal_closure_follows_the_prior_state_when_the_model_changed() {
 
 /// A consumer's state read with a filter lacks the records, or the field
 /// values, it filtered out: a producer restored from it would publish, in
-/// its next cycle, a delta that adds records on top of live ones for every
+/// its next cycle, a delta that adds records over live ones for every
 /// unfiltered consumer (the integrity check, which compares the types both
-/// states hold, would pass). The restore is refused; a restore through the
-/// blob store reads unfiltered.
+/// states hold, would pass). Before the fix, the scenario below (Actor
+/// filtered out, then a cycle that drops movie 2 and adds movie 3) published
+/// a delta that an unfiltered Rust consumer refused as corrupt ("a record
+/// the delta keeps is beyond its type's max ordinal"); a Java consumer keeps
+/// the old records and adds the new ones. The restore is now refused; a
+/// state read with a filter that left nothing out, and the blob store's,
+/// restore.
 #[test]
 fn restore_refuses_a_filtered_state() {
     let store = InMemoryPublisher::new();
@@ -824,44 +829,44 @@ fn restore_refuses_a_filtered_state() {
         q.initialize_data_model(&schemas()).unwrap();
         q.restore_from_state(2, state).map(|()| q)
     };
-
-    // A type left out: before the fix, the next cycle added every actor
-    // again from ordinal 0, over the live ones.
     let without_actors = filtered(TypeFilter::new().exclude("Actor"));
-    match restored(&without_actors) {
-        Err(err) => assert!(matches!(err, Error::FilteredState), "{err}"),
-        Ok(mut q) => {
-            // Movie 2 and its actor go: the write state never knew the
-            // actor's ordinal, so the delta leaves it in the consumer.
-            run(&mut q, &[(3, "c", 12, "z"), (1, "a", 10, "x")]).unwrap();
-            let consumer = Consumer::builder(store.clone()).build();
-            consumer.refresh_to(2).unwrap();
-            let state = consumer.refresh_to(3).unwrap().state().clone();
-            let blob = store
-                .blobs()
-                .into_iter()
-                .find(|b| b.to_string() == "snapshot-3")
-                .expect("a snapshot of version 3");
-            let snapshot = ReadState::read_snapshot(&store.get(&blob).unwrap()[..]).unwrap();
-            assert_eq!(
-                state.checksum(),
-                snapshot.checksum(),
-                "the delta led the consumer to another state than the snapshot"
-            );
-            panic!("a filtered state was restored");
-        }
-    }
-    // A field left out.
     let without_titles = filtered(
         TypeFilter::new()
             .exclude("Movie")
             .include_field("Movie", "id")
             .include_field("Movie", "lead"),
     );
-    let err = restored(&without_titles).err().expect("refused");
-    assert!(matches!(err, Error::FilteredState), "{err}");
-    // An unfiltered state restores, and so does the blob store's.
+    for state in [&without_actors, &without_titles] {
+        assert!(state.is_filtered());
+        let err = restored(state).err().expect("a filtered state is refused");
+        assert!(matches!(err, Error::FilteredState), "{err}");
+    }
+    // A filter that leaves out nothing the blobs hold, no filter, and the
+    // blob store's state restore.
+    let nothing = filtered(TypeFilter::new().exclude("Absent"));
+    assert!(!nothing.is_filtered());
+    let mut q = restored(&nothing).unwrap();
+    run(&mut q, &[(3, "c", 12, "z"), (1, "a", 10, "x")]).unwrap();
     restored(&filtered(TypeFilter::new())).unwrap();
+    let mut q = Producer::builder(store.clone())
+        .blob_stager(InMemoryBlobStager)
+        .version_minter(|| 4)
+        .build()
+        .unwrap();
+    q.initialize_data_model(&schemas()).unwrap();
+    q.restore(3, &store).unwrap();
+    assert!(!q.read_state().unwrap().is_filtered());
+    // The chain the restored producer continued is whole.
+    let consumer = Consumer::builder(store.clone()).build();
+    consumer.refresh_to(2).unwrap();
+    let state = consumer.refresh_to(3).unwrap().state().clone();
+    assert_eq!(
+        movies(&state),
+        [
+            (1, "a".to_owned(), "x".to_owned()),
+            (3, "c".to_owned(), "z".to_owned())
+        ]
+    );
 }
 
 #[test]

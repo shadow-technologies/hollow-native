@@ -250,7 +250,8 @@ usable. That state must hold the whole data set: one read with a
 [type filter](consume.md#filtering) that left out a type or a
 field is refused with `producer::Error::FilteredState`, since the next delta
 would add records over live ones for every consumer that holds what it
-lacks. `restore` always reads without a filter. A restore that fails leaves
+lacks. `restore` always reads without a filter, and `ReadState::is_filtered`
+tells whether a state was filtered. A restore that fails leaves
 the producer unchanged.
 
 !!! differs "Differs from Java"

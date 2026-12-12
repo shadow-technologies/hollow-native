@@ -156,14 +156,30 @@ impl ReadState {
         }
     }
 
-    /// Whether the snapshot this state descends from was read with a
-    /// filter that left out one of its types, or a field of one of its
-    /// object types: the state then lacks records, or values, of the data
-    /// set, and a producer cannot continue its delta chain from it. A
-    /// filter that leaves out nothing the snapshot holds does not count.
-    /// Types and fields that deltas add later are skipped by every state,
-    /// filtered or not, as in Java.
-    pub(crate) fn is_filtered(&self) -> bool {
+    /// Whether a [`TypeFilter`] left something out: the snapshot this state
+    /// descends from was read with a filter that left out one of its types,
+    /// or a field of one of its object types. The state then lacks records,
+    /// or values, of the data set, and a producer cannot continue its delta
+    /// chain from it ([`WriteState::restore_from`](crate::write::WriteState::restore_from)
+    /// refuses it). A filter that leaves out nothing the snapshot holds
+    /// does not count. The states [`apply_delta`](ReadState::apply_delta)
+    /// returns inherit the mark; types and fields that deltas add later are
+    /// skipped by every state, filtered or not, as in Java.
+    ///
+    /// ```
+    /// use hollow_native::read::{ReadOptions, ReadState, TypeFilter};
+    ///
+    /// # let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/edge-dedup-snapshot-1.blob");
+    /// let snapshot = std::fs::read(path)?;
+    /// assert!(!ReadState::read_snapshot(&snapshot[..])?.is_filtered());
+    /// let movies_only = ReadOptions::new().filter(TypeFilter::new().exclude_all().include("Movie"));
+    /// assert!(movies_only.read_snapshot(&snapshot[..])?.is_filtered());
+    /// // A filter that leaves out nothing the snapshot holds.
+    /// let nothing = ReadOptions::new().filter(TypeFilter::new().exclude("Absent"));
+    /// assert!(!nothing.read_snapshot(&snapshot[..])?.is_filtered());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn is_filtered(&self) -> bool {
         self.inner.filtered
     }
 
