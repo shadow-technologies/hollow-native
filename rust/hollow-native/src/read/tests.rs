@@ -744,6 +744,75 @@ fn records_of_zero_bits_cost_nothing_per_claimed_record() {
     let _ = state.checksum();
 }
 
+/// A snapshot of one set or map type (`schema`) whose shard has one record
+/// of two empty buckets, its elements (set) or keys (map) `key_bits` wide.
+fn one_empty_record_snapshot(schema: &str, key_bits: i32) -> Vec<u8> {
+    hand_written(schema, 1, |out| {
+        out.write_vint(0).unwrap(); // max ordinal
+        out.write_vint(2).unwrap(); // pointer bits
+        out.write_vint(1).unwrap(); // size bits
+        out.write_vint(key_bits).unwrap(); // element (key) bits
+        if schema.contains("Map") {
+            out.write_vint(1).unwrap(); // value bits
+        }
+        out.write_vlong(2).unwrap(); // total buckets
+        out.write_vlong(1).unwrap(); // header words
+        out.write_words(&[0b0_10]).unwrap(); // ends at 2, size 0
+        out.write_vlong(1).unwrap(); // bucket words
+        out.write_words(&[0b1111]).unwrap(); // all ones: empty buckets
+        out.write_i32(1).unwrap();
+        out.write_words(&[0b1]).unwrap();
+    })
+}
+
+/// A set element or map key width of 0 is refused, in a snapshot and in a
+/// delta. Java never writes it (its writers' widths are
+/// `64 - numberOfLeadingZeros(maxOrdinal + 1)`, at least 1, even without
+/// records: `HollowSetTypeWriteState` line 128, `HollowMapTypeWriteState`
+/// line 140), and an empty bucket's all-ones marker of 0 bits cannot be
+/// told apart: the delta path took such a shard for a list's, so when a
+/// delta widened the keys, the empty buckets of a map record became
+/// entries (its values read as keys: `get` found them).
+#[test]
+fn a_set_element_or_map_key_width_of_zero_is_refused() {
+    let refused = |result: Result<ReadState, Error>, what: &str| match result {
+        Err(Error::Decode(err)) => assert!(
+            matches!(
+                err.root(),
+                DecodeError::Corrupt("a set element or map key width of 0")
+            ),
+            "{what}: {err:?}"
+        ),
+        other => panic!("{what}: {other:?}"),
+    };
+    for schema in ["M Map<A,A>;", "S Set<A>;"] {
+        let snapshot = one_empty_record_snapshot(schema, 0);
+        refused(ReadState::read_snapshot(&snapshot[..]), schema);
+
+        let state = ReadState::read_snapshot(&one_empty_record_snapshot(schema, 1)[..]).unwrap();
+        let header = BlobHeader {
+            origin_randomized_tag: 0,
+            destination_randomized_tag: 1,
+            ..BlobHeader::default()
+        };
+        let delta = hand_written_with(header, schema, 1, |out| {
+            out.write_vint(0).unwrap(); // max ordinal
+            out.write_vlong(0).unwrap(); // removes nothing
+            out.write_vlong(0).unwrap(); // adds nothing
+            out.write_vint(2).unwrap(); // pointer bits
+            out.write_vint(1).unwrap(); // size bits
+            out.write_vint(0).unwrap(); // element (key) bits
+            if schema.contains("Map") {
+                out.write_vint(1).unwrap(); // value bits
+            }
+            out.write_vlong(2).unwrap(); // total buckets
+            out.write_vlong(0).unwrap(); // header words
+            out.write_vlong(0).unwrap(); // bucket words
+        });
+        refused(state.apply_delta(&delta[..]), schema);
+    }
+}
+
 /// Ordinal `o` of a type of `n` shards is record `o / n` of shard `o % n`:
 /// a populated ordinal beyond its shard's records is refused, whatever the
 /// type's max ordinal says (Go's `checkShardBounds`).

@@ -438,6 +438,14 @@ pub(super) fn read_coll_widths<R: Read>(
         }
         Schema::Object(_) => unreachable!("objects are read by read_object_shard"),
     };
+    // A set element or map key of 0 bits has no all-ones value to mark an
+    // empty bucket apart from an element, and the delta path tells a list
+    // (key width 0) from a set or map by it. Java's writers never write it:
+    // their widths are `64 - numberOfLeadingZeros(maxOrdinal + 1)`, at least
+    // 1, even for a type without records.
+    if !matches!(schema, Schema::List(_)) && key_bits == 0 {
+        return Err(DecodeError::Corrupt("a set element or map key width of 0"));
+    }
     if ptr_bits + size_bits > 64 {
         return Err(DecodeError::Corrupt("collection header wider than 64 bits"));
     }

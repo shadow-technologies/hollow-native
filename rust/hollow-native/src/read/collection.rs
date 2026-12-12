@@ -39,7 +39,8 @@ pub(crate) struct CollShard {
     /// The width of a unit.
     pub(crate) unit_bits: u32,
     /// The width of the part of a unit that marks an empty bucket when all
-    /// ones: 0 for lists, the whole unit for sets, the key for maps.
+    /// ones: 0 for lists, the whole unit for sets, the key for maps (never
+    /// 0 for sets and maps: the loader refuses it).
     pub(crate) key_bits: u32,
     pub(crate) headers: PackedArray,
     pub(crate) units: PackedArray,

@@ -90,7 +90,9 @@ fn header_bits(shard: &CollShard) -> u64 {
 /// Re-encodes a unit of `src` for `dst`: the key's all-ones empty-bucket
 /// marker becomes all ones of the new key width, and the value moves with
 /// the key's width. A list's unit (key width 0) is an element ordinal,
-/// unchanged.
+/// unchanged: only a list has a key width of 0, since the loader refuses a
+/// set element or map key width of 0 (`read_coll_widths`), and every shard
+/// built here takes its widths from loaded ones.
 fn translate_unit(v: u64, src: &CollShard, dst: &CollShard) -> u64 {
     if src.key_bits == 0 {
         return v;
