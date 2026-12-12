@@ -263,7 +263,12 @@ Its [`producer.IncrementalWriteState`][producer.IncrementalWriteState] has
 primary key, `AddIfAbsent`, `Delete` (by a record's key) and `DeleteKey`.
 Every type changed this way must declare a primary key. Records can be
 structs or [`write.FlatRecord`][write.FlatRecord] values (see
-[Flat records](add-records.md#flat-records)).
+[Flat records](add-records.md#flat-records)). A record cannot be changed by
+a key whose field path ends at a reference (a trailing `!`): its key would
+be the ordinal of the referenced record, which only the previous state
+knows. `AddOrModify`, `AddIfAbsent` and `Delete` refuse such a record with
+an error, as Java does; `DeleteKey` takes the referenced ordinal as a
+`write.Ref`.
 
 !!! differs "Differs from Java"
     Records are added in the order their keys were first changed in the

@@ -54,6 +54,18 @@ is in
   whole state that followed the delta, Java ones in particular, ended up
   with wrong records. Restore from an unfiltered state instead, as
   `Producer.Restore` does.
+- The incremental producer refuses a record whose type's primary key ends
+  at a reference (a key field path with a trailing `!`): `AddOrModify`,
+  `AddIfAbsent` and `Delete` of `producer.IncrementalWriteState`, and
+  `AddOrModify`, `AddIfAbsent` and `DeleteRecord` of `write.Mutations`,
+  return an error. Before, such a record was keyed by a position in the
+  record rather than by the referenced ordinal, so it never matched the
+  record it meant: "add or modify" added a duplicate and kept the old
+  record, "add if absent" always added, and a delete did nothing, or
+  matched an unrelated record. Java refuses such a key too. Key the type by
+  a field of the referenced type instead (`field.subfield`, or the field
+  name without `!` when the referenced type has a single field), or delete
+  with `DeleteKey`, which takes the referenced ordinal as a `write.Ref`.
 
 ## [0.1.0] - 2026-12-10
 

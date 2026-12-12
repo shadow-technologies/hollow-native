@@ -160,6 +160,9 @@ func (s *IncrementalWriteState) Engine() *write.Engine { return s.engine }
 
 // AddOrModify adds a record, replacing the record with the same primary key
 // (and whatever only it referenced).
+//
+// A record whose type's primary key ends at a reference (a trailing "!") is
+// refused, as Java refuses it: see [write.Mutations.AddOrModify].
 func (s *IncrementalWriteState) AddOrModify(record any) error {
 	f, err := s.flat(record)
 	if err != nil {
@@ -189,6 +192,8 @@ func (s *IncrementalWriteState) Delete(record any) error {
 
 // DeleteKey removes the record with the given type and primary key values.
 // Deleting a key the previous state does not have does nothing.
+// A key path that ends at a reference takes the referenced ordinal, as a
+// write.Ref.
 func (s *IncrementalWriteState) DeleteKey(key write.RecordKey) error {
 	if s.closed.Load() {
 		return ErrWriteStateClosed
