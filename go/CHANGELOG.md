@@ -72,6 +72,14 @@ is in
   empty, and turned into a phantom entry once a later delta or a change of
   the shard count widened the field. Java never writes a width of 0, so
   only a corrupt or hand-made blob is affected.
+- In the first cycle after a restore (`Producer.Restore`,
+  `write.Engine.RestoreFrom`, `write.RestoreFromRead`), new records fill the
+  holes of the restored state largest first, as Java does, also after
+  `ResetToLastPrepareForNextCycle`. Before, they filled them smallest first,
+  so a Go producer that restored assigned other ordinals than a Java one
+  would, and wrote different (equally valid) blobs. Later cycles still fill
+  holes smallest first. Nothing to change in code that uses ordinals only
+  as Hollow hands them out.
 
 ## [0.1.0] - 2026-12-10
 

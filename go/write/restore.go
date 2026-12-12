@@ -49,7 +49,9 @@ func RestoreFromRead(state read.Engine) (*Engine, error) {
 // (HollowWriteStateEngine.restoreFrom), so the next cycle produces a delta
 // from it. Every record keeps its ordinal, holes included: a record added
 // again in the next cycle gets the ordinal it had, records not added again
-// are removed by the delta, and new records fill the holes first.
+// are removed by the delta, and new records fill the holes first: largest
+// first in that cycle, as Java hands out the holes of a restored state
+// (after ResetToLastPrepareForNextCycle too), smallest first in later ones.
 //
 // Only registered types are restored; types of the read state the engine
 // does not have are ignored. A registered object type whose schema differs
@@ -152,6 +154,8 @@ func (ts *typeState) restore(t read.TypeState) error {
 		return err
 	}
 	ts.ords.reserve()
+	ts.ords.freeLargestFirst()
+	ts.freshRestore = true
 	return nil
 }
 

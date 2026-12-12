@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/maphash"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -660,6 +661,13 @@ func (m *ordinalMap) reserve() {
 		}
 	}
 	m.nfree.Store(int32(len(m.free)))
+}
+
+// freeLargestFirst reorders the free ordinals so that the largest is taken
+// first, as Java's FreeOrdinalTracker hands out the holes of a restored
+// state (refilled in ascending order and not sorted). Exclusive.
+func (m *ordinalMap) freeLargestFirst() {
+	slices.Reverse(m.free)
 }
 
 // storeBase appends b to the base pages and points ordinal at it.

@@ -29,6 +29,11 @@ type typeState struct {
 	resetNumShards int32
 	pinned         bool
 
+	// freshRestore is set by a restore until the next cycle: the holes of
+	// the restored state are handed out largest first, after a reset too,
+	// as Java's are.
+	freshRestore bool
+
 	ords     *ordinalMap
 	current  bitSet
 	previous bitSet
@@ -93,6 +98,7 @@ func (ts *typeState) prepareForNextCycle() {
 	ts.current.clearAll()
 	ts.current.grow(int32(len(ts.ords.locs))) // adds mark it without growing it
 	ts.resetNumShards = ts.numShards
+	ts.freshRestore = false
 	ts.plan, ts.revPlan = nil, nil
 }
 
@@ -100,6 +106,9 @@ func (ts *typeState) resetToLastPrepareForNextCycle() {
 	ts.numShards = ts.resetNumShards
 	ts.current.clearAll()
 	ts.ords.compact(&ts.previous)
+	if ts.freshRestore {
+		ts.ords.freeLargestFirst()
+	}
 	ts.plan, ts.revPlan = nil, nil
 }
 
