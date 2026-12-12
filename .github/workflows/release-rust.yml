@@ -64,7 +64,10 @@ jobs:
             echo "error: $TAG is not a rust/vX.Y.Z tag; release.yml releases the Go module" >&2
             exit 1
           fi
-          echo "version=$(tools/release/check-tag.sh "$TAG")" >> "$GITHUB_OUTPUT"
+          # Assigned first: a command substitution that fails inside
+          # echo's argument would not fail the step.
+          version="$(tools/release/check-tag.sh "$TAG")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       # The published crates, in the order they are published: a crate
       # before the crates that depend on it.
       - id: crates
@@ -371,7 +374,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal && cargo --version
-      - uses: rust-lang/crates-io-auth-action@v1
+      # Pinned to a commit, not to a tag that can be moved: this is the
+      # step that receives the crates.io token, in the one job that may
+      # request one.
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: auth
       - name: Publish the crates
         env:
@@ -387,7 +393,11 @@ jobs:
                 echo "$crate $VERSION is already on crates.io: skipped"
                 ;;
               404)
-                cargo publish --locked -p "$crate"
+                # --no-verify: verifying builds the package, which would
+                # run build scripts and proc-macros with the token in their
+                # environment. The package job built these same packages
+                # from this commit already.
+                cargo publish --locked --no-verify -p "$crate"
                 ;;
               *)
                 echo "error: crates.io answered $status when asked for $crate $VERSION" >&2

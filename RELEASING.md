@@ -725,7 +725,11 @@ write to the repository. Its jobs:
    `crates-io` environment (after a maintainer's review): publishes the
    crates to crates.io, the derive crate before the library, skipping a
    crate whose version crates.io already has, so that a re-run completes a
-   partial publish.
+   partial publish. The action that exchanges the workflow's identity for
+   the crates.io token is pinned to a commit, and the crates are uploaded
+   without building them again (`--no-verify`): the package job built the
+   same packages, and no build script or proc-macro runs while the token is
+   in the environment.
 9. **github-release**, once the crates are published: creates the GitHub
    release named `Rust vX.Y.Z`, with the changelog section
    (`tools/release/changelog-notes.sh`) as its notes and the parity reports
