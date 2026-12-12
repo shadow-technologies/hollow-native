@@ -7,5 +7,6 @@
 # workload could not run at all and `results-match` that it computed different
 # results than Java. Same ratchet as rust.txt: delete an entry once it holds.
 #
-# The driver is a stub for now and runs no workload; the comparison is not
-# enforced for Rust until it does.
+# No gaps: at 40,000 top-level records (linux/amd64, 4 CPUs, tolerance 10%)
+# every metric is at or below Java's. The comparison with Go that the run
+# also reports (-parity.perf.baseline go) is informational and not enforced.
