@@ -129,7 +129,20 @@ Notes on using them:
   which has no previous count to compare with. The dynamic constructors
   (`NewDynamicRecordCountVarianceValidator`,
   `NewDynamicMinimumRecordCountValidator`) read their threshold from a
-  function at every cycle, so it can come from live configuration.
+  function at every cycle, so it can come from live configuration. At their
+  edges they behave as Java's: a variance allowance that turns negative
+  fails every check, a NaN one passes every check, and a NaN
+  `RecordCountPercentChangeThreshold` fails every check.
+* A failed null primary key check, or a failed incremental duplicate check,
+  lists at most ten keys, in the order Java's `HashMap` iterates them, so
+  the message, and which keys it shows when there are more, is Java's.
+
+!!! differs "Differs from Java"
+    The order of the keys listed differs from Java's where it cannot be
+    reproduced: within a bucket of nine keys or more in a table of 64
+    buckets or more (a tree in Java), and for keys with a `bytes` field,
+    which Java hashes by identity. The keys shown may then differ when more
+    than ten are found.
 * `ObjectModificationValidator` compares records with the same primary key
   that a cycle modified, reading the old version from the previous state and
   the new one from the new state. It takes the generated API's constructor

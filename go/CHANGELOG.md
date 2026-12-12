@@ -91,6 +91,19 @@ is in
   way; the delta is now as small as Java's. In that first cycle the adds to
   such a type are serialized, so they do not scale across goroutines; later
   cycles, and other types, are unaffected.
+- `validation.RecordCountPercentChangeValidator` fails a validation whose
+  threshold is NaN, as Java's does, with no change named in the message.
+  Before, it passed. A NaN threshold is not meant to disable a check: use
+  a nil threshold function, or a negative value, for that.
+- The incremental check of `validation.DuplicateDataDetectionValidator`
+  (`WithIncremental`) lists the keys that duplicate a record of the
+  previous state in the order Java's `HashMap` iterates them, as Java's
+  validator does. Before, they came in the order first seen, so with two or
+  more such keys the message differed from Java's, and with more than ten
+  it could name other keys. The null primary key validator, which already
+  followed that order, now also follows the resize Java makes when nine
+  keys fall in one bucket of a small table. Alerts that match these
+  messages exactly may see the keys in another order.
 
 ## [0.1.0] - 2026-12-10
 
