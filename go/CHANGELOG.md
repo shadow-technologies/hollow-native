@@ -66,6 +66,12 @@ is in
   a field of the referenced type instead (`field.subfield`, or the field
   name without `!` when the referenced type has a single field), or delete
   with `DeleteKey`, which takes the referenced ordinal as a `write.Ref`.
+- Reading a snapshot or a delta refuses a set whose element width, or a
+  map whose key width, is 0 bits, with an error wrapping `read.ErrCorrupt`.
+  Before, such a blob was accepted: every bucket of the set or map read as
+  empty, and turned into a phantom entry once a later delta or a change of
+  the shard count widened the field. Java never writes a width of 0, so
+  only a corrupt or hand-made blob is affected.
 
 ## [0.1.0] - 2026-12-10
 
