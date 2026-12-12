@@ -451,7 +451,9 @@ first cycle; the first cycle then publishes a delta from it.
 a consumer of the blob store and continues the chain from it, and fails if
 the store does not reach that version. A state you already hold, such as a
 consumer's `Engine()`, can be restored with `Producer.RestoreState` instead;
-the consumer's state is not modified by the producer and stays usable.
+the consumer's state is not modified by the producer and stays usable. It
+must be the whole published state: the state of a consumer that reads with a
+type filter is refused.
 
 ```go
 func restore(ctx context.Context, p *producer.Producer, retriever consumer.BlobRetriever, watcher consumer.AnnouncementWatcher) error {

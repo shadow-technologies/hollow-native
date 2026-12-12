@@ -11,6 +11,24 @@ is in
 
 ## [Unreleased]
 
+### Fixed
+
+- A producer or write engine no longer accepts a read state that was read
+  with a type filter when restoring (`Producer.RestoreState`,
+  `Incremental.RestoreState`, `write.Engine.RestoreFrom`,
+  `write.RestoreFromRead`). It returns an error wrapping the new
+  `write.ErrFilteredState`. Before, the restore succeeded, and the next
+  cycle published a delta that added the records of a filtered-out type
+  again from ordinal 0 without removing the old ones: consumers of the
+  whole state that followed the delta, Java ones in particular, ended up
+  with wrong records. Restore from an unfiltered state instead, as
+  `Producer.Restore` does.
+
+### Added
+
+- `read.Engine.Filtered` reports whether an engine was read with a filter
+  that left out a type or a field.
+
 ## [0.1.0] - 2026-12-10
 
 The first release of the Go implementation of Hollow, a native port of

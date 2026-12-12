@@ -514,7 +514,9 @@ func (p *Producer) Restore(ctx context.Context, version int64, retriever consume
 // The state may be a consumer's (consumer.Consumer.Engine): the producer
 // never modifies the type states of an engine it is given (a delta applied
 // by the integrity check builds new ones, as a consumer's does), so the
-// consumer keeps reading, and refreshing, its own state unchanged.
+// consumer keeps reading, and refreshing, its own state unchanged. It must
+// be the whole published state: the state of a consumer that reads with a
+// type filter is refused, with an error wrapping [write.ErrFilteredState].
 //
 // Restoring replaces the write engine (with the same data model, shard
 // counts and header tags), so call WriteEngine again afterwards. Types of
