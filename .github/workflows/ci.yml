@@ -359,6 +359,15 @@ jobs:
         working-directory: go
         env:
           HOLLOW_PARITY_REQUIRE_JAVA: "1"
+      # The driver's own tests against Java (a chain with compaction cycles,
+      # and one populated from four threads, consumed by Java). They need the
+      # JDK and the submodule, which the rust job does not have: there they
+      # skip, and here a missing JDK must fail. --release reuses the build
+      # above.
+      - run: cargo test --release --locked -p hollow-parity --test java
+        working-directory: rust
+        env:
+          HOLLOW_PARITY_REQUIRE_JAVA: "1"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

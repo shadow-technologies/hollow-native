@@ -179,6 +179,13 @@ jobs:
         working-directory: rust
       - run: go test ./parity -run TestParity -parity.impl "rust=$GITHUB_WORKSPACE/rust/target/release/hollow-parity" -parity.strict -parity.random=50 -count=1 -v -timeout 60m | tee "$RUNNER_TEMP/parity.log"
       - run: go test ./parity -run TestParity -parity.impl=java -parity.random=20 -count=1 -v -timeout 60m | tee "$RUNNER_TEMP/self-check.log"
+      # The driver's own tests against Java (a chain with compaction cycles,
+      # and one populated from four threads, consumed by Java): the verify
+      # job has no JDK or submodule, so they skip there; here a missing JDK
+      # fails them (HOLLOW_PARITY_REQUIRE_JAVA). --release reuses the build
+      # above.
+      - run: cargo test --release --locked -p hollow-parity --test java
+        working-directory: rust
       # Checks that do not apply to a scenario are skipped subtests (n/a in
       # the report); the suite itself must have run and passed.
       - name: Neither run was skipped
