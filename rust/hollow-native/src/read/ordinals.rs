@@ -13,8 +13,8 @@ use super::Ordinal;
 /// between two states ([`TypeChanges`](super::TypeChanges)).
 ///
 /// Membership is O(1); [`len`](OrdinalSet::len) is O(1) (the count is kept);
-/// iteration is in ascending order and costs O(highest ordinal / 64 +
-/// members).
+/// iteration is in ascending order and costs O(highest member / 64 +
+/// members), whatever the type's max ordinal.
 ///
 /// Two sets are equal when they hold the same ordinals.
 #[derive(Clone, Debug, Default)]
@@ -150,6 +150,11 @@ impl Iterator for Ordinals<'_> {
 
     #[inline]
     fn next(&mut self) -> Option<Ordinal> {
+        // The last member returned: the words after it are zero, however
+        // many (up to the type's max ordinal).
+        if self.remaining == 0 {
+            return None;
+        }
         while self.word == 0 {
             self.word = *self.words.next()?;
             self.base = self.base.wrapping_add(64);
@@ -223,6 +228,26 @@ mod tests {
         assert_eq!(&*trim(vec![u64::MAX], Some(64)), [u64::MAX]);
         assert!(!OrdinalSet::default().contains(u32::MAX));
         assert_eq!(OrdinalSet::default().last(), None);
+    }
+
+    /// Iteration ends at the last member: the zero words after it, up to
+    /// the type's max ordinal (which a delta of a few bytes can raise to
+    /// 2^29), are not read. It read them all on the call that returned
+    /// `None`.
+    #[test]
+    fn iteration_stops_at_the_last_member() {
+        let mut words = vec![0u64; 1 << 12];
+        words[1] = 0b11;
+        let set = OrdinalSet::from_words(words.into_boxed_slice());
+        let mut it = set.iter();
+        assert_eq!(it.by_ref().collect::<Vec<_>>(), [64, 65]);
+        assert_eq!(it.next(), None);
+        // Words 0 and 1 were read; the 4094 after them were not.
+        assert_eq!(it.words.len(), (1 << 12) - 2);
+        let empty = OrdinalSet::from_words(vec![0u64; 1 << 12].into_boxed_slice());
+        let mut it = empty.iter();
+        assert_eq!(it.next(), None);
+        assert_eq!(it.words.len(), 1 << 12);
     }
 
     #[test]
