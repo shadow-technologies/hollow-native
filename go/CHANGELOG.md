@@ -98,8 +98,8 @@ is in
   cycles, and other types, are unaffected.
 - `validation.RecordCountPercentChangeValidator` fails a validation whose
   threshold is NaN, as Java's does, with no change named in the message.
-  Before, it passed. A NaN threshold is not meant to disable a check: use
-  a nil threshold function, or a negative value, for that.
+  Before, it passed. To leave a change unchecked, leave its threshold
+  function nil.
 - The incremental check of `validation.DuplicateDataDetectionValidator`
   (`WithIncremental`) lists the keys that duplicate a record of the
   previous state in the order Java's `HashMap` iterates them, as Java's
