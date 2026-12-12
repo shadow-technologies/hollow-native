@@ -838,7 +838,7 @@ fn restore_refuses_a_filtered_state() {
     );
     for state in [&without_actors, &without_titles] {
         assert!(state.is_filtered());
-        let err = restored(state).err().expect("a filtered state is refused");
+        let err = restored(state).expect_err("a filtered state is refused");
         assert!(matches!(err, Error::FilteredState), "{err}");
     }
     // A filter that leaves out nothing the blobs hold, no filter, and the
