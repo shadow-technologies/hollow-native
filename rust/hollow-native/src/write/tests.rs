@@ -966,6 +966,62 @@ fn restore_under_a_grown_model_keeps_ordinals() {
     );
 }
 
+/// A reset after records took over restored ordinals puts the restored
+/// records back: the next attempt sees the state as restored. Adds from
+/// many threads at once take every restored ordinal once.
+#[test]
+fn restore_under_a_grown_model_resets_and_runs_concurrently() {
+    let mut old = state_with("T { int id; }");
+    let t = old.object_type("T").unwrap();
+    add_ints(&old, &t, &(0..200).collect::<Vec<_>>());
+    let read = snapshot(&mut old);
+    let mut new = state_with("T { int id; int added; }");
+    new.restore_from(&read).unwrap();
+    let t = new.object_type("T").unwrap();
+    let add = |state: &WriteState, id: i32, added: Option<i32>| {
+        let mut w = state.writer();
+        let mut b = w.object(&t);
+        b.set_int(0, id);
+        if let Some(v) = added {
+            b.set_int(1, v);
+        }
+        b.add().unwrap()
+    };
+    assert_eq!(add(&new, 5, Some(1)), 5);
+    new.reset_to_last_prepare_for_next_cycle();
+    // The restored record is back under its ordinal, and found as such.
+    assert_eq!(add(&new, 5, None), 5);
+    assert_eq!(add(&new, 5, Some(2)), 200, "ordinal 5 is taken");
+    new.reset_to_last_prepare_for_next_cycle();
+    // Every thread adds every id with the new field set: each id keeps its
+    // ordinal, whichever thread got there first.
+    thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                for id in 0..200 {
+                    assert_eq!(add(&new, id, Some(7)), id as u32);
+                }
+            });
+        }
+    });
+    let after = snapshot(&mut new);
+    let t = after.object_type("T").unwrap();
+    assert_eq!(t.populated_ordinals().len(), 200);
+    assert!((0..200).all(|o| t.read_int(o, 0) == Some(o as i32) && t.read_int(o, 1) == Some(7)));
+    let mut delta = Vec::new();
+    new.write_delta(&mut delta).unwrap();
+    let applied = read.apply_delta(&delta[..]).unwrap();
+    assert_eq!(
+        logical(&applied),
+        logical(&read),
+        "nothing changed in the common fields"
+    );
+    // The next cycle holds the records under their ordinals.
+    new.prepare_for_next_cycle();
+    assert_eq!(add(&new, 3, Some(7)), 3);
+    assert_eq!(add(&new, 4, None), 200);
+}
+
 #[test]
 fn header_tags_in_blobs() {
     let (mut state, t) = int_model();

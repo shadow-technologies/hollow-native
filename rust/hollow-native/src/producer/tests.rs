@@ -1208,3 +1208,76 @@ fn a_read_only_staged_file_is_copied() {
     std::fs::set_permissions(dir.join("staged-true"), perms).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A producer restored under a data model whose type gained a field, then
+/// fed the same records with the field set, publishes nothing (no record
+/// changed in the fields the published state has, as in Java); with one
+/// record changed, its delta carries that record alone, passes the
+/// integrity check, and leads a consumer to the snapshot's records.
+#[test]
+fn a_restore_under_a_grown_model_keeps_the_records() {
+    let store = InMemoryPublisher::new();
+    let mut p = producer(&store).build().unwrap();
+    p.initialize_data_model(&schemas()).unwrap();
+    let data = [(1, "a", 10, "x"), (2, "b", 11, "y"), (3, "c", 12, "z")];
+    run(&mut p, &data).unwrap();
+    let grown = "Movie @PrimaryKey(id) { long id; string title; Actor lead; int rating; }
+        Actor @PrimaryKey(id) { long id; string name; }";
+    let mut q = Producer::builder(store.clone())
+        .blob_stager(InMemoryBlobStager)
+        .version_minter(counter())
+        .build()
+        .unwrap();
+    q.initialize_data_model(&schema::parse_all(grown).unwrap())
+        .unwrap();
+    q.restore(1, &store).unwrap();
+    let movie = q.write_state().object_type("Movie").unwrap();
+    let actor = q.write_state().object_type("Actor").unwrap();
+    let cycle = |q: &mut Producer, data: &[(i64, &str, i64, &str)]| {
+        q.run_cycle(|c| {
+            let mut w = c.writer();
+            for &(id, title, aid, name) in data {
+                let lead = w.object(&actor).set_long(0, aid).set_str(1, name).add()?;
+                w.object(&movie)
+                    .set_long(0, id)
+                    .set_str(1, title)
+                    .set_ref(2, lead)
+                    .set_int(3, 5)
+                    .add()?;
+            }
+            Ok::<(), crate::write::Error>(())
+        })
+    };
+    assert_eq!(cycle(&mut q, &data).unwrap(), Some(1), "nothing to publish");
+    let changed = [(1, "a", 10, "x"), (2, "b2", 11, "y"), (3, "c", 12, "z")];
+    // The minter's 1 went to the cycle that published nothing.
+    assert_eq!(cycle(&mut q, &changed).unwrap(), Some(2));
+    let delta = store
+        .blobs()
+        .into_iter()
+        .find(|b| b.to_string() == "delta-1-2")
+        .expect("a delta from the restored version");
+    let consumer = Consumer::builder(store.clone()).build();
+    let before = consumer.refresh_to(1).unwrap().state().clone();
+    let after = before.apply_delta(&store.get(&delta).unwrap()[..]).unwrap();
+    let movies_of = |s: &ReadState| -> Vec<u32> {
+        s.object_type("Movie")
+            .unwrap()
+            .populated_ordinals()
+            .iter()
+            .collect()
+    };
+    // Movie 2 moved to a new ordinal; movies 1 and 3, and every actor, kept
+    // theirs.
+    assert_eq!(movies_of(&before), [0, 1, 2]);
+    assert_eq!(movies_of(&after), [0, 2, 3]);
+    assert_eq!(
+        after
+            .object_type("Actor")
+            .unwrap()
+            .populated_ordinals()
+            .len(),
+        3
+    );
+    assert_eq!(movies(&after)[1], (2, "b2".to_owned(), "y".to_owned()));
+}
