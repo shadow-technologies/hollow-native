@@ -109,11 +109,65 @@ impl FlatBuilder {
                 found: entry.info.schema.kind(),
             });
         }
-        Ok(FlatRecord {
-            entries: self.entries.into_boxed_slice(),
-            data: self.data.into_boxed_slice(),
-            top: top as usize,
-        })
+        Ok(self.reachable_from(top as usize))
+    }
+
+    /// The flat record of the records `top` reaches, itself included, in
+    /// their order, with references renumbered: a record the writer added
+    /// beside the changed one, or after it, belongs to no key, and adding
+    /// it to the state would leave a record nothing removes. References
+    /// point backwards only ([`add`](Self::add) checks it), so one pass
+    /// from `top` down finds them.
+    fn reachable_from(self, top: usize) -> FlatRecord {
+        let mut reached = vec![false; top + 1];
+        reached[top] = true;
+        for i in (0..=top).rev() {
+            if !reached[i] {
+                continue;
+            }
+            let e = &self.entries[i];
+            for_each_reference(
+                &e.info.schema,
+                &e.info.kinds,
+                &self.data[e.start..e.end],
+                |_, o| reached[o as usize] = true,
+            );
+        }
+        if self.entries.len() == top + 1 && reached.iter().all(|&r| r) {
+            return FlatRecord {
+                entries: self.entries.into_boxed_slice(),
+                data: self.data.into_boxed_slice(),
+                top,
+            };
+        }
+        let mut position = vec![0 as Ordinal; top + 1];
+        let mut entries = Vec::with_capacity(top + 1);
+        let mut data = Vec::with_capacity(self.data.len());
+        for (i, e) in self.entries.iter().enumerate().take(top + 1) {
+            if !reached[i] {
+                continue;
+            }
+            position[i] = entries.len() as Ordinal;
+            let start = data.len();
+            remap(
+                &e.info.schema,
+                &e.info.kinds,
+                &self.data[e.start..e.end],
+                &mut data,
+                |_, o| position[o as usize],
+            );
+            entries.push(FlatEntry {
+                info: e.info.clone(),
+                start,
+                end: data.len(),
+            });
+        }
+        let top = entries.len() - 1;
+        FlatRecord {
+            entries: entries.into_boxed_slice(),
+            data: data.into_boxed_slice(),
+            top,
+        }
     }
 }
 

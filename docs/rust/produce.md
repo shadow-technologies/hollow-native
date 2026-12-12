@@ -246,12 +246,20 @@ The data model must be initialized first (`initialize_data_model_for` or
 still produces, and carries a type whose schema changed over field by field.
 A state you already hold, such as a consumer bundle's, can be restored with
 `Producer::restore_from_state` instead; it is shared, not copied, and stays
-usable. A restore that fails leaves the producer unchanged.
+usable. That state must hold the whole data set: one read with a
+[type filter](consume.md#filtering) that left out a type or a
+field is refused with `producer::Error::FilteredState`, since the next delta
+would add records over live ones for every consumer that holds what it
+lacks. `restore` always reads without a filter, and `ReadState::is_filtered`
+tells whether a state was filtered. A restore that fails leaves
+the producer unchanged.
 
 !!! differs "Differs from Java"
     Java's `restore` falls back to the nearest version below the requested
     one when the store does not reach it; `Producer::restore` fails with
-    `producer::Error::RestoreVersion` instead.
+    `producer::Error::RestoreVersion` instead. Java's
+    `HollowWriteStateEngine.restoreFrom` accepts a filtered read state;
+    Rust refuses it.
 
 Restoring from a version older than the announced one
 [truncates the delta chain](../concepts/producers-and-consumers.md#restoring-at-startup):

@@ -15,10 +15,11 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use super::ordinal_map::{Frozen, OrdinalMap};
+use super::ordinal_map::{Frozen, Full, OrdinalMap};
 use super::plan::Plan;
 use super::populated::Populated;
 use super::record::{self, Kind};
+use super::restore::Restored;
 use crate::packed::bitset::BitSet;
 use crate::schema::Schema;
 
@@ -84,6 +85,12 @@ pub(super) struct TypeState {
     /// the next write, as Java's `revNumShards` does, so the cycle after a
     /// reshard counts as changed.
     pub(super) rev_num_shards: u32,
+    /// Set from a restore under a schema with fields the read state lacks
+    /// until the next cycle (see [`super::restore`]).
+    pub(super) restored: Option<Box<Restored>>,
+    /// Set by a restore until the next cycle: a reset hands the free
+    /// ordinals out largest first again, as Java's does (it restores again).
+    pub(super) fresh_restore: bool,
 }
 
 impl TypeState {
@@ -101,6 +108,29 @@ impl TypeState {
             num_shards: AtomicU32::new(shards),
             reset_num_shards: AtomicU32::new(shards),
             rev_num_shards: 0,
+            restored: None,
+            fresh_restore: false,
+        }
+    }
+
+    /// Finds or assigns the ordinal of the serialized record `bytes`, and
+    /// marks it populated in this cycle; returns it and whether the record
+    /// is new to the map.
+    ///
+    /// # Errors
+    ///
+    /// [`Full`] when the record is new and every ordinal is taken.
+    #[inline]
+    pub(super) fn assign(&self, bytes: &[u8]) -> Result<(u32, bool), Full> {
+        match &self.restored {
+            None => self.map.assign(bytes, &self.current),
+            Some(restored) => restored.assign(
+                &self.map,
+                &self.info.kinds,
+                &self.previous,
+                bytes,
+                &self.current,
+            ),
         }
     }
 
@@ -148,6 +178,8 @@ impl TypeState {
         let frozen = self.frozen.take().unwrap_or_default();
         self.previous = std::mem::take(&mut self.current_set);
         self.map.thaw(&frozen, &self.previous);
+        self.restored = None;
+        self.fresh_restore = false;
         self.current = Populated::default();
         *self.reset_num_shards.get_mut() = *self.num_shards.get_mut();
         self.plan = None;
@@ -160,6 +192,12 @@ impl TypeState {
         let frozen = self.frozen.take().unwrap_or_default();
         self.current_set = BitSet::new();
         self.map.thaw(&frozen, &self.previous);
+        if let Some(restored) = &mut self.restored {
+            restored.reset(&self.map, &frozen);
+        }
+        if self.fresh_restore {
+            self.map.free_largest_first();
+        }
         self.current = Populated::default();
         *self.num_shards.get_mut() = *self.reset_num_shards.get_mut();
         self.plan = None;

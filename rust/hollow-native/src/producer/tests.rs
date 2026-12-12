@@ -13,7 +13,7 @@ use super::validation::{self, Outcome, ValidationStatus};
 use super::*;
 use crate::blob::{CompressWriter, Compressor, header_tags};
 use crate::consumer::Consumer;
-use crate::read::{KeyValue, ReadState};
+use crate::read::{KeyValue, ReadOptions, ReadState, TypeFilter};
 use crate::schema::{self, Field, FieldType, ObjectSchema, Schema};
 use crate::test_util::Rng;
 use crate::write::{CompactionConfig, ObjectType, Writer};
@@ -792,6 +792,83 @@ fn the_removal_closure_follows_the_prior_state_when_the_model_changed() {
     assert_eq!(names, ["y"]);
 }
 
+/// A consumer's state read with a filter lacks the records, or the field
+/// values, it filtered out: a producer restored from it would publish, in
+/// its next cycle, a delta that adds records over live ones for every
+/// unfiltered consumer (the integrity check, which compares the types both
+/// states hold, would pass). Before the fix, the scenario below (Actor
+/// filtered out, then a cycle that drops movie 2 and adds movie 3) published
+/// a delta that an unfiltered Rust consumer refused as corrupt ("a record
+/// the delta keeps is beyond its type's max ordinal"); a Java consumer keeps
+/// the old records and adds the new ones. The restore is now refused; a
+/// state read with a filter that left nothing out, and the blob store's,
+/// restore.
+#[test]
+fn restore_refuses_a_filtered_state() {
+    let store = InMemoryPublisher::new();
+    let mut p = producer(&store).build().unwrap();
+    p.initialize_data_model(&schemas()).unwrap();
+    run(&mut p, &[(1, "a", 10, "x"), (2, "b", 11, "y")]).unwrap();
+    run(
+        &mut p,
+        &[(1, "a", 10, "x"), (2, "b", 11, "y"), (3, "c", 12, "z")],
+    )
+    .unwrap();
+    let filtered = |filter: TypeFilter| {
+        let consumer = Consumer::builder(store.clone())
+            .read_options(ReadOptions::new().filter(filter))
+            .build();
+        consumer.refresh_to(2).unwrap().state().clone()
+    };
+    let restored = |state: &ReadState| {
+        let mut q = Producer::builder(store.clone())
+            .blob_stager(InMemoryBlobStager)
+            .version_minter(|| 3)
+            .build()
+            .unwrap();
+        q.initialize_data_model(&schemas()).unwrap();
+        q.restore_from_state(2, state).map(|()| q)
+    };
+    let without_actors = filtered(TypeFilter::new().exclude("Actor"));
+    let without_titles = filtered(
+        TypeFilter::new()
+            .exclude("Movie")
+            .include_field("Movie", "id")
+            .include_field("Movie", "lead"),
+    );
+    for state in [&without_actors, &without_titles] {
+        assert!(state.is_filtered());
+        let err = restored(state).expect_err("a filtered state is refused");
+        assert!(matches!(err, Error::FilteredState), "{err}");
+    }
+    // A filter that leaves out nothing the blobs hold, no filter, and the
+    // blob store's state restore.
+    let nothing = filtered(TypeFilter::new().exclude("Absent"));
+    assert!(!nothing.is_filtered());
+    let mut q = restored(&nothing).unwrap();
+    run(&mut q, &[(3, "c", 12, "z"), (1, "a", 10, "x")]).unwrap();
+    restored(&filtered(TypeFilter::new())).unwrap();
+    let mut q = Producer::builder(store.clone())
+        .blob_stager(InMemoryBlobStager)
+        .version_minter(|| 4)
+        .build()
+        .unwrap();
+    q.initialize_data_model(&schemas()).unwrap();
+    q.restore(3, &store).unwrap();
+    assert!(!q.read_state().unwrap().is_filtered());
+    // The chain the restored producer continued is whole.
+    let consumer = Consumer::builder(store.clone()).build();
+    consumer.refresh_to(2).unwrap();
+    let state = consumer.refresh_to(3).unwrap().state().clone();
+    assert_eq!(
+        movies(&state),
+        [
+            (1, "a".to_owned(), "x".to_owned()),
+            (3, "c".to_owned(), "z".to_owned())
+        ]
+    );
+}
+
 #[test]
 fn compaction_fills_holes_and_consumers_follow() {
     let store = InMemoryPublisher::new();
@@ -1082,4 +1159,191 @@ fn the_schema_hash_orders_names_as_java() {
         crate::schema::schema_hash(state.types().iter().map(|t| t.schema())),
         expected
     );
+}
+
+/// A file blob is published by linking it into place and syncing it through
+/// a handle opened for writing, as Windows needs; a staged file that cannot
+/// be opened for writing (read-only) is copied instead.
+#[test]
+fn a_read_only_staged_file_is_copied() {
+    struct ReadOnly(std::path::PathBuf);
+    impl StagedBlob for ReadOnly {
+        fn blob(&self) -> crate::blob::Blob {
+            crate::blob::Blob::Snapshot { version: 1 }
+        }
+        fn size(&self) -> u64 {
+            5
+        }
+        fn open(&self) -> io::Result<Box<dyn Read + Send + '_>> {
+            Ok(Box::new(std::fs::File::open(&self.0)?))
+        }
+        fn path(&self) -> Option<&std::path::Path> {
+            Some(&self.0)
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("hollow-publish-ro-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for read_only in [false, true] {
+        let staged = dir.join(format!("staged-{read_only}"));
+        std::fs::write(&staged, b"hello").unwrap();
+        let mut perms = std::fs::metadata(&staged).unwrap().permissions();
+        perms.set_readonly(read_only);
+        std::fs::set_permissions(&staged, perms).unwrap();
+        let out = dir.join(format!("published-{read_only}"));
+        let publisher = FilesystemPublisher::new(&out);
+        publisher.publish(&ReadOnly(staged)).unwrap();
+        assert_eq!(std::fs::read(out.join("snapshot-1")).unwrap(), b"hello");
+        let leftovers: Vec<_> = std::fs::read_dir(&out)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(leftovers.len(), 1, "{leftovers:?}");
+    }
+    let mut perms = std::fs::metadata(dir.join("staged-true"))
+        .unwrap()
+        .permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    perms.set_readonly(false);
+    std::fs::set_permissions(dir.join("staged-true"), perms).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A producer restored under a data model whose type gained a field, then
+/// fed the same records with the field set, publishes nothing (no record
+/// changed in the fields the published state has, as in Java); with one
+/// record changed, its delta carries that record alone, passes the
+/// integrity check, and leads a consumer to the snapshot's records.
+#[test]
+fn a_restore_under_a_grown_model_keeps_the_records() {
+    let store = InMemoryPublisher::new();
+    let mut p = producer(&store).build().unwrap();
+    p.initialize_data_model(&schemas()).unwrap();
+    let data = [(1, "a", 10, "x"), (2, "b", 11, "y"), (3, "c", 12, "z")];
+    run(&mut p, &data).unwrap();
+    let grown = "Movie @PrimaryKey(id) { long id; string title; Actor lead; int rating; }
+        Actor @PrimaryKey(id) { long id; string name; }";
+    let mut q = Producer::builder(store.clone())
+        .blob_stager(InMemoryBlobStager)
+        .version_minter(counter())
+        .build()
+        .unwrap();
+    q.initialize_data_model(&schema::parse_all(grown).unwrap())
+        .unwrap();
+    q.restore(1, &store).unwrap();
+    let movie = q.write_state().object_type("Movie").unwrap();
+    let actor = q.write_state().object_type("Actor").unwrap();
+    let cycle = |q: &mut Producer, data: &[(i64, &str, i64, &str)]| {
+        q.run_cycle(|c| {
+            let mut w = c.writer();
+            for &(id, title, aid, name) in data {
+                let lead = w.object(&actor).set_long(0, aid).set_str(1, name).add()?;
+                w.object(&movie)
+                    .set_long(0, id)
+                    .set_str(1, title)
+                    .set_ref(2, lead)
+                    .set_int(3, 5)
+                    .add()?;
+            }
+            Ok::<(), crate::write::Error>(())
+        })
+    };
+    assert_eq!(cycle(&mut q, &data).unwrap(), Some(1), "nothing to publish");
+    let changed = [(1, "a", 10, "x"), (2, "b2", 11, "y"), (3, "c", 12, "z")];
+    // The minter's 1 went to the cycle that published nothing.
+    assert_eq!(cycle(&mut q, &changed).unwrap(), Some(2));
+    let delta = store
+        .blobs()
+        .into_iter()
+        .find(|b| b.to_string() == "delta-1-2")
+        .expect("a delta from the restored version");
+    let consumer = Consumer::builder(store.clone()).build();
+    let before = consumer.refresh_to(1).unwrap().state().clone();
+    let after = before.apply_delta(&store.get(&delta).unwrap()[..]).unwrap();
+    let movies_of = |s: &ReadState| -> Vec<u32> {
+        s.object_type("Movie")
+            .unwrap()
+            .populated_ordinals()
+            .iter()
+            .collect()
+    };
+    // Movie 2 moved to a new ordinal; movies 1 and 3, and every actor, kept
+    // theirs.
+    assert_eq!(movies_of(&before), [0, 1, 2]);
+    assert_eq!(movies_of(&after), [0, 2, 3]);
+    assert_eq!(
+        after
+            .object_type("Actor")
+            .unwrap()
+            .populated_ordinals()
+            .len(),
+        3
+    );
+    assert_eq!(movies(&after)[1], (2, "b2".to_owned(), "y".to_owned()));
+}
+
+/// A record a mutation's writer added that the changed record does not
+/// reach (added beside it, or after it) belongs to no key: it is not added
+/// to the state. Before, it was added, and an incremental producer carried
+/// it over every cycle after, even once the record beside it was deleted.
+/// Duplicate sub-records and empty collections are added as usual.
+#[test]
+fn a_mutation_adds_only_what_its_record_reaches() {
+    let store = InMemoryPublisher::new();
+    let model = "Movie @PrimaryKey(id) { long id; Actor lead; Cast cast; }
+        Actor @PrimaryKey(id) { long id; string name; }
+        Cast List<Actor>;";
+    let mut p = producer(&store).build_incremental().unwrap();
+    p.initialize_data_model(&schema::parse_all(model).unwrap())
+        .unwrap();
+    let movie = p.write_state().object_type("Movie").unwrap();
+    let actor = p.write_state().object_type("Actor").unwrap();
+    let cast = p.write_state().list_type("Cast").unwrap();
+    p.run_cycle(|c| {
+        c.changes().add_or_modify_with(|w| {
+            let stray = w.object(&actor).set_long(0, 99).set_str(1, "stray").add()?;
+            assert_eq!(stray, 0);
+            let lead = w.object(&actor).set_long(0, 1).set_str(1, "lead").add()?;
+            // The same actor again: the same record in the state.
+            let again = w.object(&actor).set_long(0, 1).set_str(1, "lead").add()?;
+            let members = w.add_list(&cast, &[lead, again])?;
+            let m = w
+                .object(&movie)
+                .set_long(0, 7)
+                .set_ref(1, lead)
+                .set_ref(2, members)
+                .add()?;
+            w.object(&actor).set_long(0, 98).set_str(1, "after").add()?;
+            Ok(m)
+        })?;
+        c.changes().add_or_modify_with(|w| {
+            let empty = w.add_list(&cast, &[])?;
+            w.object(&movie).set_long(0, 8).set_ref(2, empty).add()
+        })
+    })
+    .unwrap();
+    let names = |p: &IncrementalProducer| {
+        let state = p.read_state().unwrap();
+        let actors = state.object_type("Actor").unwrap();
+        let mut names: Vec<String> = actors
+            .populated_ordinals()
+            .iter()
+            .map(|o| actors.read_str(o, 1).unwrap().to_string())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&p), ["lead"]);
+    let state = p.read_state().unwrap();
+    let lists = state.list_type("Cast").unwrap();
+    let mut sizes: Vec<usize> = lists
+        .populated_ordinals()
+        .iter()
+        .map(|o| lists.record(o).unwrap().len())
+        .collect();
+    sizes.sort();
+    assert_eq!(sizes, [0, 2]);
+    p.run_cycle(|c| c.changes().delete_key("Movie", 7i64))
+        .unwrap();
+    assert!(names(&p).is_empty());
 }

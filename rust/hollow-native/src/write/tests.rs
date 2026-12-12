@@ -10,7 +10,7 @@ use std::thread;
 
 use super::*;
 use crate::blob::BlobHeader;
-use crate::read::{FieldValue, ReadState, TypeState as ReadType};
+use crate::read::{FieldValue, KeyValue, ReadState, TypeState as ReadType};
 use crate::schema;
 use crate::test_util::Rng;
 
@@ -670,19 +670,24 @@ fn a_reshard_alone_is_a_change() {
 }
 
 /// Restoring keeps every record at its ordinal, holes included; new records
-/// fill the holes smallest first.
+/// fill the holes first: in the first cycle after the restore largest first
+/// (a reset included), as Java's `FreeOrdinalTracker` hands them out after a
+/// restore (refilled in ascending order, not sorted), smallest first in
+/// later cycles.
 #[test]
 fn restore_from_a_state_with_holes() {
     let (mut state, t) = int_model();
     add_ints(&state, &t, &[0, 1, 2, 3, 4, 5]);
     let _ = cycle(&mut state);
     add_ints(&state, &t, &[1, 4]);
-    let (read, _, _) = cycle(&mut state); // ordinals 1 and 4; holes at 0, 2, 3, 5
+    let (read, _, _) = cycle(&mut state); // ordinals 1 and 4; holes at 0, 2, 3
 
     let mut restored = WriteState::restored_from(&read).unwrap();
     let t = restored.object_type("T").unwrap();
     assert_eq!(add_ints(&restored, &t, &[4, 1]), [4, 1]);
-    assert_eq!(add_ints(&restored, &t, &[100, 101]), [0, 2]);
+    assert_eq!(add_ints(&restored, &t, &[100, 101]), [3, 2]);
+    restored.reset_to_last_prepare_for_next_cycle();
+    assert_eq!(add_ints(&restored, &t, &[4, 1, 100, 101]), [4, 1, 3, 2]);
     let header = {
         let mut delta = Vec::new();
         let _ = snapshot(&mut restored);
@@ -695,6 +700,66 @@ fn restore_from_a_state_with_holes() {
         restored.restore_from(&read),
         Err(Error::PriorState { .. })
     ));
+    // Later cycles fill holes smallest first.
+    restored.prepare_for_next_cycle();
+    add_ints(&restored, &t, &[4]);
+    let _ = cycle(&mut restored); // ordinal 4; holes at 0 to 3
+    assert_eq!(add_ints(&restored, &t, &[4, 7, 8]), [4, 0, 1]);
+}
+
+/// A shard count the write state already holds, pinned or chosen when the
+/// type was first written, must equal the read state's: a state that chose
+/// one shard for a type empty at its first write, restored from a state of
+/// four, would write its next delta with one shard and no resharding tag.
+/// Java (`HollowWriteStateEngine.restoreFrom`) and Go refuse it, with
+/// resharding allowed or not.
+#[test]
+fn restore_refuses_a_chosen_shard_count_that_differs() {
+    let source = WriteState::new();
+    source
+        .add_type_with_shards(schema::Schema::parse("T { int v; }").unwrap(), 4)
+        .unwrap();
+    let mut source = source;
+    let t = source.object_type("T").unwrap();
+    add_ints(&source, &t, &[1, 2, 3, 4, 5]);
+    let read = snapshot(&mut source);
+    assert_eq!(read.object_type("T").unwrap().shard_count(), 4);
+    for resharding in [false, true] {
+        let mut state = state_with("T { int v; }");
+        state.set_type_resharding(resharding);
+        let _ = cycle(&mut state);
+        assert_eq!(state.shard_count("T"), Some(1), "chosen at the first write");
+        match state.restore_from(&read) {
+            Err(err) => assert!(
+                matches!(
+                    err,
+                    Error::ShardCount {
+                        shards: 4,
+                        registered: Some(1),
+                        ..
+                    }
+                ),
+                "{err}"
+            ),
+            Ok(()) => {
+                let t = state.object_type("T").unwrap();
+                add_ints(&state, &t, &[1, 2, 3, 4, 5, 6]);
+                let _ = snapshot(&mut state);
+                let mut delta = Vec::new();
+                state.write_delta(&mut delta).unwrap();
+                let applied = read.apply_delta(&delta[..]);
+                panic!(
+                    "restored with {:?} shards; the delta applies as {:?}",
+                    state.shard_count("T"),
+                    applied.map(|s| s.object_type("T").unwrap().shard_count())
+                );
+            }
+        }
+    }
+    // A count not chosen yet is taken from the read state.
+    let mut state = state_with("T { int v; }");
+    state.restore_from(&read).unwrap();
+    assert_eq!(state.shard_count("T"), Some(4));
 }
 
 /// Restoring under another data model copies fields by name; fields the
@@ -743,6 +808,228 @@ fn restore_into_another_data_model() {
         o.is_null(0, 3) && o.is_null(0, 4),
         "fields of another type, or new, are null"
     );
+}
+
+/// A state read with a filter that left out a type or a field cannot be
+/// restored from: the type's records, or the field's values, would be
+/// missing from the previous state, and the next delta would add records on
+/// top of live ones (or rewrite every record) for unfiltered consumers. A
+/// filter that leaves out nothing the blob holds is no obstacle.
+#[test]
+fn restore_refuses_a_filtered_state() {
+    use crate::read::{ReadOptions, TypeFilter};
+    let model = "M { int a; string s; N n; } N { int b; }";
+    let mut old = state_with(model);
+    let (m, n) = (old.object_type("M").unwrap(), old.object_type("N").unwrap());
+    {
+        let mut w = old.writer();
+        let r = w.object(&n).set_int(0, 7).add().unwrap();
+        w.object(&m)
+            .set_int(0, 1)
+            .set_str(1, "x")
+            .set_ref(2, r)
+            .add()
+            .unwrap();
+    }
+    let blob = snapshot_bytes(&mut old);
+    let read = |filter: TypeFilter| {
+        ReadOptions::new()
+            .filter(filter)
+            .read_snapshot(&blob[..])
+            .unwrap()
+    };
+    for (what, filter) in [
+        ("a type", TypeFilter::new().exclude("N")),
+        (
+            "a field",
+            TypeFilter::new()
+                .exclude("M")
+                .include_field("M", "a")
+                .include_field("M", "n"),
+        ),
+    ] {
+        let filtered = read(filter);
+        let err = WriteState::restored_from(&filtered).unwrap_err();
+        assert!(matches!(err, Error::FilteredState), "{what}: {err}");
+        let mut fresh = state_with(model);
+        let err = fresh.restore_from(&filtered).unwrap_err();
+        assert!(matches!(err, Error::FilteredState), "{what}: {err}");
+        assert!(err.to_string().contains("filter"), "{err}");
+        // Nothing was restored.
+        assert_eq!(
+            snapshot(&mut fresh)
+                .object_type("M")
+                .unwrap()
+                .populated_ordinals()
+                .len(),
+            0
+        );
+    }
+    // Leaving out what the blob does not hold filters nothing.
+    let unfiltered = read(
+        TypeFilter::new()
+            .exclude("Absent")
+            .exclude_field("M", "absent"),
+    );
+    WriteState::restored_from(&unfiltered).unwrap();
+    // A state derived by a delta is as filtered as its snapshot.
+    old.prepare_for_next_cycle();
+    {
+        let mut w = old.writer();
+        w.object(&m).set_int(0, 2).add().unwrap();
+    }
+    let _ = snapshot(&mut old);
+    let mut delta = Vec::new();
+    old.write_delta(&mut delta).unwrap();
+    let next = read(TypeFilter::new().exclude("N"))
+        .apply_delta(&delta[..])
+        .unwrap();
+    assert!(matches!(
+        WriteState::restored_from(&next),
+        Err(Error::FilteredState)
+    ));
+    WriteState::restored_from(&unfiltered.apply_delta(&delta[..]).unwrap()).unwrap();
+}
+
+/// After a restore under a data model whose object type gained a field, a
+/// record added again with the new field set keeps the ordinal of the
+/// restored record it equals in the fields both schemas have (Java's
+/// `HollowTypeWriteState.reuseOrdinalFromRestoredState`): the first delta
+/// holds only the records that changed in those fields, and the records
+/// referring to the kept ones do not change. Before, every record of the
+/// type was removed and added again under a new ordinal, and so was every
+/// record referring to one.
+#[test]
+fn restore_under_a_grown_model_keeps_ordinals() {
+    let mut old = state_with("T { int id; string s; } R { T t; }");
+    let (t, r) = (old.object_type("T").unwrap(), old.object_type("R").unwrap());
+    {
+        let mut w = old.writer();
+        for (id, s) in [(1, "a"), (2, "b"), (3, "c")] {
+            let o = w.object(&t).set_int(0, id).set_str(1, s).add().unwrap();
+            w.object(&r).set_ref(0, o).add().unwrap();
+        }
+    }
+    let read = snapshot(&mut old);
+    let mut new = state_with("T { int id; string s; boolean flag; } R { T t; }");
+    new.restore_from(&read).unwrap();
+    let (t, r) = (new.object_type("T").unwrap(), new.object_type("R").unwrap());
+    let add = |w: &mut Writer<'_>, id: i32, s: &str, flag: Option<bool>| {
+        let mut b = w.object(&t);
+        b.set_int(0, id).set_str(1, s);
+        if let Some(flag) = flag {
+            b.set_bool(2, flag);
+        }
+        let o = b.add().unwrap();
+        (o, w.object(&r).set_ref(0, o).add().unwrap())
+    };
+    {
+        let mut w = new.writer();
+        // Unchanged in the common fields, with the new field set: kept.
+        assert_eq!(add(&mut w, 1, "a", Some(true)), (0, 0));
+        // The same, twice: the second cannot take the ordinal again.
+        assert_eq!(add(&mut w, 2, "b", Some(true)), (1, 1));
+        assert_eq!(add(&mut w, 2, "b", Some(false)).0, 3);
+        // Changed in a common field, and new.
+        assert_eq!(add(&mut w, 3, "c2", None).0, 4);
+        assert_eq!(add(&mut w, 4, "d", Some(true)).0, 5);
+    }
+    let after = snapshot(&mut new);
+    let mut delta = Vec::new();
+    new.write_delta(&mut delta).unwrap();
+    let applied = read.apply_delta(&delta[..]).unwrap();
+    let ordinals = |s: &ReadState, name: &str| -> Vec<u32> {
+        s.type_state(name)
+            .unwrap()
+            .populated_ordinals()
+            .iter()
+            .collect()
+    };
+    let changes = |name: &str| {
+        let (before, now) = (ordinals(&read, name), ordinals(&applied, name));
+        let removed: Vec<u32> = before
+            .iter()
+            .copied()
+            .filter(|o| !now.contains(o))
+            .collect();
+        let added: Vec<u32> = now
+            .iter()
+            .copied()
+            .filter(|o| !before.contains(o))
+            .collect();
+        (removed, added)
+    };
+    assert_eq!(changes("T"), (vec![2], vec![3, 4, 5]));
+    assert_eq!(changes("R"), (vec![2], vec![3, 4, 5]));
+    assert_eq!(ordinals(&after, "T"), ordinals(&applied, "T"));
+    // The state the delta leads to holds the snapshot's records in the
+    // fields it has (it keeps its own schema, without the new field).
+    assert_eq!(
+        applied.checksum_with_common_schemas(&after),
+        after.checksum_with_common_schemas(&applied)
+    );
+    let flags = after.object_type("T").unwrap();
+    assert_eq!(
+        flags.read_bool(0, 2),
+        Some(true),
+        "the snapshot has the new field"
+    );
+}
+
+/// A reset after records took over restored ordinals puts the restored
+/// records back: the next attempt sees the state as restored. Adds from
+/// many threads at once take every restored ordinal once.
+#[test]
+fn restore_under_a_grown_model_resets_and_runs_concurrently() {
+    let mut old = state_with("T { int id; }");
+    let t = old.object_type("T").unwrap();
+    add_ints(&old, &t, &(0..200).collect::<Vec<_>>());
+    let read = snapshot(&mut old);
+    let mut new = state_with("T { int id; int added; }");
+    new.restore_from(&read).unwrap();
+    let t = new.object_type("T").unwrap();
+    let add = |state: &WriteState, id: i32, added: Option<i32>| {
+        let mut w = state.writer();
+        let mut b = w.object(&t);
+        b.set_int(0, id);
+        if let Some(v) = added {
+            b.set_int(1, v);
+        }
+        b.add().unwrap()
+    };
+    assert_eq!(add(&new, 5, Some(1)), 5);
+    new.reset_to_last_prepare_for_next_cycle();
+    // The restored record is back under its ordinal, and found as such.
+    assert_eq!(add(&new, 5, None), 5);
+    assert_eq!(add(&new, 5, Some(2)), 200, "ordinal 5 is taken");
+    new.reset_to_last_prepare_for_next_cycle();
+    // Every thread adds every id with the new field set: each id keeps its
+    // ordinal, whichever thread got there first.
+    thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                for id in 0..200 {
+                    assert_eq!(add(&new, id, Some(7)), id as u32);
+                }
+            });
+        }
+    });
+    let after = snapshot(&mut new);
+    let t = after.object_type("T").unwrap();
+    assert_eq!(t.populated_ordinals().len(), 200);
+    assert!((0..200).all(|o| t.read_int(o, 0) == Some(o as i32) && t.read_int(o, 1) == Some(7)));
+    let mut delta = Vec::new();
+    new.write_delta(&mut delta).unwrap();
+    let applied = read.apply_delta(&delta[..]).unwrap();
+    assert_eq!(
+        logical(&applied),
+        logical(&read),
+        "nothing changed in the common fields"
+    );
+    // The next cycle holds the records under their ordinals.
+    new.prepare_for_next_cycle();
+    assert_eq!(add(&new, 3, Some(7)), 3);
+    assert_eq!(add(&new, 4, None), 200);
 }
 
 #[test]
@@ -922,6 +1209,100 @@ fn a_hash_key_that_expands_forever_fails_the_write() {
             changes.delete_key("A", 1i32),
             Err(Error::KeyMismatch { .. } | Error::NoPrimaryKey { .. })
         ));
+    }
+}
+
+/// A primary key that ends at a reference (a trailing `!`) cannot key a
+/// record to add or delete: the record's reference is a position in the
+/// mutation, the previous state's an ordinal, so keys matched the wrong
+/// records or none (`add_or_modify` added duplicates, `delete` removed
+/// nothing or the wrong record). Java throws
+/// ("Cannot extract POJO primary key from a REFERENCE mapped field type").
+/// A key given as values to `delete_key` names the referenced ordinal, as
+/// the previous state stores it, and does match.
+#[test]
+fn mutations_refuse_a_record_keyed_by_a_reference() {
+    use crate::schema::{Field, FieldType, ObjectSchema};
+    let state = WriteState::new();
+    let m_fields = vec![
+        Field::new("n", FieldType::Reference("N".into())),
+        Field::new("s", FieldType::String),
+    ];
+    state
+        .add_type(ObjectSchema::new("M", m_fields, &["n!"]).unwrap().into())
+        .unwrap();
+    state
+        .add_type(
+            ObjectSchema::new("N", vec![Field::new("v", FieldType::Int)], &[])
+                .unwrap()
+                .into(),
+        )
+        .unwrap();
+    let mut state = state;
+    let (m, n) = (
+        state.object_type("M").unwrap(),
+        state.object_type("N").unwrap(),
+    );
+    {
+        let mut w = state.writer();
+        for (v, s) in [(1, "a"), (2, "b")] {
+            let r = w.object(&n).set_int(0, v).add().unwrap();
+            w.object(&m).set_ref(0, r).set_str(1, s).add().unwrap();
+        }
+    }
+    let prior = snapshot(&mut state);
+    state.prepare_for_next_cycle();
+    let changes = state.mutations();
+    let replace = changes.add_or_modify_with(|w| {
+        let r = w.object(&n).set_int(0, 1).add()?;
+        w.object(&m).set_ref(0, r).set_str(1, "a2").add()
+    });
+    let absent = changes.add_if_absent_with(|w| {
+        let r = w.object(&n).set_int(0, 2).add()?;
+        w.object(&m).set_ref(0, r).set_str(1, "b2").add()
+    });
+    match (replace, absent) {
+        (Err(e1), Err(e2)) => {
+            for e in [e1, e2] {
+                assert!(
+                    matches!(&e, Error::KeyMismatch { reason, .. } if reason.contains("ends at a reference")),
+                    "{e}"
+                );
+            }
+        }
+        results => {
+            // Before the fix: both changes keyed by the position 0 of N in
+            // their mutation, which the previous state reads as the ordinal
+            // of N(1): "a" was replaced by "a2", and "b2" was found absent
+            // as "a", while "b" was never matched.
+            state.apply_mutations(changes, Some(&prior)).unwrap();
+            let after = snapshot(&mut state);
+            let records = &logical(&after)["M"];
+            panic!("{results:?} were accepted, and the state holds {records:?}");
+        }
+    }
+    // By value, the key is the referenced ordinal: N(1) is at 0.
+    let changes = state.mutations();
+    changes.delete_key("M", &[KeyValue::Ref(0)][..]).unwrap();
+    state.apply_mutations(changes, Some(&prior)).unwrap();
+    let after = snapshot(&mut state);
+    assert_eq!(logical(&after)["M"], ["((2),\"b\")"]);
+
+    // Without `!`, a path that would end at a reference (to an object type
+    // of two fields, or to a collection) does not expand: the key is
+    // refused, for keys given as values too. `!` is the only way to end at
+    // a reference.
+    for model in [
+        "M @PrimaryKey(n) { N n; } N { int v; int w; }",
+        "M @PrimaryKey(n) { L n; } L List<N>; N { int v; }",
+    ] {
+        let state = state_with(model);
+        let changes = state.mutations();
+        let e = changes.delete_key("M", 0i32).unwrap_err();
+        assert!(
+            matches!(&e, Error::KeyMismatch { reason, .. } if reason.contains("cannot be expanded")),
+            "{model}: {e}"
+        );
     }
 }
 

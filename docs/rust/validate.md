@@ -106,7 +106,7 @@ fn new_validated_producer(
         });
     let mut producer = Producer::builder(publisher)
         .validator(DuplicateDataDetectionValidator::new("Movie"))
-        .validator(RecordCountVarianceValidator::new("Movie", 50.0))
+        .validator(RecordCountVarianceValidator::new("Movie", 50.0)?)
         .validator(MinimumRecordCountValidator::new("Movie", 1))
         .validator(NullPrimaryKeyFieldValidator::new("Movie"))
         .validator(release_year_unchanged)
@@ -152,7 +152,10 @@ Notes on using them:
   of `RecordCountPercentChangeValidator` (a
   [`PercentChangeThreshold`][hollow_native::producer::validation::PercentChangeThreshold]),
   read their threshold from a function at every cycle, so it can come from
-  live configuration.
+  live configuration. A threshold out of range when the validator is built
+  (a negative variance, a fraction outside 0 to 1) is an error, as Java's
+  constructors throw; values read later are used as they come, as in Java
+  (a negative variance then fails every cycle).
 * `ObjectModificationValidator` compares the records of a type that a
   cycle modified (removed and added again with the same primary key),
   reading the old version from the previous state and the new one from the

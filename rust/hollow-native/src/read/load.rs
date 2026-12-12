@@ -54,6 +54,7 @@ pub(crate) fn read_snapshot<R: Read>(
     let count = input.read_count("negative type count")?;
     let mut types = Vec::with_capacity(count.min(EAGER_ENTRIES));
     let mut names = HashSet::with_capacity(count.min(EAGER_ENTRIES));
+    let mut filtered = false;
     for _ in 0..count {
         let schema = Schema::decode(&mut input)?;
         if !names.insert(schema.name().to_owned()) {
@@ -65,16 +66,13 @@ pub(crate) fn read_snapshot<R: Read>(
             .as_ref()
             .is_some_and(|f| !f.includes_type(schema.name()))
         {
+            filtered = true;
             skip_type(&mut input, &schema, shards, Blob::Snapshot)
                 .map_err(|err| err.in_type(schema.name(), None))?;
         } else {
-            types.push(read_type(
-                &mut input,
-                schema,
-                shards,
-                filter.as_ref(),
-                limit,
-            )?);
+            let (state, dropped) = read_type(&mut input, schema, shards, filter.as_ref(), limit)?;
+            filtered |= dropped;
+            types.push(state);
         }
     }
     types.sort_unstable_by(|a, b| a.name().cmp(b.name()));
@@ -83,6 +81,7 @@ pub(crate) fn read_snapshot<R: Read>(
         header,
         types.into_boxed_slice(),
         options.clone(),
+        filtered,
     ))
 }
 
@@ -157,7 +156,8 @@ pub(super) fn read_length<R: Read>(input: &mut BlobInput<R>) -> Result<u64, Deco
     u64::try_from(input.read_vlong()?).map_err(|_| DecodeError::Corrupt("negative length"))
 }
 
-/// Reads the shards and populated ordinals of one type.
+/// Reads the shards and populated ordinals of one type; the flag is set
+/// when the filter dropped fields of it.
 ///
 /// Errors name the type, and the shard when the failure is in a shard's
 /// data; the context is built only on failure.
@@ -167,7 +167,7 @@ fn read_type<R: Read>(
     shard_count: usize,
     filter: Option<&Resolved>,
     limit: u32,
-) -> Result<TypeState, DecodeError> {
+) -> Result<(TypeState, bool), DecodeError> {
     let in_type = |shard: Option<usize>| {
         let name = schema.name();
         move |err: DecodeError| err.in_type(name, shard.map(|s| s as u32))
@@ -186,9 +186,11 @@ fn read_type<R: Read>(
     };
     // Shards are added as their data arrives: the count is unchecked.
     let mut shard_max = Vec::with_capacity(shard_count.min(EAGER_ENTRIES));
+    let mut dropped = false;
     let state = match &schema {
         Schema::Object(object) => {
             let kept = kept_fields(object, filter);
+            dropped = kept.is_some();
             let target = filtered_schema(object, kept.as_deref()).map_err(in_type(None))?;
             let mut shards = Vec::with_capacity(shard_count.min(EAGER_ENTRIES));
             for i in 0..shard_count {
@@ -227,7 +229,7 @@ fn read_type<R: Read>(
             }
         }
     };
-    Ok(state)
+    Ok((state, dropped))
 }
 
 /// Which fields of an object type the filter keeps, in schema order, or

@@ -87,6 +87,9 @@ struct StateInner {
     tags: BTreeMap<String, String>,
     randomized_tag: i64,
     options: ReadOptions,
+    /// Whether the filter left out a type or a field of the snapshot the
+    /// state descends from.
+    filtered: bool,
     lineage: Arc<Lineage>,
 }
 
@@ -111,8 +114,14 @@ impl ReadState {
     }
 
     /// A state of `types`, sorted by name, read from a blob with `header`
-    /// and `options`.
-    pub(crate) fn new(header: BlobHeader, types: Box<[TypeState]>, options: ReadOptions) -> Self {
+    /// and `options`; `filtered` when the filter left out a type or field
+    /// of the blob.
+    pub(crate) fn new(
+        header: BlobHeader,
+        types: Box<[TypeState]>,
+        options: ReadOptions,
+        filtered: bool,
+    ) -> Self {
         debug_assert!(types.is_sorted_by(|a, b| a.name() < b.name()));
         ReadState {
             inner: Arc::new(StateInner {
@@ -120,6 +129,7 @@ impl ReadState {
                 tags: header.tags,
                 randomized_tag: header.destination_randomized_tag,
                 options,
+                filtered,
                 lineage: Arc::default(),
             }),
         }
@@ -140,9 +150,37 @@ impl ReadState {
                 tags: header.tags,
                 randomized_tag: header.destination_randomized_tag,
                 options: self.inner.options.clone(),
+                filtered: self.inner.filtered,
                 lineage,
             }),
         }
+    }
+
+    /// Whether a [`TypeFilter`] left something out: the snapshot this state
+    /// descends from was read with a filter that left out one of its types,
+    /// or a field of one of its object types. The state then lacks records,
+    /// or values, of the data set, and a producer cannot continue its delta
+    /// chain from it ([`WriteState::restore_from`](crate::write::WriteState::restore_from)
+    /// refuses it). A filter that leaves out nothing the snapshot holds
+    /// does not count. The states [`apply_delta`](ReadState::apply_delta)
+    /// returns inherit the mark; types and fields that deltas add later are
+    /// skipped by every state, filtered or not, as in Java.
+    ///
+    /// ```
+    /// use hollow_native::read::{ReadOptions, ReadState, TypeFilter};
+    ///
+    /// # let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/edge-dedup-snapshot-1.blob");
+    /// let snapshot = std::fs::read(path)?;
+    /// assert!(!ReadState::read_snapshot(&snapshot[..])?.is_filtered());
+    /// let movies_only = ReadOptions::new().filter(TypeFilter::new().exclude_all().include("Movie"));
+    /// assert!(movies_only.read_snapshot(&snapshot[..])?.is_filtered());
+    /// // A filter that leaves out nothing the snapshot holds.
+    /// let nothing = ReadOptions::new().filter(TypeFilter::new().exclude("Absent"));
+    /// assert!(!nothing.read_snapshot(&snapshot[..])?.is_filtered());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn is_filtered(&self) -> bool {
+        self.inner.filtered
     }
 
     /// The state's lineage node.

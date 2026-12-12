@@ -57,7 +57,7 @@ fn new_validated_producer(
         });
     let mut producer = Producer::builder(publisher)
         .validator(DuplicateDataDetectionValidator::new("Movie"))
-        .validator(RecordCountVarianceValidator::new("Movie", 50.0))
+        .validator(RecordCountVarianceValidator::new("Movie", 50.0)?)
         .validator(MinimumRecordCountValidator::new("Movie", 1))
         .validator(NullPrimaryKeyFieldValidator::new("Movie"))
         .validator(release_year_unchanged)

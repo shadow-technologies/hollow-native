@@ -349,6 +349,9 @@ impl DuplicateDataDetectionValidator {
                 }
             }
         }
+        // Java walks its `HashMap` of the keys seen: in the order of their
+        // buckets, then of insertion.
+        java_hash_map_order(&mut order, |(_, key)| java_list_hash(key));
         for (text, key) in order {
             if duplicates.len() >= MAX_DUPLICATE_KEYS {
                 break;
@@ -588,14 +591,67 @@ impl Validator for NullPrimaryKeyFieldValidator {
     }
 }
 
+/// Sorts `entries`, in the order they were first put into a Java `HashMap`
+/// (`new HashMap<>()`), into the order the map iterates them: by bucket of
+/// the spread `hash`, then in insertion order. A bin of eight or more
+/// entries in a table of 64 buckets or more is a tree in Java, iterated in
+/// another order, which this does not reproduce (nor the resizes such a
+/// bin causes below 64 buckets).
+fn java_hash_map_order<T>(entries: &mut [T], hash: impl Fn(&T) -> i32) {
+    let mut capacity: u64 = 16;
+    while entries.len() as u64 > capacity * 3 / 4 {
+        capacity *= 2;
+    }
+    entries.sort_by_cached_key(|e| {
+        let h = hash(e) as u32;
+        u64::from(h ^ (h >> 16)) & (capacity - 1)
+    });
+}
+
+/// Java's `List.hashCode` of a key's values (`Arrays.asList` of Java's
+/// boxed values). A `bytes` value is a `byte[]` there, whose hash is its
+/// identity: it counts as 0 here.
+pub(super) fn java_list_hash(key: &[Option<FieldValue<'_>>]) -> i32 {
+    key.iter().fold(1i32, |h, v| {
+        let e = match v {
+            None | Some(FieldValue::Bytes(_)) => 0,
+            Some(FieldValue::Int(v)) => *v,
+            Some(FieldValue::Ref(o)) => *o as i32,
+            Some(FieldValue::Long(v)) => (*v ^ (*v as u64 >> 32) as i64) as i32,
+            Some(FieldValue::Bool(b)) => {
+                if *b {
+                    1231
+                } else {
+                    1237
+                }
+            }
+            Some(FieldValue::Float(f)) => {
+                if f.is_nan() {
+                    0x7fc0_0000
+                } else {
+                    f.to_bits() as i32
+                }
+            }
+            Some(FieldValue::Double(d)) => {
+                let bits = if d.is_nan() {
+                    0x7ff8_0000_0000_0000
+                } else {
+                    d.to_bits()
+                };
+                (bits ^ (bits >> 32)) as i32
+            }
+            Some(FieldValue::String(s)) => s
+                .code_units()
+                .fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(i32::from(c))),
+        };
+        h.wrapping_mul(31).wrapping_add(e)
+    })
+}
+
 /// The records with a null key as Java lists them: in the iteration order
 /// of a `HashMap` keyed by ordinal, at most [`MAX_NULL_KEYS`].
 fn null_keys(mut nulls: Vec<(Ordinal, String)>) -> String {
-    let mut capacity: u64 = 16;
-    while nulls.len() as u64 > capacity * 3 / 4 {
-        capacity *= 2;
-    }
-    nulls.sort_by_key(|&(o, _)| u64::from(o ^ (o >> 16)) & (capacity - 1));
+    java_hash_map_order(&mut nulls, |&(o, _)| o as i32);
     let total = nulls.len();
     let shown: Vec<String> = nulls
         .iter()
@@ -712,24 +768,47 @@ pub struct RecordCountVarianceValidator {
 impl RecordCountVarianceValidator {
     /// Fails when `type_name`'s count changes by more than
     /// `allowable_variance_percent` percent (`50.0` for half).
-    pub fn new(type_name: impl Into<String>, allowable_variance_percent: f32) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// For a negative percentage, as Java's constructor refuses it; the
+    /// message is Java's.
+    pub fn new(
+        type_name: impl Into<String>,
+        allowable_variance_percent: f32,
+    ) -> Result<Self, String> {
         RecordCountVarianceValidator::dynamic(type_name, move || Some(allowable_variance_percent))
     }
 
     /// Reads the percentage from `allowable_variance_percent` at every
-    /// validation; `None` fails the check, as Java's null threshold does.
+    /// validation; `None` fails the check, as Java's null threshold does,
+    /// and so does a negative one (no count changes by less).
+    ///
+    /// # Errors
+    ///
+    /// When the percentage, read once now, is `None` or negative, as Java's
+    /// constructor refuses it; the message is Java's.
     pub fn dynamic(
         type_name: impl Into<String>,
         allowable_variance_percent: impl Fn() -> Option<f32> + Send + Sync + 'static,
-    ) -> Self {
+    ) -> Result<Self, String> {
         let type_name = type_name.into();
-        RecordCountVarianceValidator {
+        match allowable_variance_percent() {
+            Some(p) if p >= 0.0 || p.is_nan() => {}
+            p => {
+                return Err(format!(
+                    "RecordCountVarianceValidator for type {type_name}: cannot have allowableVariancePercent be null or less than 0. Value provided: {}",
+                    p.map_or_else(|| "null".to_owned(), |p| JavaFloat(p).to_string())
+                ));
+            }
+        }
+        Ok(RecordCountVarianceValidator {
             inner: ThresholdInner {
                 name: format!("{PACKAGE}RecordCountVarianceValidator_{type_name}"),
                 type_name,
                 threshold: Box::new(allowable_variance_percent),
             },
-        }
+        })
     }
 }
 
@@ -743,19 +822,12 @@ impl Validator for RecordCountVarianceValidator {
             type_name, name, ..
         } = &self.inner;
         let b = ValidationResult::builder(name.as_str());
-        let allowed = match (self.inner.threshold)() {
-            None => {
-                return b.failed(format!(
-                    "Record count validation for type {type_name} has failed because the variance threshold was null."
-                ));
-            }
-            Some(a) if a < 0.0 => {
-                return b.error(format!(
-                    "RecordCountVarianceValidator for type {type_name}: cannot have allowableVariancePercent be null or less than 0. Value provided: {}",
-                    JavaFloat(a)
-                ));
-            }
-            Some(a) => a,
+        // A negative allowance read now fails below, as in Java: only the
+        // constructor checks it.
+        let Some(allowed) = (self.inner.threshold)() else {
+            return b.failed(format!(
+                "Record count validation for type {type_name} has failed because the variance threshold was null."
+            ));
         };
         let latest = count(populated(produced.state, type_name));
         let prev = count(previous(produced, type_name));
@@ -932,9 +1004,15 @@ impl RecordCountPercentChangeValidator {
         let Some((_, prior)) = produced.previous else {
             return Ok((a, r, 0));
         };
-        let removed: HashSet<Ordinal> = removed.into_iter().collect();
+        // Java indexes the removed records alone. The index of the whole
+        // previous state finds the same records, and checks keys as Java's
+        // lookup does; when it finds a kept record of a duplicated key, the
+        // removed records are searched for one with the key.
+        let removed_set: HashSet<Ordinal> = removed.iter().copied().collect();
         let index = UniqueKeyIndex::new(prior, name, key).map_err(|e| index_error(&e))?;
         let reader = KeyReader::new(produced.state, name, key)?;
+        let prior_reader = KeyReader::new(prior, name, key)?;
+        let mut removed_keys: Option<HashMap<String, Ordinal>> = None;
         let mut matched = HashSet::new();
         for o in added {
             let k = reader.key(o);
@@ -944,7 +1022,21 @@ impl RecordCountPercentChangeValidator {
                     javafmt::key(&k)
                 )
             })?;
-            if let Some(f) = found.filter(|f| removed.contains(f)) {
+            let found = match found {
+                Some(f) if removed_set.contains(&f) => Some(f),
+                Some(_) => removed_keys
+                    .get_or_insert_with(|| {
+                        let mut keys = HashMap::new();
+                        for &o in &removed {
+                            keys.entry(key_string(&prior_reader.key(o))).or_insert(o);
+                        }
+                        keys
+                    })
+                    .get(&key_string(&k))
+                    .copied(),
+                None => None,
+            };
+            if let Some(f) = found {
                 u += 1;
                 a -= 1;
                 if matched.insert(f) {
@@ -1011,6 +1103,9 @@ impl Validator for RecordCountPercentChangeValidator {
             .detail("removedPercentageThreshold", JavaFloat(removed_t))
             .detail("updatedPercentageThreshold", JavaFloat(updated_t));
         let pct = |f: f32| javafmt::fixed(f * 100.0, 2);
+        // Java's conditions, which differ for a NaN threshold: it neither
+        // passes nor names the change it failed for.
+        let under = |p: f32, t: f32| t < 0.0 || p < t;
         let over = |p: f32, t: f32| t >= 0.0 && p >= t;
         let mut details = Vec::new();
         for (what, p, t) in [
@@ -1022,7 +1117,7 @@ impl Validator for RecordCountPercentChangeValidator {
                 details.push(format!("{what} {}% > {}%", pct(p), pct(t)));
             }
         }
-        if details.is_empty() {
+        if under(added_p, added_t) && under(removed_p, removed_t) && under(updated_p, updated_t) {
             return b.passed_with(format!(
                 "{} added={}% (<{}%), removed={}% (<{}%), updated={}% (<{}%)",
                 self.name,

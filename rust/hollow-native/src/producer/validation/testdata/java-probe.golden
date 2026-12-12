@@ -620,3 +620,64 @@ ok 1
 failed
   ERROR ObjectModificationValidator_NullableKey | null | {}
   PASSED ToggleValidator | null | {}
+> # edges (review of the Rust port): a negative variance allowance at
+> # validation time fails; a NaN one passes
+> new variance 10
+> cycle 1:a:x
+ok 1
+  PASSED com.netflix.hollow.api.producer.validation.RecordCountVarianceValidator_VarianceRecord | Previous record count is 0. Not running RecordCountVarianceValidator for type VarianceRecord. This scenario is not expected except when starting a new namespace. | {AllowableVariancePercent=10.0, LatestRecordCount=1, PreviousRecordCount=0, Typename=VarianceRecord, skipped=true}
+  PASSED ToggleValidator | null | {}
+> cycle 1:a:x 2:b:x
+failed
+  FAILED com.netflix.hollow.api.producer.validation.RecordCountVarianceValidator_VarianceRecord | Record count validation for type VarianceRecord has failed as actual change percent 100.0 is greater than allowed change percent 10.0. | {ActualChangePercent=100.0, AllowableVariancePercent=10.0, LatestRecordCount=2, PreviousRecordCount=1, Typename=VarianceRecord}
+  PASSED ToggleValidator | null | {}
+> threshold -5
+> cycle 1:a:x 2:b:x 3:c:x
+failed
+  FAILED com.netflix.hollow.api.producer.validation.RecordCountVarianceValidator_VarianceRecord | Record count validation for type VarianceRecord has failed as actual change percent 200.0 is greater than allowed change percent -5.0. | {ActualChangePercent=200.0, AllowableVariancePercent=-5.0, LatestRecordCount=3, PreviousRecordCount=1, Typename=VarianceRecord}
+  PASSED ToggleValidator | null | {}
+> threshold NaN
+> cycle 1:a:x 2:b:x 3:c:x 4:d:x
+ok 4
+  PASSED com.netflix.hollow.api.producer.validation.RecordCountVarianceValidator_VarianceRecord | com.netflix.hollow.api.producer.validation.RecordCountVarianceValidator_VarianceRecord percentChange=300.00%, threshold=NaN% | {ActualChangePercent=300.0, AllowableVariancePercent=NaN, LatestRecordCount=4, PreviousRecordCount=1, Typename=VarianceRecord}
+  PASSED ToggleValidator | null | {}
+> # a NaN percent-change threshold fails, with no detail
+> new percent NaN - -
+> cycle 1:a:x 2:b:x
+ok 1
+  PASSED com.netflix.hollow.api.producer.validation.RecordCountPercentChangeValidator_VarianceRecord | Ignore the check if previous records are empty. | {}
+  PASSED ToggleValidator | null | {}
+> cycle 1:a:x
+failed
+  FAILED com.netflix.hollow.api.producer.validation.RecordCountPercentChangeValidator_VarianceRecord | 'VarianceRecord' record count change exceeds threshold:  | {addedPercentageThreshold=-1.0, addedRecordNumber=0, previousRecordNumber=2, removedPercentageThreshold=NaN, removedRecordNumber=1, updatedPercentageThreshold=-1.0, updatedRecordNumber=0}
+  PASSED ToggleValidator | null | {}
+> # updated records are matched among the removed ones only, when keys are
+> # duplicated: the kept duplicate first, then the removed one first
+> new percent - - 0.1
+> cycle 1:a:x 1:a:y 2:b:z
+ok 1
+  PASSED com.netflix.hollow.api.producer.validation.RecordCountPercentChangeValidator_VarianceRecord | Ignore the check if previous records are empty. | {}
+  PASSED ToggleValidator | null | {}
+> cycle 1:a:x 1:a:w 2:b:z
+failed
+  FAILED com.netflix.hollow.api.producer.validation.RecordCountPercentChangeValidator_VarianceRecord | 'VarianceRecord' record count change exceeds threshold: updated 33.33% > 10.00% | {addedPercentageThreshold=-1.0, addedRecordNumber=0, previousRecordNumber=3, removedPercentageThreshold=-1.0, removedRecordNumber=0, updatedPercentageThreshold=0.1, updatedRecordNumber=1}
+  PASSED ToggleValidator | null | {}
+> new percent - - 0.1
+> cycle 1:a:x 1:a:y 2:b:z
+ok 1
+  PASSED com.netflix.hollow.api.producer.validation.RecordCountPercentChangeValidator_VarianceRecord | Ignore the check if previous records are empty. | {}
+  PASSED ToggleValidator | null | {}
+> cycle 1:a:y 1:a:w 2:b:z
+failed
+  FAILED com.netflix.hollow.api.producer.validation.RecordCountPercentChangeValidator_VarianceRecord | 'VarianceRecord' record count change exceeds threshold: updated 33.33% > 10.00% | {addedPercentageThreshold=-1.0, addedRecordNumber=0, previousRecordNumber=3, removedPercentageThreshold=-1.0, removedRecordNumber=0, updatedPercentageThreshold=0.1, updatedRecordNumber=1}
+  PASSED ToggleValidator | null | {}
+> # incremental duplicates matching existing keys, listed in HashMap order
+> new ddd-inc
+> cycle 5:E 3:C 1:A 20:T 36:U
+ok 1
+  PASSED com.netflix.hollow.api.producer.validation.DuplicateDataDetectionValidator_TypeWithPrimaryKey | null | {FieldPaths=[id], Typename=TypeWithPrimaryKey}
+  PASSED ToggleValidator | null | {}
+> cycle 5:E 3:C 1:A 20:T 36:U 36:U2 5:E2 20:T2 3:C2
+failed
+  FAILED com.netflix.hollow.api.producer.validation.DuplicateDataDetectionValidator_TypeWithPrimaryKey | Duplicate keys found for type TypeWithPrimaryKey (delta check - exact counts available on snapshot cycles). Primarykey in schema is [id]. Duplicate keys: [3], [36], [20], [5] ... (4 distinct duplicate keys detected; showing at most 10 keys) | {FieldPaths=[id], Typename=TypeWithPrimaryKey}
+  PASSED ToggleValidator | null | {}

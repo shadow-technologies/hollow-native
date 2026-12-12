@@ -272,6 +272,9 @@ fn footprint(t: &read::TypeState) -> u64 {
 /// Checks that `inner` is at the start of a cycle over `prior`: no record
 /// added, and each type's previous records those of `prior`.
 fn check_state(inner: &StateInner, prior: &ReadState) -> Result<(), Error> {
+    if prior.is_filtered() {
+        return Err(Error::FilteredState);
+    }
     for ts in inner.types.iter(inner.len()) {
         if ts.current.count() != 0 {
             return Err(Error::PriorState {
@@ -378,7 +381,7 @@ pub(super) fn compact(
         };
         let mut moved = HashMap::new();
         for (from, rec) in rewritten {
-            let to = match ts.map.assign(&rec, &ts.current) {
+            let to = match ts.assign(&rec) {
                 Ok((to, _)) => to,
                 Err(Full) => {
                     return Err(Error::TooManyRecords {

@@ -42,7 +42,8 @@
 //! Ordinals come from an atomic counter or, while there are free ordinals
 //! (holes left by records removed in an earlier cycle), from a free list
 //! under its own lock, smallest first as Java's `FreeOrdinalTracker` hands
-//! them out. An ordinal is taken only under the lock of the stripe that
+//! them out (largest first in the cycle after a restore, as Java's after
+//! its `reservePreviouslyPopulatedOrdinals`). An ordinal is taken only under the lock of the stripe that
 //! will store the record, after the stripe was searched for it, and is
 //! always used: an add never takes an ordinal it may give back, which is
 //! what left holes in Go's map under contention. So after any interleaving
@@ -50,6 +51,15 @@
 //!
 //! Hollow's ordinals have 29 bits; a new record beyond them is refused
 //! before anything is stored ([`Full`]).
+//!
+//! # Superseded records
+//!
+//! In the first cycle after a restore under a data model that added fields
+//! to an object type, a record can take over the ordinal of a restored one
+//! (see [`super::restore`]): the restored record's slot is then marked
+//! [`DEAD`] ([`OrdinalMap::supersede`]) and the new record stored under the
+//! ordinal ([`OrdinalMap::insert_at`]). A dead slot keeps its bucket, which
+//! a later insert of the same bytes takes over; nothing else sees it.
 
 use std::mem;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -60,6 +70,10 @@ use crate::packed::bitset::BitSet;
 
 /// The largest ordinal Hollow supports (29 bits).
 pub(super) const MAX_ORDINAL: u32 = (1 << 29) - 1;
+
+/// The ordinal of a superseded slot: its record is no one's (see the
+/// module documentation).
+const DEAD: u32 = u32::MAX;
 
 /// log2 of the number of stripes of a split map.
 const STRIPE_BITS: u32 = 5;
@@ -273,6 +287,10 @@ impl Stripe {
             if (e >> 32) as u32 == tag {
                 let slot = &self.slots[(e as u32 - 1) as usize];
                 if self.arena.get(slot).1 == bytes {
+                    if slot.ordinal == DEAD {
+                        // Superseded: the bucket is free for these bytes.
+                        return Probe::Absent(Some(i));
+                    }
                     return Probe::Found(slot.ordinal);
                 }
             }
@@ -292,7 +310,7 @@ impl Stripe {
     }
 
     /// Stores and indexes a new record in the bucket [`find`](Self::find)
-    /// returned.
+    /// returned (empty, or a dead slot's).
     fn insert(&mut self, bucket: Option<usize>, bytes: &[u8], tag: u32, ordinal: u32) {
         let slot = self.store(bytes, tag, ordinal);
         let bucket = match bucket {
@@ -302,7 +320,11 @@ impl Stripe {
                 tag as usize & (MIN_BUCKETS - 1)
             }
         };
+        let reused = self.buckets[bucket] != 0;
         self.buckets[bucket] = u64::from(tag) << 32 | u64::from(slot);
+        if reused {
+            return;
+        }
         self.count += 1;
         if self.count * 10 > self.buckets.len() * 7 {
             self.rehash(self.buckets.len() * 2);
@@ -433,6 +455,9 @@ impl OrdinalMap {
             indexed[(e as u32 - 1) as usize] = true;
         }
         for (slot, indexed) in old.slots.iter().zip(indexed) {
+            if slot.ordinal == DEAD {
+                continue;
+            }
             let (tag, bytes) = old.arena.get(slot);
             let dest = match stripe_of(tag) {
                 0 => &mut *s0,
@@ -509,13 +534,56 @@ impl OrdinalMap {
     }
 
     /// The ordinal of a record identical to `bytes`, if the map holds one.
-    #[cfg(test)]
     pub(super) fn get(&self, bytes: &[u8]) -> Option<u32> {
         let tag = hash(bytes);
         let (stripe, _) = self.lock_stripe(tag);
         match stripe.find(bytes, tag) {
             Probe::Found(ordinal) => Some(ordinal),
             Probe::Absent(_) => None,
+        }
+    }
+
+    /// Marks dead the record `bytes`, which the map indexes under `ordinal`,
+    /// so that another can be stored under the ordinal; returns whether it
+    /// did. The caller has the map to itself (see [`super::restore`]).
+    pub(super) fn supersede(&self, bytes: &[u8], ordinal: u32) -> bool {
+        let tag = hash(bytes);
+        let (mut stripe, _) = self.lock_stripe(tag);
+        if stripe.buckets.is_empty() {
+            return false;
+        }
+        let mask = stripe.buckets.len() - 1;
+        let mut i = tag as usize & mask;
+        loop {
+            let e = stripe.buckets[i];
+            if e == 0 {
+                return false;
+            }
+            let index = (e as u32 - 1) as usize;
+            if (e >> 32) as u32 == tag && stripe.slots[index].ordinal == ordinal {
+                let slot = stripe.slots[index];
+                if stripe.arena.get(&slot).1 == bytes {
+                    stripe.slots[index].ordinal = DEAD;
+                    return true;
+                }
+            }
+            i = (i + 1) & mask;
+        }
+    }
+
+    /// Stores and indexes `bytes`, which the map does not hold, under
+    /// `ordinal`, freed by [`supersede`](Self::supersede); returns the
+    /// ordinal the map holds the record under. The caller has the map to
+    /// itself.
+    pub(super) fn insert_at(&self, bytes: &[u8], ordinal: u32) -> u32 {
+        let tag = hash(bytes);
+        let (mut stripe, _) = self.lock_stripe(tag);
+        match stripe.find(bytes, tag) {
+            Probe::Found(existing) => existing,
+            Probe::Absent(bucket) => {
+                stripe.insert(bucket, bytes, tag, ordinal);
+                ordinal
+            }
         }
     }
 
@@ -540,11 +608,18 @@ impl OrdinalMap {
     pub(super) fn finish_puts(&mut self) {
         let mut stored = BitSet::new();
         for stripe in self.stripes_mut() {
-            for slot in &stripe.slots {
+            for slot in stripe.slots.iter().filter(|s| s.ordinal != DEAD) {
                 stored.set(slot.ordinal as usize);
             }
         }
         self.reset_free(&stored);
+    }
+
+    /// Hands the free ordinals out largest first, until the map is thawed:
+    /// Java's `FreeOrdinalTracker` after a restore, which is refilled in
+    /// ascending order and not sorted.
+    pub(super) fn free_largest_first(&mut self) {
+        get_mut(&mut self.free).reverse();
     }
 
     /// Sets `next` past the highest ordinal of `stored` and the free list to
@@ -579,6 +654,7 @@ impl OrdinalMap {
         let len = stripes
             .iter()
             .flat_map(|s| &s.slots)
+            .filter(|s| s.ordinal != DEAD)
             .map(|s| s.ordinal as usize + 1)
             .max()
             .unwrap_or(0);
@@ -586,7 +662,7 @@ impl OrdinalMap {
         let mut pages = Vec::new();
         for stripe in stripes {
             let base = pages.len() as u64;
-            for slot in &stripe.slots {
+            for slot in stripe.slots.iter().filter(|s| s.ordinal != DEAD) {
                 locs[slot.ordinal as usize] =
                     ((base + u64::from(slot.page)) << 32 | u64::from(slot.offset)) + 1;
             }
@@ -718,12 +794,16 @@ impl OrdinalMap {
         let len = stripes
             .iter()
             .flat_map(|s| &s.slots)
+            .filter(|s| s.ordinal != DEAD)
             .map(|s| s.ordinal as usize + 1)
             .max()
             .unwrap_or(0);
         let mut locs = vec![0u64; len];
         for (i, stripe) in stripes.iter().enumerate() {
             for (j, slot) in stripe.slots.iter().enumerate() {
+                if slot.ordinal == DEAD {
+                    continue;
+                }
                 locs[slot.ordinal as usize] = ((i as u64) << 32 | j as u64) + 1;
             }
         }
