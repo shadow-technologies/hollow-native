@@ -291,10 +291,14 @@ impl ReadState {
     /// what a producer's integrity check compares when the data model
     /// changed between the two states.
     ///
-    /// A field is common when both states have a field of that name and
-    /// type (a reference, whatever it refers to). Java throws for a type of
-    /// another kind in each state, or a field of another type in each; here
-    /// such a type, or field, is left out of the checksum.
+    /// A type is covered when both states have it with the same kind: a
+    /// list, set or map type when its schema is the same in both (element
+    /// type, key and value types, hash key), an object type over the fields
+    /// both have with the same type (a reference, to the same type). Java
+    /// throws for the rest: a type of another kind in each state, a list,
+    /// set or map whose schema differs, a field of another type in each;
+    /// here such a type, or field, is left out of the checksum, as Go's
+    /// integrity check leaves out a type whose schema differs.
     pub fn checksum_with_common_schemas(&self, other: &ReadState) -> i32 {
         super::checksum::checksum(self, other)
     }

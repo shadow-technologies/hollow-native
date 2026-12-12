@@ -90,7 +90,9 @@ fn header_bits(shard: &CollShard) -> u64 {
 /// Re-encodes a unit of `src` for `dst`: the key's all-ones empty-bucket
 /// marker becomes all ones of the new key width, and the value moves with
 /// the key's width. A list's unit (key width 0) is an element ordinal,
-/// unchanged.
+/// unchanged: only a list has a key width of 0, since the loader refuses a
+/// set element or map key width of 0 (`read_coll_widths`), and every shard
+/// built here takes its widths from loaded ones.
 fn translate_unit(v: u64, src: &CollShard, dst: &CollShard) -> u64 {
     if src.key_bits == 0 {
         return v;
@@ -120,7 +122,12 @@ struct Builder {
 }
 
 impl Builder {
+    /// A builder of `out`'s shape for `total` units. Its headers may be
+    /// wider than 64 bits (see [`CollShard`]): each part is at most 64, and
+    /// the pointers hold `total`.
     fn new(out: CollShard, total: u64) -> Result<Self, DecodeError> {
+        debug_assert!(out.ptr_bits <= 64 && out.size_bits <= 64);
+        debug_assert!(bits_needed(total) <= out.ptr_bits);
         let headers = PackedArrayMut::try_new(header_bits(&out) * u64::from(out.records))
             .ok_or_else(out_of_memory)?;
         // The units are those of the old shard and of the delta: memory

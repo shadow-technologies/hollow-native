@@ -498,6 +498,153 @@ fn filters_types_and_fields_as_java_does() {
     assert_eq!(state.checksum_with_common_schemas(&full), state.checksum());
 }
 
+/// A snapshot of the schemas in `text`, with no records.
+fn schemas_only(text: &str) -> ReadState {
+    let write = crate::write::WriteState::new();
+    for schema in crate::schema::parse_all(text).unwrap() {
+        write.add_type(schema).unwrap();
+    }
+    let mut write = write;
+    let mut blob = Vec::new();
+    write.write_snapshot(&mut blob).unwrap();
+    ReadState::read_snapshot(&blob[..]).unwrap()
+}
+
+/// The checksum over the common schemas covers a list, set or map type
+/// only when both states declare it alike (element type, key and value
+/// types, hash key), and an object type's field only when both declare it
+/// with the same type (for a reference, to the same type): Java throws for
+/// the rest (`HollowListTypeReadState.applyToChecksum`, the set's and the
+/// map's, `HollowObjectSchema.findCommonSchema`), and here they are left
+/// out, as Go's integrity check does. Each case checks against the other
+/// state without the type (or field): the result must be the same.
+#[test]
+fn the_checksum_leaves_out_what_java_refuses_to_compare() {
+    const TYPES: [(&str, &str); 6] = [
+        ("A", "A { int v; }"),
+        ("B", "B { int v; }"),
+        ("L", "L List<A>;"),
+        ("S", "S Set<A> @HashKey(v);"),
+        ("M", "M Map<A,A> @HashKey(v);"),
+        ("O", "O { A r; int n; }"),
+    ];
+    let text = |replace: &str, with: &str| -> String {
+        TYPES
+            .iter()
+            .map(|&(name, decl)| if name == replace { with } else { decl })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    // The state checked, with a few records of each type.
+    let ours = {
+        let write = crate::write::WriteState::new();
+        for schema in crate::schema::parse_all(&text("", "")).unwrap() {
+            write.add_type(schema).unwrap();
+        }
+        let a_type = write.object_type("A").unwrap();
+        let o_type = write.object_type("O").unwrap();
+        let (l_type, s_type) = (write.list_type("L").unwrap(), write.set_type("S").unwrap());
+        let m_type = write.map_type("M").unwrap();
+        let mut w = write.writer();
+        let a: Vec<_> = (0..5)
+            .map(|v| w.object(&a_type).set_int(0, v).add().unwrap())
+            .collect();
+        w.object(&write.object_type("B").unwrap())
+            .set_int(0, 9)
+            .add()
+            .unwrap();
+        w.add_list(&l_type, &[a[2], a[0], a[2]]).unwrap();
+        w.add_set(&s_type, &a[1..4]).unwrap();
+        w.add_map(&m_type, &[(a[0], a[4]), (a[3], a[1])]).unwrap();
+        w.object(&o_type)
+            .set_ref(0, a[1])
+            .set_int(1, 7)
+            .add()
+            .unwrap();
+        drop(w);
+        let mut write = write;
+        let mut blob = Vec::new();
+        write.write_snapshot(&mut blob).unwrap();
+        ReadState::read_snapshot(&blob[..]).unwrap()
+    };
+    let all = ours.checksum_with_common_schemas(&schemas_only(&text("", "")));
+    assert_eq!(all, ours.checksum());
+    for (name, theirs, without) in [
+        ("L", "L List<B>;", ""),
+        ("S", "S Set<B> @HashKey(v);", ""),
+        ("S", "S Set<A>;", ""),
+        ("M", "M Map<B,A> @HashKey(v);", ""),
+        ("M", "M Map<A,B> @HashKey(v);", ""),
+        ("M", "M Map<A,A>;", ""),
+        // An object type of another kind.
+        ("L", "L { int v; }", ""),
+        ("B", "B List<A>;", ""),
+        // An object field of another type, or referring to another type.
+        ("O", "O { B r; int n; }", "O { int n; }"),
+        ("O", "O { long r; int n; }", "O { int n; }"),
+    ] {
+        let got = ours.checksum_with_common_schemas(&schemas_only(&text(name, theirs)));
+        let want = ours.checksum_with_common_schemas(&schemas_only(&text(name, without)));
+        assert_ne!(want, all, "{theirs}: the case must leave something out");
+        assert_eq!(got, want, "{theirs}");
+    }
+}
+
+/// A set whose hash key reads a field a filter left out loads, its key
+/// unbound: `hash_key_types` is `None`, `find` finds nothing, and
+/// `contains` scans. Java's reader throws there: the key's path is not
+/// found (`FieldPaths` NOT_FOUND), and `HollowSetTypeReadState.
+/// buildKeyDeriver` tolerates only NOT_BINDABLE (a type left out), as
+/// `HollowMapTypeReadState`'s does.
+#[test]
+fn a_hash_key_on_a_filtered_out_field_is_left_unbound() {
+    let write = crate::write::WriteState::new();
+    let text =
+        "A @PrimaryKey(id) { int id; int x; } S Set<A> @HashKey(id); M Map<A,A> @HashKey(id);";
+    for schema in crate::schema::parse_all(text).unwrap() {
+        write.add_type(schema).unwrap();
+    }
+    let a_type = write.object_type("A").unwrap();
+    let (s_type, m_type) = (write.set_type("S").unwrap(), write.map_type("M").unwrap());
+    let mut w = write.writer();
+    let a: Vec<_> = (0..4)
+        .map(|v| {
+            w.object(&a_type)
+                .set_int(0, v)
+                .set_int(1, -v)
+                .add()
+                .unwrap()
+        })
+        .collect();
+    w.add_set(&s_type, &a[1..]).unwrap();
+    w.add_map(&m_type, &[(a[2], a[0])]).unwrap();
+    drop(w);
+    let mut write = write;
+    let mut blob = Vec::new();
+    write.write_snapshot(&mut blob).unwrap();
+
+    let full = ReadState::read_snapshot(&blob[..]).unwrap();
+    let sets = full.set_type("S").unwrap();
+    assert_eq!(sets.hash_key_types(), Some(&[FieldType::Int][..]));
+    assert_eq!(sets.record(0).unwrap().find(2), Some(a[2]));
+
+    let filter = TypeFilter::new().exclude("A").include_field("A", "x");
+    let state = ReadOptions::new()
+        .filter(filter)
+        .read_snapshot(&blob[..])
+        .unwrap();
+    let (sets, maps) = (state.set_type("S").unwrap(), state.map_type("M").unwrap());
+    assert_eq!(sets.hash_key_types(), None);
+    assert_eq!(maps.hash_key_types(), None);
+    let set = sets.record(0).unwrap();
+    assert_eq!(set.find(2), None);
+    assert!(set.contains(a[2]) && !set.contains(a[0]));
+    let map = maps.record(0).unwrap();
+    assert_eq!(map.find(2), None);
+    assert_eq!(map.get(a[2]), Some(a[0]));
+    read_everything(&state);
+}
+
 /// An empty state has no types, and its tag is Java's initial one.
 #[test]
 fn the_empty_state() {
@@ -650,6 +797,126 @@ fn records_of_zero_bits_cost_nothing_per_claimed_record() {
     let lists = state.list_type("L").unwrap();
     assert_eq!(lists.record(1).map(|l| l.len()), Some(0));
     let _ = state.checksum();
+}
+
+/// A snapshot of one set or map type (`schema`) whose shard has one record
+/// of two empty buckets, its elements (set) or keys (map) `key_bits` wide.
+fn one_empty_record_snapshot(schema: &str, key_bits: i32) -> Vec<u8> {
+    hand_written(schema, 1, |out| {
+        out.write_vint(0).unwrap(); // max ordinal
+        out.write_vint(2).unwrap(); // pointer bits
+        out.write_vint(1).unwrap(); // size bits
+        out.write_vint(key_bits).unwrap(); // element (key) bits
+        if schema.contains("Map") {
+            out.write_vint(1).unwrap(); // value bits
+        }
+        out.write_vlong(2).unwrap(); // total buckets
+        out.write_vlong(1).unwrap(); // header words
+        out.write_words(&[0b0_10]).unwrap(); // ends at 2, size 0
+        out.write_vlong(1).unwrap(); // bucket words
+        out.write_words(&[0b1111]).unwrap(); // all ones: empty buckets
+        out.write_i32(1).unwrap();
+        out.write_words(&[0b1]).unwrap();
+    })
+}
+
+/// A set element or map key width of 0 is refused, in a snapshot and in a
+/// delta. Java never writes it (its writers' widths are
+/// `64 - numberOfLeadingZeros(maxOrdinal + 1)`, at least 1, even without
+/// records: `HollowSetTypeWriteState` line 128, `HollowMapTypeWriteState`
+/// line 140), and an empty bucket's all-ones marker of 0 bits cannot be
+/// told apart: the delta path took such a shard for a list's, so when a
+/// delta widened the keys, the empty buckets of a map record became
+/// entries (its values read as keys: `get` found them).
+#[test]
+fn a_set_element_or_map_key_width_of_zero_is_refused() {
+    let refused = |result: Result<ReadState, Error>, what: &str| match result {
+        Err(Error::Decode(err)) => assert!(
+            matches!(
+                err.root(),
+                DecodeError::Corrupt("a set element or map key width of 0")
+            ),
+            "{what}: {err:?}"
+        ),
+        other => panic!("{what}: {other:?}"),
+    };
+    for schema in ["M Map<A,A>;", "S Set<A>;"] {
+        let snapshot = one_empty_record_snapshot(schema, 0);
+        refused(ReadState::read_snapshot(&snapshot[..]), schema);
+
+        let state = ReadState::read_snapshot(&one_empty_record_snapshot(schema, 1)[..]).unwrap();
+        let header = BlobHeader {
+            origin_randomized_tag: 0,
+            destination_randomized_tag: 1,
+            ..BlobHeader::default()
+        };
+        let delta = hand_written_with(header, schema, 1, |out| {
+            out.write_vint(0).unwrap(); // max ordinal
+            out.write_vlong(0).unwrap(); // removes nothing
+            out.write_vlong(0).unwrap(); // adds nothing
+            out.write_vint(2).unwrap(); // pointer bits
+            out.write_vint(1).unwrap(); // size bits
+            out.write_vint(0).unwrap(); // element (key) bits
+            if schema.contains("Map") {
+                out.write_vint(1).unwrap(); // value bits
+            }
+            out.write_vlong(2).unwrap(); // total buckets
+            out.write_vlong(0).unwrap(); // header words
+            out.write_vlong(0).unwrap(); // bucket words
+        });
+        refused(state.apply_delta(&delta[..]), schema);
+    }
+}
+
+/// The loader checks that a collection header (pointer and size) fits in
+/// 64 bits, but a delta widens the pointers to hold the shard's units: a
+/// set of sizes 62 bits wide and pointers 2 bits wide gets headers of 65
+/// bits when the delta brings its units to 5. Nothing reads a header as one
+/// value, so the records and the checksum read right.
+#[test]
+fn collection_headers_may_widen_past_64_bits() {
+    let snapshot = hand_written("S Set<A>;", 1, |out| {
+        out.write_vint(0).unwrap(); // max ordinal
+        out.write_vint(2).unwrap(); // pointer bits
+        out.write_vint(62).unwrap(); // size bits
+        out.write_vint(2).unwrap(); // element bits
+        out.write_vlong(2).unwrap(); // total buckets
+        out.write_vlong(1).unwrap();
+        out.write_words(&[2 | 1 << 2]).unwrap(); // ends at 2, size 1
+        out.write_vlong(1).unwrap();
+        out.write_words(&[1 | 3 << 2]).unwrap(); // 1, empty
+        out.write_i32(1).unwrap();
+        out.write_words(&[0b1]).unwrap();
+    });
+    let state = ReadState::read_snapshot(&snapshot[..]).unwrap();
+    let header = BlobHeader {
+        origin_randomized_tag: 0,
+        destination_randomized_tag: 1,
+        ..BlobHeader::default()
+    };
+    let delta = hand_written_with(header, "S Set<A>;", 1, |out| {
+        out.write_vint(1).unwrap(); // max ordinal
+        out.write_vlong(0).unwrap(); // removes nothing
+        out.write_vlong(1).unwrap(); // adds ordinal 1
+        out.write_bytes(&[1]).unwrap();
+        out.write_vint(2).unwrap(); // pointer bits
+        out.write_vint(62).unwrap(); // size bits
+        out.write_vint(2).unwrap(); // element bits
+        out.write_vlong(5).unwrap(); // total buckets after the delta
+        out.write_vlong(1).unwrap();
+        out.write_words(&[3 | 1 << 2]).unwrap(); // ends at 3, size 1
+        out.write_vlong(1).unwrap();
+        out.write_words(&[2 | 3 << 2 | 3 << 4]).unwrap(); // 2, empty, empty
+    });
+    let next = state.apply_delta(&delta[..]).unwrap();
+    let sets = next.set_type("S").unwrap();
+    let shard = &sets.coll().shards()[0];
+    assert_eq!(shard.ptr_bits + shard.size_bits, 65);
+    let elements: Vec<Vec<Ordinal>> = sets.records().map(|r| r.iter().collect()).collect();
+    assert_eq!(elements, [vec![1], vec![2]]);
+    assert_eq!(sets.record(1).map(|r| r.len()), Some(1));
+    let _ = next.checksum();
+    read_everything(&next);
 }
 
 /// Ordinal `o` of a type of `n` shards is record `o / n` of shard `o % n`:

@@ -193,7 +193,10 @@ fn expand_into<'s>(
 /// what expanding into each type gives: checking every key of a data model
 /// is then linear in its size, however long its chains of single-field
 /// keys (a hostile blob's schemas may chain every type to the next). What
-/// [`resolve`] accepts, it accepts, with the same reasons.
+/// [`resolve`] accepts, it accepts, with the same reasons, but for an empty
+/// path (or `!` alone), which it refuses: [`resolve`] expands it from the
+/// type itself, as Java does, but a data model declared or generated in
+/// Rust names its key fields.
 pub(crate) struct KeyChecker<'s, L> {
     lookup: L,
     /// The outcome of expanding into each type met so far.
@@ -410,6 +413,200 @@ mod tests {
             not_bindable(bind("A { B b; }", "A", "b")),
             "expanding into a type that is not registered"
         );
+    }
+
+    /// What a path resolves to, as Java's `FieldPaths` names it: the
+    /// segments `Type.name`, or the kind of error.
+    #[derive(Debug, PartialEq, Eq)]
+    enum Want {
+        Path(Vec<String>),
+        Invalid,
+        NotBindable,
+    }
+
+    fn path(segments: &[&str]) -> Want {
+        Want::Path(segments.iter().map(|s| s.to_string()).collect())
+    }
+
+    /// The data model of the table below. `Gone` is referred to but not in
+    /// the model (a type a filter left out, or never registered).
+    const TABLE_MODEL: &str = "
+        Movie @PrimaryKey(id) {
+            long id; String title; Country country; Pair pair; Compound c;
+            ListOfInt tags; MapOfIntToString names; Gone gone; Wrapper w;
+        }
+        String { string value; }
+        Int { int value; }
+        Country @PrimaryKey(code) { String code; int population; }
+        Pair { int a; int b; }
+        Compound @PrimaryKey(a, b) { int a; int b; }
+        Wrapper { ListOfInt list; }
+        Keyed @PrimaryKey(gone) { Gone gone; int x; }
+        KeyedDeep @PrimaryKey(gone.x) { Gone gone; int x; }
+        ListOfInt List<Int>;
+        SetOfInt Set<Int>;
+        SetOfSetOfInt Set<SetOfInt>;
+        MapOfIntToString Map<Int,String>;
+    ";
+
+    fn resolve_in_table(root: &str, path: &str, rules: PathRules) -> Want {
+        let schemas = parse_all(TABLE_MODEL).unwrap();
+        let lookup = |name: &str| schemas.iter().find(|s| s.name() == name);
+        match resolve(lookup, schemas.len(), root, path, rules) {
+            Ok(steps) => {
+                let names: Vec<String> = steps
+                    .iter()
+                    .map(|s| {
+                        let name = match (s.schema, s.kind) {
+                            (Schema::Object(o), StepKind::Field(i)) => o.fields()[i].name(),
+                            (_, StepKind::Element) => "element",
+                            (_, StepKind::MapKey) => "key",
+                            (_, StepKind::MapValue) => "value",
+                            _ => unreachable!(),
+                        };
+                        format!("{}.{name}", s.type_name())
+                    })
+                    .collect();
+                Want::Path(names)
+            }
+            Err(PathError::Invalid(_)) => Want::Invalid,
+            Err(PathError::NotBindable(_)) => Want::NotBindable,
+        }
+    }
+
+    /// Key paths (primary keys, unique keys, the hash keys of sets and
+    /// maps): Java's `FieldPaths.createFieldPathForPrimaryKey` (lines
+    /// 52-65), `createFieldPath` with `autoExpand` unless the path ends in
+    /// `!`, no `element`, `key` or `value`, no full path required. Line
+    /// numbers are those of `FieldPaths.java` in Hollow 7.17.0. Java's
+    /// error kinds map to `Invalid` (NOT_FOUND, NOT_TRAVERSABLE,
+    /// NOT_EXPANDABLE) and `NotBindable` (NOT_BINDABLE).
+    #[test]
+    fn key_paths_resolve_as_java_does() {
+        use Want::*;
+        #[rustfmt::skip]
+        let table: Vec<(&str, &str, Want, &str)> = vec![
+            // (a) What a segment may name: a field of an object type.
+            ("Movie", "id", path(&["Movie.id"]), "141-148"),
+            ("Movie", "nope", Invalid, "141-145: NOT_FOUND"),
+            ("Movie", "id.x", Invalid, "178-181: a value cannot be stepped into"),
+            ("Movie", "country.population", path(&["Movie.country", "Country.population"]), "147-148"),
+            ("Movie", "title.value", path(&["Movie.title", "String.value"]), "147-148"),
+            ("Movie", "a!.b", Invalid, "141-145: `!` only ends a path"),
+            // (b) Expansion at the end of the path: through a single-field
+            // type, repeatedly ...
+            ("Movie", "title", path(&["Movie.title", "String.value"]), "191-196"),
+            // ... through a single-field primary key, resolved as a key path
+            // of its own (and expanded by it).
+            ("Movie", "country", path(&["Movie.country", "Country.code", "String.value"]), "197-213"),
+            // A single-field type is entered by its field, before its key.
+            ("Movie", "w", Invalid, "191-196 then 219-221: Wrapper's field leads to a list"),
+            // No single field and no single-field key: not expandable.
+            ("Movie", "pair", Invalid, "214-218: NOT_EXPANDABLE"),
+            // A field keyed by a compound key is not expanded either: it
+            // needs `c.a`, `c.b`, or `c!` for the reference itself.
+            ("Movie", "c", Invalid, "214-218: NOT_EXPANDABLE"),
+            ("Movie", "c.a", path(&["Movie.c", "Compound.a"]), "147-148"),
+            ("Movie", "c!", path(&["Movie.c"]), "54-55: no expansion"),
+            // A trailing `!` stops the expansion, at a reference ...
+            ("Movie", "title!", path(&["Movie.title"]), "54-55"),
+            // ... and changes nothing on a value field.
+            ("Movie", "id!", path(&["Movie.id"]), "54-55, 184"),
+            // Only one `!` is stripped.
+            ("Movie", "id!!", Invalid, "54-55 then 141-145"),
+            // An empty path expands from the root type itself.
+            ("Movie", "", path(&["Movie.id"]), "123, 184-213"),
+            ("String", "", path(&["String.value"]), "123, 191-196"),
+            ("Pair", "", Invalid, "123, 214-218"),
+            ("Movie", "!", path(&[]), "54-55, 123: no segments"),
+            // (c) `element`, `key` and `value` are not allowed: a key path
+            // never steps into a list, set or map ...
+            ("Movie", "tags.element", Invalid, "173-175: NOT_TRAVERSABLE"),
+            ("Movie", "names.key", Invalid, "173-175: NOT_TRAVERSABLE"),
+            ("SetOfInt", "element", Invalid, "173-175: NOT_TRAVERSABLE"),
+            // ... nor expands into one.
+            ("Movie", "tags", Invalid, "219-221: NOT_EXPANDABLE"),
+            ("Movie", "tags!", path(&["Movie.tags"]), "54-55"),
+            // The hash key of a set of sets (paths from its element type,
+            // a set): nothing but an empty path, which is not expandable.
+            ("SetOfInt", "", Invalid, "123, 219-221"),
+            ("SetOfInt", "value", Invalid, "173-175"),
+            // The key of a map's key type, from it (Int).
+            ("Int", "value", path(&["Int.value"]), "141-148"),
+            // (d) A type not in the model: the root, a segment, or a type
+            // the expansion enters (Java: NOT_BINDABLE at 130-134; entering
+            // one throws a NullPointerException at 188).
+            ("Gone", "x", NotBindable, "130-134"),
+            ("Movie", "gone.x", NotBindable, "130-134"),
+            ("Movie", "gone", NotBindable, "186-188: Java's NullPointerException"),
+            ("Movie", "gone!", path(&["Movie.gone"]), "54-55: not entered"),
+            // Through a single-field key that enters one (Java: the nested
+            // resolution's NullPointerException at 188), or crosses one
+            // (Java: NOT_BINDABLE, wrapped as NOT_EXPANDABLE at 204-210).
+            ("Keyed", "", NotBindable, "197-203, 186-188"),
+            ("KeyedDeep", "", NotBindable, "197-210"),
+        ];
+        for (root, p, want, line) in &table {
+            let (root, path) = (*root, *p);
+            let got = resolve_in_table(root, path, PathRules::KEY);
+            assert_eq!(&got, want, "{root} {path:?} (FieldPaths.java {line})");
+            if !path.trim_end_matches('!').is_empty() {
+                let schemas = parse_all(TABLE_MODEL).unwrap();
+                let lookup = |name: &str| schemas.iter().find(|s| s.name() == name);
+                let checked = KeyChecker::new(lookup).check(root, path);
+                assert_eq!(
+                    checked.map_err(|e| matches!(e, PathError::NotBindable(_))),
+                    match want {
+                        Want::Path(_) => Ok(()),
+                        Invalid => Err(false),
+                        NotBindable => Err(true),
+                    },
+                    "the checker on {root} {path:?}"
+                );
+            }
+        }
+    }
+
+    /// Hash index paths (match and select paths): Java's
+    /// `FieldPaths.createFieldPathForHashIndex` (lines 77-79),
+    /// `createFieldPath` without expansion, stepping into lists and sets
+    /// (`element`) and maps (`key`, `value`), a path ending at a reference
+    /// allowed (it matches the ordinal).
+    #[test]
+    fn hash_index_paths_resolve_as_java_does() {
+        use Want::*;
+        #[rustfmt::skip]
+        let table: Vec<(&str, &str, Want, &str)> = vec![
+            // (a) Segments: fields of object types, and ...
+            ("Movie", "id", path(&["Movie.id"]), "141-148"),
+            ("Movie", "nope", Invalid, "141-145"),
+            ("Movie", "id.x", Invalid, "178-181"),
+            // (c) ... `element` of a list or set, `key` and `value` of a map.
+            ("Movie", "tags.element", path(&["Movie.tags", "ListOfInt.element"]), "149-159"),
+            ("Movie", "tags.element.value", path(&["Movie.tags", "ListOfInt.element", "Int.value"]), "149-159"),
+            ("Movie", "names.key.value", path(&["Movie.names", "MapOfIntToString.key", "Int.value"]), "160-172"),
+            ("Movie", "names.value.value", path(&["Movie.names", "MapOfIntToString.value", "String.value"]), "160-172"),
+            ("Movie", "tags.key", Invalid, "153-156: NOT_FOUND"),
+            ("Movie", "names.element", Invalid, "167-169: NOT_FOUND"),
+            ("SetOfSetOfInt", "element.element.value", path(&["SetOfSetOfInt.element", "SetOfInt.element", "Int.value"]), "149-159"),
+            ("MapOfIntToString", "key", path(&["MapOfIntToString.key"]), "160-172"),
+            // (b) No expansion: a path may end at a reference.
+            ("Movie", "title", path(&["Movie.title"]), "78, 184"),
+            ("Movie", "pair", path(&["Movie.pair"]), "78, 184"),
+            ("Movie", "tags", path(&["Movie.tags"]), "78, 184"),
+            // `!` is not stripped: it is part of a name.
+            ("Movie", "title!", Invalid, "78, 141-145"),
+            // An empty path selects the root record.
+            ("Movie", "", path(&[]), "123, 224"),
+            // (d) A type not in the model.
+            ("Movie", "gone.x", NotBindable, "130-134"),
+            ("Movie", "gone", path(&["Movie.gone"]), "not entered"),
+        ];
+        for (root, p, want, line) in &table {
+            let (root, path) = (*root, *p);
+            let got = resolve_in_table(root, path, PathRules::HASH_INDEX);
+            assert_eq!(&got, want, "{root} {path:?} (FieldPaths.java {line})");
+        }
     }
 
     /// A single-field primary key reached by an expansion is resolved as a

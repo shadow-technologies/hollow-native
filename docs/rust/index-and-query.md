@@ -329,6 +329,13 @@ The generic API offers the same lookups without types:
 [`SetRecord::find`][hollow_native::read::SetRecord::find] and
 [`MapRecord::find`][hollow_native::read::MapRecord::find] return ordinals.
 
+!!! differs "Differs from Java"
+    A hash key that cannot be bound to the state read, because a filter
+    left out a type or a field its paths read, is left unbound: lookups by
+    key find nothing, and `contains` scans the set. Java's reader does the
+    same for a type left out, but throws when loading the snapshot for a
+    field left out.
+
 ## Scanning
 
 Every index on this page answers in constant time but must be built first.

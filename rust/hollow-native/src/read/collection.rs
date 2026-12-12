@@ -27,6 +27,14 @@ use crate::schema::{FieldType, ListSchema, MapSchema, Schema, SetSchema};
 /// shard's max ordinal lie within `headers`, that their end pointers never
 /// decrease and stay within `units`, and that the size of a set or map is
 /// at most its number of buckets.
+///
+/// A header is `ptr_bits + size_bits` bits, and only each part is at most
+/// 64 bits: the loader checks that the two fit in 64 bits in what it reads,
+/// but a shard built by a delta or a reshard widens its pointers to hold
+/// its unit count, and a reshard takes the widest pointer and size of the
+/// old shards, so its headers may be wider. Read the pointer and the size
+/// as two values ([`CollShard::end`], [`CollShard::size`]), never a header
+/// as one.
 #[derive(Debug)]
 pub(crate) struct CollShard {
     /// The number of shard ordinals the shard has room for: its max
@@ -39,7 +47,8 @@ pub(crate) struct CollShard {
     /// The width of a unit.
     pub(crate) unit_bits: u32,
     /// The width of the part of a unit that marks an empty bucket when all
-    /// ones: 0 for lists, the whole unit for sets, the key for maps.
+    /// ones: 0 for lists, the whole unit for sets, the key for maps (never
+    /// 0 for sets and maps: the loader refuses it).
     pub(crate) key_bits: u32,
     pub(crate) headers: PackedArray,
     pub(crate) units: PackedArray,
@@ -429,9 +438,11 @@ impl SetState {
     /// (Java's `getKeyDeriver().getFieldTypes()`).
     ///
     /// `None` when the type declares no hash key, or when the key cannot be
-    /// bound to this state because a type on a key path is not in it
-    /// (filtered out, or absent from the data model); Java then has no key
-    /// deriver either, and [`SetRecord::find`] finds nothing.
+    /// bound to this state: a type on a key path is not in it (filtered
+    /// out, or absent from the data model), where Java has no key deriver
+    /// either, or a path does not resolve in it (a filter left out a field
+    /// it reads), where Java's reader throws. [`SetRecord::find`] then
+    /// finds nothing, and [`SetRecord::contains`] scans the set.
     pub fn hash_key_types(&self) -> Option<&[FieldType]> {
         self.binding.key().map(|key| key.types())
     }

@@ -149,6 +149,14 @@ mod tests {
                 model.iter().copied().collect::<Vec<_>>()
             );
             assert_eq!(set.len_bits(), model.last().map_or(0, |&m| m + 1));
+            // Either set may have more words than the other.
+            for (a, b) in [(&set, &other), (&other, &set)] {
+                let mut u = a.clone();
+                u.union_with(b);
+                let want: BTreeSet<usize> = model.union(&other_model).copied().collect();
+                assert_eq!(u.iter().collect::<BTreeSet<_>>(), want);
+                assert_eq!(u.count(), want.len());
+            }
             set.and_not(&other);
             let difference: Vec<usize> = model.difference(&other_model).copied().collect();
             assert_eq!(set.iter().collect::<Vec<_>>(), difference);
