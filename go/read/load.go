@@ -335,6 +335,13 @@ func readCollShard(in *input, kind schema.Kind, delta *deltaOrdinals) (collShard
 	default:
 		return c, corruptf("unknown schema kind %d", kind)
 	}
+	if kind != schema.ListKind && c.keyBits == 0 {
+		// The empty-bucket marker is all ones in the key's width: with a
+		// width of 0 every bucket would read as empty, and turn into an
+		// entry once a delta or reshard widens the field. Java's widths
+		// are at least 1.
+		return c, corruptf("a set element or map key width of 0")
+	}
 	if c.ptrBits+c.sizeBits > 64 {
 		return c, corruptf("record header of %d bits", c.ptrBits+c.sizeBits)
 	}

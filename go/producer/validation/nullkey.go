@@ -3,7 +3,6 @@
 package validation
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"math"
@@ -123,20 +122,18 @@ type nullKey struct {
 // nullKeysString lists the records as Java does: in the iteration order of
 // the HashMap<Integer, Object[]> Java collects them in, keyed by ordinal,
 // at most MaxDisplayedNullKeys of them. (Java's order differs only for a
-// map bucket holding eight or more ordinals, which it turns into a tree.)
+// map bucket of nine ordinals or more in a table of 64 buckets or more,
+// which it turns into a tree; see javaHashMapOrder.)
 func nullKeysString(nulls []nullKey) string {
-	capacity := int64(16) // HashMap's default, doubled while over 3/4 full
-	for int64(len(nulls)) > capacity*3/4 {
-		capacity *= 2
+	hashes := make([]int32, len(nulls)) // Integer.hashCode is the value
+	for i, n := range nulls {
+		hashes[i] = n.ordinal
 	}
-	bucket := func(ordinal int32) int64 {
-		h := uint32(ordinal)
-		return int64(h^h>>16) & (capacity - 1)
-	}
-	slices.SortStableFunc(nulls, func(a, b nullKey) int { return cmp.Compare(bucket(a.ordinal), bucket(b.ordinal)) })
-	shown := nulls[:min(len(nulls), MaxDisplayedNullKeys)]
+	order := javaHashMapOrder(hashes)
+	shown := order[:min(len(order), MaxDisplayedNullKeys)]
 	parts := make([]string, len(shown))
-	for i, n := range shown {
+	for i, j := range shown {
+		n := nulls[j]
 		parts[i] = fmt.Sprintf("(ordinal=%d, key=%s)", n.ordinal, javafmt.Array(n.key))
 	}
 	s := strings.Join(parts, ", ")

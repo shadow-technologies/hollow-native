@@ -9,6 +9,7 @@
 [blob.Compressor]: https://github.com/shadow-technologies/hollow-native/tree/main/go/blob
 [checksum]: https://github.com/shadow-technologies/hollow-native/tree/main/go/checksum
 [checksum.ForEngine]: https://github.com/shadow-technologies/hollow-native/tree/main/go/checksum
+[checksum.ForEngineWithCommonSchemas]: https://github.com/shadow-technologies/hollow-native/tree/main/go/checksum
 [codegen]: https://github.com/shadow-technologies/hollow-native/tree/main/go/codegen
 [codegen.Generate]: https://github.com/shadow-technologies/hollow-native/tree/main/go/codegen
 [consumer]: https://github.com/shadow-technologies/hollow-native/tree/main/go/consumer

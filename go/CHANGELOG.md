@@ -41,6 +41,11 @@ is in
     `-parity.perf.baseline.toolchain`.
 - `read.Engine.Filtered` reports whether an engine was read with a filter
   that left out a type or a field.
+- `checksum.ForEngineWithCommonSchemas` and `checksum.ForTypeWithSchema`:
+  the checksum of a state over what it has in common with another state
+  whose data model differs (Java's
+  `HollowChecksum.forStateEngineWithCommonSchemas` and
+  `HollowTypeReadState.getChecksum(withSchema)`).
 
 ### Fixed
 
@@ -54,6 +59,63 @@ is in
   whole state that followed the delta, Java ones in particular, ended up
   with wrong records. Restore from an unfiltered state instead, as
   `Producer.Restore` does.
+- The incremental producer refuses a record whose type's primary key ends
+  at a reference (a key field path with a trailing `!`): `AddOrModify`,
+  `AddIfAbsent` and `Delete` of `producer.IncrementalWriteState`, and
+  `AddOrModify`, `AddIfAbsent` and `DeleteRecord` of `write.Mutations`,
+  return an error. Before, such a record was keyed by a position in the
+  record rather than by the referenced ordinal, so it never matched the
+  record it meant: "add or modify" added a duplicate and kept the old
+  record, "add if absent" always added, and a delete did nothing, or
+  matched an unrelated record. Java refuses such a key too. Key the type by
+  a field of the referenced type instead (`field.subfield`, or the field
+  name without `!` when the referenced type has a single field), or delete
+  with `DeleteKey`, which takes the referenced ordinal as a `write.Ref`.
+- Reading a snapshot or a delta refuses a set whose element width, or a
+  map whose key width, is 0 bits, with an error wrapping `read.ErrCorrupt`.
+  Before, such a blob was accepted: every bucket of the set or map read as
+  empty, and turned into a phantom entry once a later delta or a change of
+  the shard count widened the field. Java never writes a width of 0, so
+  only a corrupt or hand-made blob is affected.
+- In the first cycle after a restore (`Producer.Restore`,
+  `write.Engine.RestoreFrom`, `write.RestoreFromRead`), new records fill the
+  holes of the restored state largest first, as Java does, also after
+  `ResetToLastPrepareForNextCycle`. Before, they filled them smallest first,
+  so a Go producer that restored assigned other ordinals than a Java one
+  would, and wrote different (equally valid) blobs. Later cycles still fill
+  holes smallest first. Nothing to change in code that uses ordinals only
+  as Hollow hands them out.
+- After a restore under a data model that added fields to an object type
+  (a producer redeployed with a grown model), a record that equals a
+  restored one in the fields both schemas have keeps the restored ordinal,
+  as in Java. Before, every such record got a new ordinal in the first
+  cycle: the first delta removed and added the whole type again, together
+  with every record referring to it, and left the old ordinals as holes
+  (in the parity scenario `references-model-grows`, a delta of 2,873 bytes
+  instead of Java's 2,171). Consumers ended up with the same data either
+  way; the delta is now as small as Java's. In that first cycle the adds to
+  such a type are serialized, so they do not scale across goroutines; later
+  cycles, and other types, are unaffected.
+- `validation.RecordCountPercentChangeValidator` fails a validation whose
+  threshold is NaN, as Java's does, with no change named in the message.
+  Before, it passed. To leave a change unchecked, leave its threshold
+  function nil.
+- The incremental check of `validation.DuplicateDataDetectionValidator`
+  (`WithIncremental`) lists the keys that duplicate a record of the
+  previous state in the order Java's `HashMap` iterates them, as Java's
+  validator does. Before, they came in the order first seen, so with two or
+  more such keys the message differed from Java's, and with more than ten
+  it could name other keys. The null primary key validator, which already
+  followed that order, now also follows the resize Java makes when nine
+  keys fall in one bucket of a small table. Alerts that match these
+  messages exactly may see the keys in another order.
+- When a cycle changes the data model, the producer's integrity check
+  compares an object type whose schema changed over the fields both
+  schemas have, as Java's does. Before, it left such a type out of the
+  check altogether, so a delta that got its unchanged fields wrong would
+  have passed. A list, set or map type whose schema changed is still left
+  out (Java's check throws for it). A correct cycle passes as before;
+  nothing to change in code.
 
 ## [0.1.0] - 2026-12-10
 

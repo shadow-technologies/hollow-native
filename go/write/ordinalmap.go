@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/maphash"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -77,7 +78,8 @@ const (
 //     another goroutine may be writing.
 //   - Ordinals come from an atomic counter, or, while there are freed
 //     ordinals, from the free list under its own lock; freed ordinals are
-//     reused smallest first, as Java's FreeOrdinalTracker does. From one
+//     reused smallest first, as Java's FreeOrdinalTracker does (largest
+//     first in the cycle after a restore, as Java's then). From one
 //     goroutine ordinals are assigned exactly as by a single-threaded map;
 //     from several, in some interleaving of the same sequence.
 //   - The ordinal-to-record table (locs), and the population bitset a type
@@ -545,6 +547,25 @@ func (s *stripeState) insertEntry(e uint64) {
 	}
 }
 
+// remove empties a bucket, moving the entries after it in its probe
+// sequence back so that each stays reachable from its home bucket
+// (backward-shift deletion).
+func (s *stripeState) remove(bucket int) {
+	mask := len(s.buckets) - 1
+	hole := bucket
+	for j := (hole + 1) & mask; s.buckets[j] != 0; j = (j + 1) & mask {
+		home := int(uint32(s.buckets[j]>>32)) & mask
+		// The entry at j may fill the hole when the hole lies on its probe
+		// path, from home to j.
+		if (j-home)&mask >= (j-hole)&mask {
+			s.buckets[hole] = s.buckets[j]
+			hole = j
+		}
+	}
+	s.buckets[hole] = 0
+	s.count--
+}
+
 // rehash moves the buckets into a table of the given size (a power of two).
 func (s *stripeState) rehash(size int) {
 	old := s.buckets
@@ -660,6 +681,53 @@ func (m *ordinalMap) reserve() {
 		}
 	}
 	m.nfree.Store(int32(len(m.free)))
+}
+
+// supersede stores b under ordinal in place of old, the record stored and
+// indexed there: lookups find b under ordinal, and no longer find old. It
+// marks ordinal in populated (when not nil). It reports false, changing
+// nothing, when old is not indexed under ordinal or b is already indexed.
+// When guard is not nil, it returns errPhaseChanged, changing nothing,
+// unless guard holds want (see getOrAssignGuarded).
+//
+// It takes every stripe's lock, so it is safe alongside concurrent adds,
+// but costs more than one: it serves the first cycle after a restore under
+// a grown data model (restoredObjects), and undoing that cycle.
+func (m *ordinalMap) supersede(ordinal int32, old, b []byte, populated *bitSet, guard *atomic.Uint64, want uint64) (bool, error) {
+	m.lockAll()
+	defer m.unlockAll()
+	if guard != nil && guard.Load() != want {
+		return false, errPhaseChanged
+	}
+	h := m.hash(b)
+	si := m.stripeIndex(h)
+	s := m.stripe(si)
+	if existing, _ := s.find(m, b, h); existing >= 0 {
+		return false, nil
+	}
+	ho := m.hash(old)
+	so := m.stripe(m.stripeIndex(ho))
+	found, bucket := so.find(m, old, ho)
+	if found != ordinal {
+		return false, nil
+	}
+	so.remove(bucket)
+	_, bucket = s.find(m, b, h)
+	page, offset := s.store(b)
+	m.locs[ordinal] = packLoc(si+1, page, offset)
+	s.insert(bucket, h, ordinal)
+	if populated != nil {
+		populated.grow(int32(len(m.locs)))
+		populated.atomicSet(ordinal)
+	}
+	return true, nil
+}
+
+// freeLargestFirst reorders the free ordinals so that the largest is taken
+// first, as Java's FreeOrdinalTracker hands out the holes of a restored
+// state (refilled in ascending order and not sorted). Exclusive.
+func (m *ordinalMap) freeLargestFirst() {
+	slices.Reverse(m.free)
 }
 
 // storeBase appends b to the base pages and points ordinal at it.

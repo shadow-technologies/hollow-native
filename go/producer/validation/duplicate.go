@@ -103,6 +103,10 @@ func WithFieldPaths(fieldPaths ...string) DuplicateDataDetectionOption {
 // setting takes effect at the next cycle; a cycle in which it returns false
 // runs a full scan and drops the retained index. The retained index also
 // follows each announced state incrementally while enabled returns true.
+// The keys an incremental check reports are those added twice in the
+// cycle, in ordinal order, then those that duplicate a record kept from the
+// previous state, in the order Java's HashMap iterates them, as Java
+// reports them.
 func WithIncremental(enabled func() bool) DuplicateDataDetectionOption {
 	return func(v *DuplicateDataDetectionValidator) { v.incremental = enabled }
 }
@@ -279,7 +283,7 @@ func findDuplicateKeysInDelta(lagged, addedKeys *index.UniqueKey, added, populat
 		reported bool
 	}
 	seen := map[string]*entry{}
-	var order []*entry // first-seen order of the added keys
+	var order []*entry // the added keys, in the order first seen
 	var dups [][]any
 	for ordinal := range read.PopulatedOrdinals(added) {
 		if len(dups) >= MaxDisplayedDuplicateKeys {
@@ -302,8 +306,14 @@ func findDuplicateKeysInDelta(lagged, addedKeys *index.UniqueKey, added, populat
 		order = append(order, e)
 	}
 	// An added key matching a previous record is a duplicate if that
-	// record was not removed.
-	for _, e := range order {
+	// record was not removed. Java goes through the keys in the iteration
+	// order of the HashMap<List<Object>, Integer> it collected them in.
+	hashes := make([]int32, len(order))
+	for i, e := range order {
+		hashes[i] = javaListHash(e.key)
+	}
+	for _, i := range javaHashMapOrder(hashes) {
+		e := order[i]
 		if len(dups) >= MaxDisplayedDuplicateKeys {
 			break
 		}

@@ -4,6 +4,7 @@ package write_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/shadow-technologies/hollow-native/go/read"
@@ -331,5 +332,104 @@ func TestApplyMutationsWithPriorStateMatchesTheEngineTraversal(t *testing.T) {
 		if shows.Object.PopulatedCount() != 2 || sets.Set.PopulatedCount() != 2 || maps.Map.PopulatedCount() != 2 {
 			t.Fatalf("%s: shows %d, sets %d, maps %d", apply.name, shows.Object.PopulatedCount(), sets.Set.PopulatedCount(), maps.Map.PopulatedCount())
 		}
+	}
+}
+
+// A primary key path that ends at a reference keys a record by the ordinal
+// it references. A flat record's references are positions in the flat
+// record, not ordinals of the previous state, so its key could never match:
+// such a record is refused when the mutation is made, as Java refuses it
+// ("Cannot extract POJO primary key from a REFERENCE mapped field type").
+// A key given as values, the referenced ordinal, still deletes.
+func TestMutationsRefuseARecordKeyedByAReference(t *testing.T) {
+	e := write.New()
+	for _, s := range []schema.Schema{
+		must(schema.Object("N", []schema.Field{{Name: "v", Type: schema.Int}})),
+		must(schema.Object("M", []schema.Field{
+			{Name: "n", Type: schema.Reference, ReferencedType: "N"},
+			{Name: "s", Type: schema.String},
+		}, "n!")),
+	} {
+		if err := e.AddType(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, r := range []struct {
+		v int32
+		s string
+	}{{1, "a"}, {2, "b"}} {
+		n, err := e.Add("N", write.Record{"v": r.v})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.Add("M", write.Record{"n": write.Ref(n), "s": r.s}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prior := cycle(t, e, nil)
+
+	flatM := func(v int32, s string) *write.FlatRecord {
+		w := write.NewFlatRecordWriter(e)
+		n, _ := w.NewObjectRecord("N")
+		n.SetInt("v", v)
+		no, err := w.AddObject(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, _ := w.NewObjectRecord("M")
+		m.SetReference("n", no)
+		m.SetString("s", s)
+		if _, err := w.AddObject(m); err != nil {
+			t.Fatal(err)
+		}
+		f, err := w.Generate()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	m := e.NewMutations()
+	for _, op := range []struct {
+		name string
+		do   func() error
+	}{
+		{"AddOrModify", func() error { return m.AddOrModify(flatM(1, "a2")) }},
+		{"AddIfAbsent", func() error { return m.AddIfAbsent(flatM(2, "b2")) }},
+		{"DeleteRecord", func() error { return m.DeleteRecord(flatM(2, "b")) }},
+	} {
+		err := op.do()
+		if err == nil || !strings.Contains(err.Error(), "ends at a reference") {
+			t.Errorf("%s: error %v, want one saying the key ends at a reference", op.name, err)
+		}
+	}
+	if m.Len() != 0 {
+		// Before the fix: each change was keyed by the position of N in
+		// its flat record (0), which the previous state reads as the
+		// ordinal of N(1).
+		if err := e.ApplyMutationsWithPriorState(m, prior); err != nil {
+			t.Fatal(err)
+		}
+		state := snapshot(t, e)
+		mt, _ := state.Type("M")
+		t.Fatalf("%d changes were accepted; the state holds %d M records", m.Len(), mt.Object.PopulatedCount())
+	}
+
+	// By value, the key is the referenced ordinal: N(1) is at 0.
+	m = e.NewMutations()
+	if err := m.Delete(write.RecordKey{Type: "M", Key: []any{write.Ref(0)}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ApplyMutationsWithPriorState(m, prior); err != nil {
+		t.Fatal(err)
+	}
+	state := snapshot(t, e)
+	mt, _ := state.Type("M")
+	var got []string
+	for o := range mt.Object.Ordinals() {
+		s, _ := mt.Object.ReadString(o, "s")
+		got = append(got, s)
+	}
+	if !slices.Equal(got, []string{"b"}) {
+		t.Fatalf("after deleting by the referenced ordinal, M holds %v, want [b]", got)
 	}
 }

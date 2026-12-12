@@ -46,14 +46,66 @@ func ForEngine(engine read.Engine) int32 {
 	return total.value
 }
 
+// ForEngineWithCommonSchemas returns the checksum of engine over the types
+// and fields it has in common with other: each type's checksum against the
+// other's schema of the type (ForTypeWithSchema), folded in type name
+// order, leaving out the types other lacks and those ForTypeWithSchema
+// leaves out. It is Java's
+// HollowChecksum.forStateEngineWithCommonSchemas(engine, other) wherever
+// Java computes one; where Java throws, it leaves the type out (see
+// ForTypeWithSchema). Only other's schemas are read.
+//
+// Two states that hold the same data in what they have in common have the
+// same checksum computed against each other, whatever else each holds:
+// ForEngineWithCommonSchemas(a, b) == ForEngineWithCommonSchemas(b, a).
+func ForEngineWithCommonSchemas(engine, other read.Engine) int32 {
+	types := slices.Clone(engine.Types)
+	sort.Slice(types, func(i, j int) bool { return types[i].Schema.Name < types[j].Schema.Name })
+	var total Checksum
+	for _, typ := range types {
+		theirs, ok := other.Type(typ.Schema.Name)
+		if !ok {
+			continue
+		}
+		if sum, ok := ForTypeWithSchema(typ, theirs.Schema); ok {
+			total.ApplyInt(sum)
+		}
+	}
+	return total.value
+}
+
 // ForType returns the checksum of one type against its own schema
 // (HollowTypeReadState.getChecksum). Shards are folded in order, each over
 // its populated ordinals in ascending order.
 func ForType(typ read.TypeState) int32 {
+	sum, _ := ForTypeWithSchema(typ, typ.Schema)
+	return sum
+}
+
+// ForTypeWithSchema returns the checksum of one type against another
+// schema of it, with (HollowTypeReadState.getChecksum(withSchema)), and
+// whether the type is covered at all:
+//
+//   - an object type is checksummed over the fields both schemas have with
+//     the same type (and, for a reference, the same referenced type), as
+//     Java's does over HollowObjectSchema.findCommonSchema;
+//   - a list, set or map type is checksummed only when the two schemas are
+//     equal (element types, key and value types, hash key); otherwise it
+//     is left out, where Java throws ("cannot calculate checksum with
+//     unequal schemas");
+//   - a type whose kind differs in with is left out, where Java throws.
+//
+// Java also throws for an object field of the same name with another type;
+// such a field is left out here, the other fields kept. Whether a type is
+// covered depends on the two schemas only.
+func ForTypeWithSchema(typ read.TypeState, with schema.Schema) (int32, bool) {
+	if typ.Schema.Kind != with.Kind || with.Kind != schema.ObjectKind && !schemasEqual(typ.Schema, with) {
+		return 0, false
+	}
 	var c Checksum
 	switch {
 	case typ.Object != nil:
-		applyObject(&c, typ.Object)
+		applyObject(&c, typ.Object, commonFields(typ.Object.Schema, with))
 	case typ.List != nil:
 		l := typ.List
 		for s := range l.Shards {
@@ -101,7 +153,32 @@ func ForType(typ read.TypeState) int32 {
 			})
 		}
 	}
-	return c.value
+	return c.value, true
+}
+
+// schemasEqual reports whether two list, set or map schemas are equal, as
+// Java's HollowSchema.equals compares them.
+func schemasEqual(a, b schema.Schema) bool {
+	return a.Name == b.Name && a.Kind == b.Kind && a.Element == b.Element &&
+		a.Key == b.Key && a.Value == b.Value && slices.Equal(a.HashKey, b.HashKey)
+}
+
+// commonFields returns the positions in s of the fields with has with the
+// same name and type (and referenced type), in field name order.
+func commonFields(s, with schema.Schema) []int {
+	var fields []int
+	for i, f := range s.Fields {
+		for _, g := range with.Fields {
+			if g.Name == f.Name {
+				if g.Type == f.Type && (f.Type != schema.Reference || g.ReferencedType == f.ReferencedType) {
+					fields = append(fields, i)
+				}
+				break
+			}
+		}
+	}
+	sort.Slice(fields, func(i, j int) bool { return s.Fields[fields[i]].Name < s.Fields[fields[j]].Name })
+	return fields
 }
 
 // forShardOrdinals calls fn for the populated ordinals of shard s, in
@@ -137,17 +214,10 @@ func hashTableSize(size, buckets uint64) uint64 {
 }
 
 // applyObject folds an object type: per shard and ordinal, the ordinal, then
-// every field in field-name order. A fixed-length field contributes its raw
-// value, or Integer.MAX_VALUE when all ones; a variable-length field the
-// hash of its bytes, or -1 when null.
-func applyObject(c *Checksum, obj *read.ObjectState) {
-	fields := make([]int, len(obj.Schema.Fields))
-	for i := range fields {
-		fields[i] = i
-	}
-	sort.Slice(fields, func(i, j int) bool {
-		return obj.Schema.Fields[fields[i]].Name < obj.Schema.Fields[fields[j]].Name
-	})
+// each of the given fields (in field-name order). A fixed-length field
+// contributes its raw value, or Integer.MAX_VALUE when all ones; a
+// variable-length field the hash of its bytes, or -1 when null.
+func applyObject(c *Checksum, obj *read.ObjectState, fields []int) {
 	for s := range obj.Shards {
 		sh := &obj.Shards[s]
 		forShardOrdinals(obj.Populated, len(obj.Shards), s, func(ordinal int32) {

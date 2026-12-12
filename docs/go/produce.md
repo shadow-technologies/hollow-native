@@ -197,7 +197,10 @@ Because it loads the announced state the way a consumer does, the restore
 works when the producer publishes [snapshots between deltas](#snapshots-between-deltas).
 Initialize the data model first (`InitializeDataModelFromStructs` or
 `InitializeDataModel`), so that the producer can carry restored types over to
-a changed data model; the [Walkthrough](walkthrough.md#restoring-at-startup)
+a changed data model. A type whose schema gained fields keeps its ordinals:
+in the first cycle, a record equal to a restored one in the fields both
+schemas have takes the restored record's ordinal, as in Java, so the first
+delta changes only what changed. The [Walkthrough](walkthrough.md#restoring-at-startup)
 shows the complete start-up sequence. A state you already hold, such as a
 consumer's `Engine()`, can be restored with `Producer.RestoreState` instead;
 the consumer's state is not modified by the producer and stays usable. It
@@ -263,7 +266,12 @@ Its [`producer.IncrementalWriteState`][producer.IncrementalWriteState] has
 primary key, `AddIfAbsent`, `Delete` (by a record's key) and `DeleteKey`.
 Every type changed this way must declare a primary key. Records can be
 structs or [`write.FlatRecord`][write.FlatRecord] values (see
-[Flat records](add-records.md#flat-records)).
+[Flat records](add-records.md#flat-records)). A record cannot be changed by
+a key whose field path ends at a reference (a trailing `!`): its key would
+be the ordinal of the referenced record, which only the previous state
+knows. `AddOrModify`, `AddIfAbsent` and `Delete` refuse such a record with
+an error, as Java does; `DeleteKey` takes the referenced ordinal as a
+`write.Ref`.
 
 !!! differs "Differs from Java"
     Records are added in the order their keys were first changed in the

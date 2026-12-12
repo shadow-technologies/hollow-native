@@ -442,9 +442,24 @@ func TestRestoreFromStateWithHoles(t *testing.T) {
 	if add(4) != 4 || add(1) != 1 {
 		t.Fatalf("restored records changed ordinals")
 	}
-	// New records fill the holes, smallest first.
-	if a, b := add(100), add(101); a != 0 || b != 2 {
-		t.Fatalf("new records after restore got %d, %d; want 0, 2", a, b)
+	// New records fill the holes largest first in the first cycle after
+	// the restore, as Java's FreeOrdinalTracker hands them out then
+	// (refilled in ascending order, not sorted).
+	if a, b := add(100), add(101); a != 3 || b != 2 {
+		t.Fatalf("new records after restore got %d, %d; want 3, 2", a, b)
+	}
+	// A reset restores again (Java's resetToLastPrepareForNextCycle): the
+	// same order.
+	restored.ResetToLastPrepareForNextCycle()
+	if got := []int32{add(4), add(1), add(100), add(101)}; !slices.Equal(got, []int32{4, 1, 3, 2}) {
+		t.Fatalf("after a reset, ordinals %v; want [4 1 3 2]", got)
+	}
+	state = cycle(t, restored, state)
+	// Later cycles fill holes smallest first.
+	add(4)
+	state = cycle(t, restored, state) // ordinal 4; holes at 0 to 3
+	if got := []int32{add(4), add(7), add(8)}; !slices.Equal(got, []int32{4, 0, 1}) {
+		t.Fatalf("in a later cycle, ordinals %v; want [4 0 1]", got)
 	}
 	cycle(t, restored, state)
 }

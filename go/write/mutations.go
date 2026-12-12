@@ -5,6 +5,7 @@ package write
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/shadow-technologies/hollow-native/go/internal/keypath"
@@ -62,19 +63,25 @@ func (e *Engine) NewMutations() *Mutations {
 
 // AddOrModify adds a record, replacing the record of the previous state
 // with the same primary key (and whatever it alone referenced).
+//
+// It returns an error when a primary key path of the record's type ends at
+// a reference (a trailing "!"): a record cannot be keyed by the ordinal it
+// references, as in Java. Delete, given the referenced ordinal, can.
 func (m *Mutations) AddOrModify(r *FlatRecord) error {
 	return m.putRecord(r, addOrModify)
 }
 
 // AddIfAbsent adds a record unless the previous state holds one with the
-// same primary key, or a change for that key was already made.
+// same primary key, or a change for that key was already made. A key path
+// that ends at a reference is refused, as by AddOrModify.
 func (m *Mutations) AddIfAbsent(r *FlatRecord) error {
 	return m.putRecord(r, addIfAbsent)
 }
 
 // Delete removes the record with the given primary key (and whatever it
 // alone referenced). Deleting a key the previous state does not hold does
-// nothing.
+// nothing. A key path that ends at a reference (a trailing "!") takes the
+// referenced record's ordinal in the previous state, as a Ref.
 func (m *Mutations) Delete(key RecordKey) error {
 	enc, err := m.encoder(key.Type)
 	if err != nil {
@@ -88,7 +95,8 @@ func (m *Mutations) Delete(key RecordKey) error {
 	return nil
 }
 
-// DeleteRecord removes the record with the same primary key as r.
+// DeleteRecord removes the record with the same primary key as r. A key
+// path that ends at a reference is refused, as by AddOrModify.
 func (m *Mutations) DeleteRecord(r *FlatRecord) error {
 	k, err := m.flatKey(r)
 	if err != nil {
@@ -154,6 +162,15 @@ func (m *Mutations) flatKey(r *FlatRecord) (string, error) {
 	enc, err := m.encoder(r.Type())
 	if err != nil {
 		return "", err
+	}
+	if enc.referencePath != "" {
+		// A flat record's references are positions in the flat record, the
+		// previous state's are ordinals: the keys could never be compared.
+		// Java refuses such a key too ("Cannot extract POJO primary key from
+		// a REFERENCE mapped field type").
+		return "", fmt.Errorf("type %s: primary key path %s ends at a reference, which cannot key a record to add or delete: "+
+			"key the type by fields of the referenced type (%s.<field>), or delete by the referenced ordinal with Delete",
+			enc.typeName, enc.referencePath, strings.TrimSuffix(enc.referencePath, "!"))
 	}
 	k, err := enc.appendFromFlat(nil, r)
 	return string(k), err
@@ -315,6 +332,10 @@ func (e *Engine) closureInPriorState(remove ordinalSets, prior *read.Engine) ord
 type keyEncoder struct {
 	typeName string
 	paths    [][]keyStep
+	// referencePath is the first key path that ends at a reference (a
+	// trailing "!", or a referenced type whose own key does), if any: a
+	// record cannot be keyed by it, only a key given as values.
+	referencePath string
 }
 
 func (e *Engine) newKeyEncoder(typeName string) (*keyEncoder, error) {
@@ -341,6 +362,10 @@ func (e *Engine) newKeyEncoder(typeName string) (*keyEncoder, error) {
 		}
 		if len(steps) == 0 {
 			return nil, fmt.Errorf("primary key %s.%s names no field", typeName, path)
+		}
+		last := steps[len(steps)-1]
+		if enc.referencePath == "" && last.ts.layout.types[last.field] == schema.Reference {
+			enc.referencePath = path
 		}
 		enc.paths = append(enc.paths, steps)
 	}

@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/shadow-technologies/hollow-native/go/checksum"
 	"github.com/shadow-technologies/hollow-native/go/read"
+	"github.com/shadow-technologies/hollow-native/go/schema"
 )
 
 // checkIntegrity reads the snapshot back and, continuing a delta chain,
@@ -47,25 +49,29 @@ func (p *Producer) checkIntegrity(ls listeners, version int64, art *artifacts, s
 		return pending, nil
 	}
 	current := p.current.Engine
-	// The types both states have, fixed before either changes, so each
-	// branch below reads only its own state.
+	// The types both states have, with their schemas in each, fixed
+	// before either changes, so each branch below reads only its own
+	// state. Each state is checksummed against the other's schemas
+	// (schemas[1] are pending's, schemas[0] current's), as Java's
+	// forStateEngineWithCommonSchemas(current, pending) and (pending,
+	// current); a delta leaves a state's schemas as they were.
 	common := commonTypes(current, pending)
 	var currentSum, pendingSum int32
 	parallel(
-		func() { currentSum = typesChecksum(current, common) },
-		func() { pendingSum = typesChecksum(pending, common) },
+		func() { currentSum = typesChecksum(current, common, 1) },
+		func() { pendingSum = typesChecksum(pending, common, 0) },
 	)
 	var forwardErr, reverseErr error
 	var forwardSum, reverseSum int32
 	parallel(
 		func() {
 			if forwardErr = applyDeltaBlob(current, art.delta); forwardErr == nil {
-				forwardSum = typesChecksum(current, common)
+				forwardSum = typesChecksum(current, common, 1)
 			}
 		},
 		func() {
 			if reverseErr = applyDeltaBlob(pending, art.reverseDelta); reverseErr == nil {
-				reverseSum = typesChecksum(pending, common)
+				reverseSum = typesChecksum(pending, common, 0)
 			}
 		},
 	)
@@ -172,34 +178,49 @@ func parallel(fns ...func()) {
 	wg.Wait()
 }
 
-// commonTypes returns the names of the types two states have in common,
-// by name and schema, sorted (the types
-// HollowChecksum.forStateEngineWithCommonSchemas covers).
-func commonTypes(a, b *read.Engine) []string {
-	var names []string
-	for _, t := range a.Types {
-		if o, ok := b.Type(t.Schema.Name); ok && o.Schema.String() == t.Schema.String() {
-			names = append(names, t.Schema.Name)
-		}
-	}
-	slices.Sort(names)
-	return names
+// commonType is a type two states have, with its schema in each.
+type commonType struct {
+	name    string
+	schemas [2]schema.Schema // in the first state given to commonTypes, and in the second
 }
 
-// typesChecksum is the checksum of the named types of a state (in the
-// given order), with the types' checksums computed concurrently. A type the
-// state lacks counts as empty.
-func typesChecksum(state *read.Engine, names []string) int32 {
-	sums := make([]int32, len(names))
+// commonTypes returns the types two states have in common, sorted by name:
+// those HollowChecksum.forStateEngineWithCommonSchemas covers, each
+// compared over what its two schemas have in common (see
+// checksum.ForTypeWithSchema). A type of another kind in each, or a list,
+// set or map type whose schemas differ, is left out, where Java throws.
+func commonTypes(a, b *read.Engine) []commonType {
+	var common []commonType
+	for _, t := range a.Types {
+		o, ok := b.Type(t.Schema.Name)
+		if !ok {
+			continue
+		}
+		// Coverage depends on the schemas alone: ask with no records.
+		if _, ok := checksum.ForTypeWithSchema(read.TypeState{Schema: t.Schema}, o.Schema); !ok {
+			continue
+		}
+		common = append(common, commonType{name: t.Schema.Name, schemas: [2]schema.Schema{t.Schema, o.Schema}})
+	}
+	slices.SortFunc(common, func(x, y commonType) int { return strings.Compare(x.name, y.name) })
+	return common
+}
+
+// typesChecksum is the checksum of the given types of a state (in the
+// given order), each against its schema in the other state (schemas[other]
+// of each type), with the types' checksums computed concurrently. A type
+// the state lacks counts as empty.
+func typesChecksum(state *read.Engine, common []commonType, other int) int32 {
+	sums := make([]int32, len(common))
 	var next atomic.Int64
 	var wg sync.WaitGroup
-	for range min(runtime.GOMAXPROCS(0), len(names)) {
+	for range min(runtime.GOMAXPROCS(0), len(common)) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for i := int(next.Add(1) - 1); i < len(names); i = int(next.Add(1) - 1) {
-				if t, ok := state.Type(names[i]); ok {
-					sums[i] = checksum.ForType(t)
+			for i := int(next.Add(1) - 1); i < len(common); i = int(next.Add(1) - 1) {
+				if t, ok := state.Type(common[i].name); ok {
+					sums[i], _ = checksum.ForTypeWithSchema(t, common[i].schemas[other])
 				}
 			}
 		}()
@@ -215,5 +236,5 @@ func typesChecksum(state *read.Engine, names []string) int32 {
 // commonChecksum is the checksum of the types a state has in common with
 // another.
 func commonChecksum(state, other *read.Engine) int32 {
-	return typesChecksum(state, commonTypes(state, other))
+	return typesChecksum(state, commonTypes(state, other), 1)
 }

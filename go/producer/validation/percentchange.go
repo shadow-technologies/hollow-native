@@ -21,7 +21,9 @@ const recordCountPercentChangeName = "com.netflix.hollow.api.producer.validation
 // 1%), read at every validation (Java's RecordCountPercentChangeValidator.
 // Threshold). A nil threshold is not checked. RemovedPercentageThreshold
 // and UpdatedPercentageThreshold must be between 0 and 1,
-// AddedPercentageThreshold at least 0.
+// AddedPercentageThreshold at least 0. As in Java, a threshold that turns
+// negative after construction is not checked, and a NaN threshold fails
+// every validation that has a previous state to compare with.
 type RecordCountPercentChangeThreshold struct {
 	// RemovedPercentageThreshold returns the largest fraction of records
 	// a cycle may remove, exclusive.
@@ -121,11 +123,15 @@ func (v *RecordCountPercentChangeValidator) Validate(_ context.Context, state *p
 		Detail("removedPercentageThreshold", removedThreshold).
 		Detail("updatedPercentageThreshold", updatedThreshold)
 
+	// A negative threshold is not checked. The comparisons are Java's, so a
+	// NaN threshold fails the validation, without naming a change in the
+	// message, as in Java.
+	within := func(percent, threshold float32) bool { return threshold < 0 || percent < threshold }
 	addedOver := addedThreshold >= 0 && addedPercent >= addedThreshold
 	removedOver := removedThreshold >= 0 && removedPercent >= removedThreshold
 	updatedOver := updatedThreshold >= 0 && updatedPercent >= updatedThreshold
 	pct := func(f float32) string { return javafmt.Fixed(f*100, 2) }
-	if !addedOver && !removedOver && !updatedOver {
+	if within(addedPercent, addedThreshold) && within(removedPercent, removedThreshold) && within(updatedPercent, updatedThreshold) {
 		return b.Passed(fmt.Sprintf("%s added=%s%% (<%s%%), removed=%s%% (<%s%%), updated=%s%% (<%s%%)",
 			v.Name(), pct(addedPercent), pct(addedThreshold), pct(removedPercent),
 			pct(removedThreshold), pct(updatedPercent), pct(updatedThreshold)))

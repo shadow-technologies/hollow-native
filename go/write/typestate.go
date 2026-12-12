@@ -29,6 +29,14 @@ type typeState struct {
 	resetNumShards int32
 	pinned         bool
 
+	// freshRestore is set by a restore until the next cycle: the holes of
+	// the restored state are handed out largest first, after a reset too,
+	// as Java's are.
+	freshRestore bool
+	// restored is set by a restore under a schema with fields the read
+	// state lacks, until the next cycle (see restoredObjects).
+	restored *restoredObjects
+
 	ords     *ordinalMap
 	current  bitSet
 	previous bitSet
@@ -64,7 +72,13 @@ func (ts *typeState) addIn(rec []byte, want uint64) (int32, error) {
 	if want&phaseWriting != 0 {
 		return -1, ErrNotAcceptingRecords
 	}
-	ordinal, _, err := ts.ords.getOrAssignGuarded(rec, &ts.current, &ts.engine.phase, want)
+	var ordinal int32
+	var err error
+	if r := ts.restored; r != nil {
+		ordinal, err = r.assign(ts, rec, want)
+	} else {
+		ordinal, _, err = ts.ords.getOrAssignGuarded(rec, &ts.current, &ts.engine.phase, want)
+	}
 	switch err {
 	case nil:
 		return ordinal, nil
@@ -93,6 +107,7 @@ func (ts *typeState) prepareForNextCycle() {
 	ts.current.clearAll()
 	ts.current.grow(int32(len(ts.ords.locs))) // adds mark it without growing it
 	ts.resetNumShards = ts.numShards
+	ts.freshRestore, ts.restored = false, nil
 	ts.plan, ts.revPlan = nil, nil
 }
 
@@ -100,6 +115,12 @@ func (ts *typeState) resetToLastPrepareForNextCycle() {
 	ts.numShards = ts.resetNumShards
 	ts.current.clearAll()
 	ts.ords.compact(&ts.previous)
+	if ts.restored != nil {
+		ts.restored.reset(ts)
+	}
+	if ts.freshRestore {
+		ts.ords.freeLargestFirst()
+	}
 	ts.plan, ts.revPlan = nil, nil
 }
 

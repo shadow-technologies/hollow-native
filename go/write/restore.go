@@ -3,6 +3,7 @@
 package write
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/binary"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"math"
 	"math/bits"
 	"slices"
+	"sync"
 
 	"github.com/shadow-technologies/hollow-native/go/read"
 	"github.com/shadow-technologies/hollow-native/go/schema"
@@ -49,12 +51,19 @@ func RestoreFromRead(state read.Engine) (*Engine, error) {
 // (HollowWriteStateEngine.restoreFrom), so the next cycle produces a delta
 // from it. Every record keeps its ordinal, holes included: a record added
 // again in the next cycle gets the ordinal it had, records not added again
-// are removed by the delta, and new records fill the holes first.
+// are removed by the delta, and new records fill the holes first: largest
+// first in that cycle, as Java hands out the holes of a restored state
+// (after ResetToLastPrepareForNextCycle too), smallest first in later ones.
 //
 // Only registered types are restored; types of the read state the engine
 // does not have are ignored. A registered object type whose schema differs
-// from the read state's is restored field by field, by name. A type with a
-// fixed shard count must match the read state's.
+// from the read state's is restored field by field, by name. When the
+// engine's schema has fields the read state lacks, a record added in the
+// next cycle that equals a restored record in the fields both have takes
+// the restored record's ordinal, unless another record of the cycle took
+// it (Java's reuseOrdinalFromRestoredState): the delta then leaves the
+// record, and those referring to it, alone. A type with a fixed shard count
+// must match the read state's.
 //
 // The read state must be the whole published state: one read with a type
 // filter ([read.Engine.Filtered]) is refused with [ErrFilteredState].
@@ -152,6 +161,8 @@ func (ts *typeState) restore(t read.TypeState) error {
 		return err
 	}
 	ts.ords.reserve()
+	ts.ords.freeLargestFirst()
+	ts.freshRestore = true
 	return nil
 }
 
@@ -181,11 +192,20 @@ func restoreRecords(ts *typeState, populated []uint64, isPopulated func(int32) b
 func (ts *typeState) restoreObjects(state *read.ObjectState) error {
 	fields := ts.layout.schema.Fields
 	source := make([]int, len(fields))
+	var lacking []bool
 	for i, f := range fields {
 		source[i] = -1
 		if j := state.FieldIndex(f.Name); j >= 0 && sameField(state.Schema.Fields[j], f) {
 			source[i] = j
+		} else {
+			if lacking == nil {
+				lacking = make([]bool, len(fields))
+			}
+			lacking[i] = true
 		}
+	}
+	if lacking != nil && state.PopulatedCount() > 0 {
+		ts.restored = &restoredObjects{lacking: lacking}
 	}
 	r := newObjectRecord(ts.layout)
 	return restoreRecords(ts, state.Populated, state.IsPopulated, func(ordinal int32, b []byte) []byte {
@@ -237,4 +257,101 @@ func (ts *typeState) restoreObjects(state *read.ObjectState) error {
 
 func sameField(a, b schema.Field) bool {
 	return a.Type == b.Type && a.ReferencedType == b.ReferencedType
+}
+
+// restoredObjects keeps the ordinals of an object type restored under a
+// schema with fields the read state lacks, in the first cycle after the
+// restore.
+//
+// The restored records hold null in those fields, while a record added in
+// that cycle usually sets them, and so differs from every restored record:
+// without more, every record would get a new ordinal, and the first delta
+// would remove and add the whole type again, and every record referring to
+// it. Java (HollowTypeWriteState.reuseOrdinalFromRestoredState) looks such
+// a record up among the restored records by the fields both schemas have,
+// and gives it the ordinal of the one it matches, unless a record of the
+// cycle took that ordinal already. The same is done here: the record looked
+// up is the new one with the lacking fields null, in the type's own ordinal
+// map, and a record that takes over an ordinal supersedes the restored one
+// in the map.
+//
+// Adds to such a type are serialized during that cycle. Every other type,
+// and every later cycle, keeps the map's concurrent path: typeState.addIn
+// only checks that restored is nil.
+type restoredObjects struct {
+	lacking []bool // per field of the engine's schema: null in every restored record
+
+	mu sync.Mutex
+	// claimed holds the ordinals an add of this cycle took.
+	claimed bitSet
+	// superseded holds the restored records another record took the
+	// ordinal of, for ResetToLastPrepareForNextCycle to put back.
+	superseded []supersededRecord
+	form       []byte // scratch: a record with the lacking fields null
+}
+
+type supersededRecord struct {
+	ordinal int32
+	record  []byte
+}
+
+// assign finds or assigns the ordinal of the serialized object record rec,
+// for typeState.addIn: the record's own if the map holds it, else that of
+// the restored record it equals in the fields the read state has (when the
+// restored record is still there and no add of the cycle took its
+// ordinal), else a new one.
+func (r *restoredObjects) assign(ts *typeState, rec []byte, want uint64) (int32, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	m := ts.ords
+	if m.get(rec) < 0 {
+		r.form = restoredForm(r.form[:0], rec, ts.layout.types, r.lacking)
+		if !bytes.Equal(r.form, rec) {
+			if o := m.get(r.form); o >= 0 && ts.previous.get(o) && !r.claimed.get(o) {
+				ok, err := m.supersede(o, r.form, rec, &ts.current, &ts.engine.phase, want)
+				if err != nil {
+					return -1, err
+				}
+				if ok {
+					r.claimed.set(o)
+					r.superseded = append(r.superseded, supersededRecord{o, bytes.Clone(r.form)})
+					return o, nil
+				}
+			}
+		}
+	}
+	o, _, err := m.getOrAssignGuarded(rec, &ts.current, &ts.engine.phase, want)
+	if err == nil {
+		r.claimed.set(o)
+	}
+	return o, err
+}
+
+// reset undoes the cycle's adds after the type's map was compacted to the
+// previous cycle's records: every superseded restored record is stored
+// under its ordinal again. Exclusive.
+func (r *restoredObjects) reset(ts *typeState) {
+	for _, s := range r.superseded {
+		if rec := ts.ords.record(s.ordinal); rec != nil {
+			_, _ = ts.ords.supersede(s.ordinal, bytes.Clone(rec), s.record, nil, nil, 0)
+		}
+	}
+	r.superseded = r.superseded[:0]
+	r.claimed.clearAll()
+}
+
+// restoredForm appends rec, an object record of fields of types, with the
+// fields lacking marks null.
+func restoredForm(dst, rec []byte, types []schema.FieldType, lacking []bool) []byte {
+	pos := 0
+	for i, t := range types {
+		end := skipField(rec, pos, t)
+		if lacking[i] {
+			dst = appendNull(dst, t)
+		} else {
+			dst = append(dst, rec[pos:end]...)
+		}
+		pos = end
+	}
+	return dst
 }
