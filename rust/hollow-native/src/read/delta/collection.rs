@@ -122,7 +122,12 @@ struct Builder {
 }
 
 impl Builder {
+    /// A builder of `out`'s shape for `total` units. Its headers may be
+    /// wider than 64 bits (see [`CollShard`]): each part is at most 64, and
+    /// the pointers hold `total`.
     fn new(out: CollShard, total: u64) -> Result<Self, DecodeError> {
+        debug_assert!(out.ptr_bits <= 64 && out.size_bits <= 64);
+        debug_assert!(bits_needed(total) <= out.ptr_bits);
         let headers = PackedArrayMut::try_new(header_bits(&out) * u64::from(out.records))
             .ok_or_else(out_of_memory)?;
         // The units are those of the old shard and of the delta: memory

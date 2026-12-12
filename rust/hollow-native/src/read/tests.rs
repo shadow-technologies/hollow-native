@@ -813,6 +813,57 @@ fn a_set_element_or_map_key_width_of_zero_is_refused() {
     }
 }
 
+/// The loader checks that a collection header (pointer and size) fits in
+/// 64 bits, but a delta widens the pointers to hold the shard's units: a
+/// set of sizes 62 bits wide and pointers 2 bits wide gets headers of 65
+/// bits when the delta brings its units to 5. Nothing reads a header as one
+/// value, so the records and the checksum read right.
+#[test]
+fn collection_headers_may_widen_past_64_bits() {
+    let snapshot = hand_written("S Set<A>;", 1, |out| {
+        out.write_vint(0).unwrap(); // max ordinal
+        out.write_vint(2).unwrap(); // pointer bits
+        out.write_vint(62).unwrap(); // size bits
+        out.write_vint(2).unwrap(); // element bits
+        out.write_vlong(2).unwrap(); // total buckets
+        out.write_vlong(1).unwrap();
+        out.write_words(&[2 | 1 << 2]).unwrap(); // ends at 2, size 1
+        out.write_vlong(1).unwrap();
+        out.write_words(&[1 | 3 << 2]).unwrap(); // 1, empty
+        out.write_i32(1).unwrap();
+        out.write_words(&[0b1]).unwrap();
+    });
+    let state = ReadState::read_snapshot(&snapshot[..]).unwrap();
+    let header = BlobHeader {
+        origin_randomized_tag: 0,
+        destination_randomized_tag: 1,
+        ..BlobHeader::default()
+    };
+    let delta = hand_written_with(header, "S Set<A>;", 1, |out| {
+        out.write_vint(1).unwrap(); // max ordinal
+        out.write_vlong(0).unwrap(); // removes nothing
+        out.write_vlong(1).unwrap(); // adds ordinal 1
+        out.write_bytes(&[1]).unwrap();
+        out.write_vint(2).unwrap(); // pointer bits
+        out.write_vint(62).unwrap(); // size bits
+        out.write_vint(2).unwrap(); // element bits
+        out.write_vlong(5).unwrap(); // total buckets after the delta
+        out.write_vlong(1).unwrap();
+        out.write_words(&[3 | 1 << 2]).unwrap(); // ends at 3, size 1
+        out.write_vlong(1).unwrap();
+        out.write_words(&[2 | 3 << 2 | 3 << 4]).unwrap(); // 2, empty, empty
+    });
+    let next = state.apply_delta(&delta[..]).unwrap();
+    let sets = next.set_type("S").unwrap();
+    let shard = &sets.coll().shards()[0];
+    assert_eq!(shard.ptr_bits + shard.size_bits, 65);
+    let elements: Vec<Vec<Ordinal>> = sets.records().map(|r| r.iter().collect()).collect();
+    assert_eq!(elements, [vec![1], vec![2]]);
+    assert_eq!(sets.record(1).map(|r| r.len()), Some(1));
+    let _ = next.checksum();
+    read_everything(&next);
+}
+
 /// Ordinal `o` of a type of `n` shards is record `o / n` of shard `o % n`:
 /// a populated ordinal beyond its shard's records is refused, whatever the
 /// type's max ordinal says (Go's `checkShardBounds`).

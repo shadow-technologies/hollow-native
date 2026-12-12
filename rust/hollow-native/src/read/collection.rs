@@ -27,6 +27,14 @@ use crate::schema::{FieldType, ListSchema, MapSchema, Schema, SetSchema};
 /// shard's max ordinal lie within `headers`, that their end pointers never
 /// decrease and stay within `units`, and that the size of a set or map is
 /// at most its number of buckets.
+///
+/// A header is `ptr_bits + size_bits` bits, and only each part is at most
+/// 64 bits: the loader checks that the two fit in 64 bits in what it reads,
+/// but a shard built by a delta or a reshard widens its pointers to hold
+/// its unit count, and a reshard takes the widest pointer and size of the
+/// old shards, so its headers may be wider. Read the pointer and the size
+/// as two values ([`CollShard::end`], [`CollShard::size`]), never a header
+/// as one.
 #[derive(Debug)]
 pub(crate) struct CollShard {
     /// The number of shard ordinals the shard has room for: its max
