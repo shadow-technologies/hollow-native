@@ -1281,3 +1281,69 @@ fn a_restore_under_a_grown_model_keeps_the_records() {
     );
     assert_eq!(movies(&after)[1], (2, "b2".to_owned(), "y".to_owned()));
 }
+
+/// A record a mutation's writer added that the changed record does not
+/// reach (added beside it, or after it) belongs to no key: it is not added
+/// to the state. Before, it was added, and an incremental producer carried
+/// it over every cycle after, even once the record beside it was deleted.
+/// Duplicate sub-records and empty collections are added as usual.
+#[test]
+fn a_mutation_adds_only_what_its_record_reaches() {
+    let store = InMemoryPublisher::new();
+    let model = "Movie @PrimaryKey(id) { long id; Actor lead; Cast cast; }
+        Actor @PrimaryKey(id) { long id; string name; }
+        Cast List<Actor>;";
+    let mut p = producer(&store).build_incremental().unwrap();
+    p.initialize_data_model(&schema::parse_all(model).unwrap())
+        .unwrap();
+    let movie = p.write_state().object_type("Movie").unwrap();
+    let actor = p.write_state().object_type("Actor").unwrap();
+    let cast = p.write_state().list_type("Cast").unwrap();
+    p.run_cycle(|c| {
+        c.changes().add_or_modify_with(|w| {
+            let stray = w.object(&actor).set_long(0, 99).set_str(1, "stray").add()?;
+            assert_eq!(stray, 0);
+            let lead = w.object(&actor).set_long(0, 1).set_str(1, "lead").add()?;
+            // The same actor again: the same record in the state.
+            let again = w.object(&actor).set_long(0, 1).set_str(1, "lead").add()?;
+            let members = w.add_list(&cast, &[lead, again])?;
+            let m = w
+                .object(&movie)
+                .set_long(0, 7)
+                .set_ref(1, lead)
+                .set_ref(2, members)
+                .add()?;
+            w.object(&actor).set_long(0, 98).set_str(1, "after").add()?;
+            Ok(m)
+        })?;
+        c.changes().add_or_modify_with(|w| {
+            let empty = w.add_list(&cast, &[])?;
+            w.object(&movie).set_long(0, 8).set_ref(2, empty).add()
+        })
+    })
+    .unwrap();
+    let names = |p: &IncrementalProducer| {
+        let state = p.read_state().unwrap();
+        let actors = state.object_type("Actor").unwrap();
+        let mut names: Vec<String> = actors
+            .populated_ordinals()
+            .iter()
+            .map(|o| actors.read_str(o, 1).unwrap().to_string())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&p), ["lead"]);
+    let state = p.read_state().unwrap();
+    let lists = state.list_type("Cast").unwrap();
+    let mut sizes: Vec<usize> = lists
+        .populated_ordinals()
+        .iter()
+        .map(|o| lists.record(o).unwrap().len())
+        .collect();
+    sizes.sort();
+    assert_eq!(sizes, [0, 2]);
+    p.run_cycle(|c| c.changes().delete_key("Movie", 7i64))
+        .unwrap();
+    assert!(names(&p).is_empty());
+}

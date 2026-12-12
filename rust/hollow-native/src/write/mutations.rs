@@ -319,7 +319,8 @@ impl Mutations {
     /// [`WriteState::object_type`](super::WriteState::object_type) and the
     /// like) and returns the ordinal [`RecordBuilder::add`](super::RecordBuilder::add)
     /// gave the record that is changed. The writer encodes into the
-    /// mutation, not into the state.
+    /// mutation, not into the state; a record it added that the changed
+    /// record does not reach, directly or through others, is left out.
     ///
     /// # Errors
     ///
