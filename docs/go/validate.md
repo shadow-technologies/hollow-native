@@ -207,7 +207,10 @@ record count validator would reject.
 
 Before the validators run, the producer checks the integrity of what it
 published: it reads the new snapshot, applies the delta to the previous state
-and the reverse delta to the new one, and compares their checksums. A
+and the reverse delta to the new one, and compares their checksums. When the
+data model changed between the two states, the checksums cover what they
+have in common, as Java's do: an object type over the fields both schemas
+have, and a list, set or map type only when its schema did not change. A
 mismatch, which would mean a bug, fails the cycle with an error for which
 `producer.IsIntegrityCheckFailure` reports true. The check is on by default;
 `producer.WithIntegrityCheck(false)` turns it off, and

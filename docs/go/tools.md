@@ -153,6 +153,20 @@ integrity check uses it to verify that each delta leads to the state the
 snapshot holds. Comparing checksums is also a cheap way to confirm that two
 consumers, or a Go and a Java consumer, hold the same data.
 
+[`checksum.ForEngineWithCommonSchemas`][checksum.ForEngineWithCommonSchemas]
+compares states whose data models differ, as Java's
+`forStateEngineWithCommonSchemas` does: an object type is checksummed over
+the fields both schemas have, a list, set or map type only when its schema is
+the same in both. The producer's integrity check uses it when a cycle changes
+the data model.
+
+!!! differs "Differs from Java"
+    Where Java throws, the checksum over common schemas leaves out what it
+    cannot compare: a type of another kind in each state, a list, set or map
+    type whose schema differs (element, key or value type, hash key), and an
+    object field of the same name with another type (or a reference to
+    another type).
+
 ## Command-line tools
 
 The module has small command-line tools under `go/cmd`. Install them with

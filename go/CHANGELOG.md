@@ -41,6 +41,11 @@ is in
     `-parity.perf.baseline.toolchain`.
 - `read.Engine.Filtered` reports whether an engine was read with a filter
   that left out a type or a field.
+- `checksum.ForEngineWithCommonSchemas` and `checksum.ForTypeWithSchema`:
+  the checksum of a state over what it has in common with another state
+  whose data model differs (Java's
+  `HollowChecksum.forStateEngineWithCommonSchemas` and
+  `HollowTypeReadState.getChecksum(withSchema)`).
 
 ### Fixed
 
@@ -104,6 +109,13 @@ is in
   followed that order, now also follows the resize Java makes when nine
   keys fall in one bucket of a small table. Alerts that match these
   messages exactly may see the keys in another order.
+- When a cycle changes the data model, the producer's integrity check
+  compares an object type whose schema changed over the fields both
+  schemas have, as Java's does. Before, it left such a type out of the
+  check altogether, so a delta that got its unchanged fields wrong would
+  have passed. A list, set or map type whose schema changed is still left
+  out (Java's check throws for it). A correct cycle passes as before;
+  nothing to change in code.
 
 ## [0.1.0] - 2026-12-10
 

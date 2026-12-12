@@ -16,7 +16,11 @@
 //
 // [ForEngine] returns the checksum of a whole state, [ForType] that of one
 // type, and [Checksum] is the accumulator both use, for checksums of other
-// data. The checksum depends on ordinals, so states with the same records at
+// data. [ForEngineWithCommonSchemas] and [ForTypeWithSchema] compare states
+// whose data models differ, such as the states before and after a producer
+// changed its data model, over what the two have in common: an object type
+// over the fields both schemas have, a list, set or map type only when its
+// schema is the same in both. The checksum depends on ordinals, so states with the same records at
 // different ordinals have different checksums.
 //
 // # Concurrency
@@ -27,6 +31,11 @@
 // # Coming from Java
 //
 // [ForEngine] is HollowChecksum.forStateEngineWithCommonSchemas(engine,
-// engine), [ForType] is HollowTypeReadState.getChecksum with the type's own
-// schema, and [Checksum] is HollowChecksum.
+// engine), [ForEngineWithCommonSchemas] is
+// HollowChecksum.forStateEngineWithCommonSchemas(engine, other), [ForType]
+// is HollowTypeReadState.getChecksum with the type's own schema, and
+// [ForTypeWithSchema] with another schema. [Checksum] is HollowChecksum.
+// Where Java throws (a list, set or map type whose schemas differ, a type
+// whose kind differs, an object field of the same name with another type),
+// the type or field is left out of the checksum instead.
 package checksum
