@@ -3,9 +3,8 @@
 go/bin/
 go/pkg/
 *.test
-# Rust
+# Rust (Cargo.lock is committed: the workspace builds a binary, the parity driver)
 target/
-Cargo.lock
 # IDE
 .cursor/
 .idea/

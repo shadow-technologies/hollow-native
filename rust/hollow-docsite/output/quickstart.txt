@@ -1,0 +1,6 @@
+producer: cycle 1 published 3 movies
+consumer: loaded a snapshot, 3 movies
+producer: cycle 2 published 4 movies
+consumer: applied a delta, 4 movies
+producer: cycle 3 published 4 movies
+consumer: applied a delta, 4 movies

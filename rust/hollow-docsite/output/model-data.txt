@@ -1,0 +1,144 @@
+String {
+	string value;
+}
+Integer {
+	int value;
+}
+Date {
+	long value;
+}
+Measurement {
+	int count;
+	long total;
+	float ratio;
+	double precise;
+	boolean valid;
+	String label;
+	string code;
+	bytes payload;
+	bytes attachment;
+	Integer optional;
+	int inlined;
+	Date taken;
+}
+--- refused
+Measurement.count: i32::MIN is Hollow's null for an int and would read back as null; use an Option for null
+--- keys
+String {
+	string value;
+}
+Genre {
+	String name;
+}
+Tag {
+	string value;
+}
+SetOfString Set<Tag> @HashKey(value);
+Region {
+	string value;
+}
+Rating {
+	int value;
+}
+MapOfStringToInteger Map<Region,Rating> @HashKey(value);
+Season {
+	int number;
+	int episodes;
+}
+ListOfSeason List<Season>;
+Show @PrimaryKey(id) {
+	long id;
+	Genre category;
+	SetOfString tags;
+	MapOfStringToInteger ratings;
+	ListOfSeason seasons;
+}
+ShowRating @PrimaryKey(show, country) {
+	Show show;
+	String country;
+	String value;
+}
+--- names
+AwardName {
+	string value;
+}
+Award {
+	AwardName name;
+	long movieId;
+	long actorId;
+}
+---
+String {
+	string value;
+}
+Genre {
+	String name;
+}
+Tag {
+	string value;
+}
+SetOfString Set<Tag> @HashKey(value);
+Region {
+	string value;
+}
+Rating {
+	int value;
+}
+MapOfStringToInteger Map<Region,Rating> @HashKey(value);
+Season {
+	int number;
+	int episodes;
+}
+ListOfSeason List<Season>;
+Show @PrimaryKey(id) {
+	long id;
+	Genre category;
+	SetOfString tags;
+	MapOfStringToInteger ratings;
+	ListOfSeason seasons;
+}
+---
+ProductionCompany {
+	string name;
+}
+--- hash keys
+Actor @PrimaryKey(actorId) {
+	long actorId;
+	string actorName;
+}
+SetOfActor Set<Actor> @HashKey(actorId);
+ActorsByName Set<Actor> @HashKey(actorName);
+String {
+	string value;
+}
+MapOfStringToActor Map<String,Actor> @HashKey(value);
+Credits {
+	SetOfActor cast;
+	ActorsByName byName;
+	MapOfStringToActor roles;
+}
+--- no total order
+Score {
+	string source;
+	double value;
+}
+SetOfScore Set<Score>;
+ScoreSet Set<Score>;
+ListOfSetOfScore List<ScoreSet>;
+Review {
+	SetOfScore scores;
+	ListOfSetOfScore history;
+}
+--- enums
+MaturityRating {
+	string _name;
+}
+Date {
+	long value;
+}
+Episode @PrimaryKey(showId, number) {
+	long showId;
+	int number;
+	MaturityRating rating;
+	Date airDate;
+}

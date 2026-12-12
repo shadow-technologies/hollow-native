@@ -6,7 +6,9 @@ that layout for objects, lists, sets, maps and indexes. After it you can
 predict how much memory a type takes and why a modeling choice changes it.
 { .hn-lead }
 
-This is how Java Hollow and the Go implementation lay out a type in memory.
+This is how Java Hollow and the Go and Rust implementations lay out a type
+in memory; the Rust read state reads records in place in this layout, as
+the blob carries it.
 [Data model and schemas](../concepts/data-model.md#modeling-for-memory)
 draws the modeling consequences, and
 [Memory, sharding and double snapshots](../concepts/memory-and-sharding.md)
@@ -57,6 +59,14 @@ Matrix, Event Horizon and John Wick, with ids 1, 6 and 7), each field of
     record: 25 bits
     ```
 
+=== "Rust"
+
+    The Rust read state keeps the widths private: its public API reads
+    fields, not bits. The widths are those above, since they are the
+    blob's: the read state does not re-encode what it loads. To see the
+    memory a state takes, measure the process
+    ([Tools](../rust/tools.md#memory-use)).
+
 The ids (1, 6 and 7) need 4 bits once zig-zag encoded, the release years 12,
 the title field holds the end offset of each title in the title bytes, and
 `actors` references one of three sets. Each movie takes 25 bits, laid out one
@@ -88,6 +98,6 @@ record's size and the position where its buckets end.
 
 Indexes follow the same idea: a primary key index is an open-addressed
 table of record ordinals that stores no key values, and compares a key with
-the fields of the record a bucket points to. The Go index also keeps a few
-bits of each key's hash in room Java's table leaves unused, so that a lookup
+the fields of the record a bucket points to. The Go and Rust indexes also keep a
+few bits of each key's hash in room Java's table leaves unused, so that a lookup
 skips most non-matching records without reading them.

@@ -21,15 +21,19 @@ defaults:
 
 # Jobs run only when what they check changed (tools/ci/changed-areas.sh): a
 # pull request that edits only documentation builds the site and runs the
-# documentation tests, and one that touches neither code nor documentation
-# (a release script, a template) runs nothing but the first and last jobs. A change to this file runs everything. The last job, all-checks, is
-# the one to require in branch protection: it always runs, and fails when a
-# job that ran failed.
+# documentation tests, one that edits only the Rust workspace runs the Rust
+# jobs and not the Go ones (and the reverse for the Go module outside the
+# parity suite), and one that touches neither code nor documentation
+# (a template, .gitignore) runs nothing but the first and last jobs; a
+# release script or workflow runs the workflows job. A change to this file
+# runs everything. The last job, all-checks, is the one to require in branch
+# protection: it always runs, and fails when a job that ran failed.
 jobs:
   changes:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.areas.outputs.code }}
+      rust: ${{ steps.areas.outputs.rust }}
       docs: ${{ steps.areas.outputs.docs }}
       fixtures: ${{ steps.areas.outputs.fixtures }}
       workflows: ${{ steps.areas.outputs.workflows }}
@@ -110,9 +114,10 @@ jobs:
   # The documentation site (mkdocs.yml, docs/, overrides/), built with
   # Zensical. The build is strict (strict: true in mkdocs.yml; --strict
   # repeats it): a broken link to a page or an anchor fails it. Build only;
-  # nothing is deployed. The go job's go/internal/docsite tests check the
-  # rest: code samples, API links, pages missing from the navigation, and
-  # the structure of docs/project/blueprint.md.
+  # nothing is deployed. The go job's go/internal/docsite tests (or the
+  # guards job's) check the rest: Go and Rust code samples, API links, pages
+  # missing from the navigation, and the structure of
+  # docs/project/blueprint.md.
   docs:
     needs: changes
     if: needs.changes.outputs.docs == 'true'
@@ -130,9 +135,17 @@ jobs:
   # The tests that tie the documentation and the project files to the code
   # (code samples, API links, the README, package comments, license
   # headers), for a change that does not run the go job, which includes them.
+  # The license header check covers the Rust sources too, so a change to
+  # rust/ alone runs it here. They also check the site's Rust blocks and
+  # recorded outputs against the crate rust/hollow-docsite, and that its
+  # src/api_links.rs is what the Rust API links generate, without a Rust
+  # toolchain: a docs-only change can only quote code and outputs that the
+  # crate already holds. What needs the compiler (the samples compile and
+  # print their recorded outputs, every linked item exists) is the rust
+  # job's cargo test and cargo doc, which run whenever rust/ changes.
   guards:
     needs: changes
-    if: needs.changes.outputs.code != 'true' && (needs.changes.outputs.docs == 'true' || needs.changes.outputs.fixtures == 'true')
+    if: needs.changes.outputs.code != 'true' && (needs.changes.outputs.docs == 'true' || needs.changes.outputs.fixtures == 'true' || needs.changes.outputs.rust == 'true')
     runs-on: ubuntu-latest
     env:
       GOTOOLCHAIN: local
@@ -232,6 +245,136 @@ jobs:
           HOLLOW_FAKEDATA_DIR: ${{ runner.temp }}/hollow-fakedata
           HOLLOW_PARITY_REQUIRE_JAVA: "1"
 
+  # The Rust workspace (rust/) on the Rust releases it supports: the
+  # minimum, which is the rust-version of rust/Cargo.toml, and the latest
+  # stable release. Toolchains come from rustup, which GitHub's runners
+  # carry; RUSTUP_TOOLCHAIN makes every cargo command use the one the job
+  # names. --locked: Cargo.lock is committed, and a change of dependencies
+  # updates it in the same pull request.
+  rust:
+    name: rust (${{ matrix.rust }})
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rust:
+          - minimum
+          - stable
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain
+        env:
+          WHICH: ${{ matrix.rust }}
+        run: |
+          if [[ "$WHICH" == minimum ]]; then
+            toolchain="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)"
+            if [[ -z "$toolchain" ]]; then
+              echo "error: no rust-version in rust/Cargo.toml" >&2
+              exit 1
+            fi
+            rustup toolchain install "$toolchain" --profile minimal
+          else
+            toolchain=stable
+            rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          fi
+          echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
+      - run: rustc --version && cargo --version
+      # Each published crate (every crate whose manifest does not say
+      # publish = false) is distributed on its own, so it carries its own
+      # copies of the license and attribution files.
+      - name: The published crates carry LICENSE and NOTICE
+        run: |
+          dirs="$(cargo metadata --no-deps --format-version 1 |
+            jq -r '.packages[] | select(.publish == null or (.publish | length) > 0) | .manifest_path | sub("/Cargo.toml$"; "")')"
+          while read -r dir; do
+            cmp ../LICENSE "$dir/LICENSE"
+            cmp ../NOTICE "$dir/NOTICE"
+          done <<<"$dirs"
+      - run: cargo build --workspace --all-targets --locked
+      - run: cargo test --workspace --locked
+      - if: matrix.rust == 'stable'
+        run: cargo fmt --all --check
+      - if: matrix.rust == 'stable'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - if: matrix.rust == 'stable'
+        run: cargo doc --workspace --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+      # The published crates as crates.io would receive them: each package
+      # holds its LICENSE, NOTICE and README.md, and builds alone from its
+      # tarball (cargo package verifies it so), which catches a file the
+      # crate needs but its include list leaves out before a release does.
+      # The crates are packaged together, so the library is verified against
+      # the packaged derive crate rather than one on crates.io.
+      - if: matrix.rust == 'stable'
+        name: cargo package
+        run: |
+          crates="$(cargo metadata --no-deps --format-version 1 |
+            jq -r '.packages[] | select(.publish == null or (.publish | length) > 0) | .name')"
+          packages=()
+          while read -r crate; do
+            cargo package --list --locked -p "$crate" > "$RUNNER_TEMP/$crate.list"
+            for file in LICENSE NOTICE README.md Cargo.toml; do
+              if ! grep -qx "$file" "$RUNNER_TEMP/$crate.list"; then
+                echo "error: the package of $crate does not hold $file" >&2
+                exit 1
+              fi
+            done
+            packages+=(-p "$crate")
+          done <<<"$crates"
+          cargo package --locked "${packages[@]}"
+
+  # The functional parity suite with the Rust driver against Java. Every
+  # difference must be listed in parity/known-gaps/rust.txt, and every entry
+  # there must still be needed (the ratchet).
+  rust-parity:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: local
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache-dependency-path: go/go.mod
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: rustup toolchain install stable --profile minimal && rustc --version
+      - run: cargo build --release --locked -p hollow-parity
+        working-directory: rust
+      - run: go test ./parity -run TestParity -parity.impl "rust=$GITHUB_WORKSPACE/rust/target/release/hollow-parity" -count=1
+        working-directory: go
+        env:
+          HOLLOW_PARITY_REQUIRE_JAVA: "1"
+      # The driver's own tests against Java (a chain with compaction cycles,
+      # and one populated from four threads, consumed by Java). They need the
+      # JDK and the submodule, which the rust job does not have: there they
+      # skip, and here a missing JDK must fail. --release reuses the build
+      # above.
+      - run: cargo test --release --locked -p hollow-parity --test java
+        working-directory: rust
+        env:
+          HOLLOW_PARITY_REQUIRE_JAVA: "1"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parity-report-rust
+          path: parity/build/report/
+          if-no-files-found: ignore
+
   java-fixtures:
     needs: changes
     if: needs.changes.outputs.fixtures == 'true'
@@ -249,9 +392,11 @@ jobs:
   # The workflow files themselves, with actionlint: a mistake GitHub would
   # reject when the workflow starts (a context used where it is not
   # available, a job that needs one that does not exist, a wrong key) fails
-  # here instead of at the next tag. The release workflow runs only for a
-  # tag, so nothing else checks it before one is pushed. The binary is
-  # pinned by version and by the checksum its release publishes.
+  # here instead of at the next tag. The release workflows run only for a
+  # tag, so nothing else checks them before one is pushed. The binary is
+  # pinned by version and by the checksum its release publishes. The
+  # scripts the workflows run (tools/release, tools/ci) are checked with
+  # ShellCheck, which the runners carry, at warning level and above.
   workflows:
     needs: changes
     if: needs.changes.outputs.workflows == 'true'
@@ -268,6 +413,10 @@ jobs:
           echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
       - run: '"$RUNNER_TEMP/actionlint" -color'
+      - run: shellcheck --version && shellcheck --severity=warning tools/release/*.sh tools/ci/*.sh
+      # The table of which change runs which jobs (a change to the rules
+      # runs every job, this one included).
+      - run: tools/ci/changed-areas-test.sh
 
   # One result for the whole workflow, whatever ran: a job skipped because
   # its area did not change counts as passed.
@@ -281,6 +430,8 @@ jobs:
       - parity-self-check
       - performance
       - public-fakedata
+      - rust
+      - rust-parity
       - java-fixtures
       - workflows
     runs-on: ubuntu-latest

@@ -190,3 +190,8 @@ consumers; other changes need a new delta chain or a second producer.
     [Model your data](../go/model-data.md) declares a data model as Go
     structs with `hollow` struct tags, or as schema text, and shows the
     schemas each struct maps to.
+
+!!! rust "In Rust"
+    [Model your data](../rust/model-data.md) declares a data model as Rust
+    types with `#[derive(Hollow)]`, or as schema text, and shows the schemas
+    each type maps to.

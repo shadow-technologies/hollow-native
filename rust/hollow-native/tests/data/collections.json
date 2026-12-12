@@ -1,0 +1,621 @@
+{
+ "name": "collections",
+ "schema": "Shelf @PrimaryKey(id) {\n    long id;\n    SetOfBook books;\n    SetOfTag tags;\n    MapOfBookToCount counts;\n    MapOfTagToBook byTag;\n    ListOfSetOfBook nested;\n}\nBook {\n    int n;\n    String title;\n}\nString {\n    string value;\n}\nTag {\n    string name;\n}\nCount {\n    int value;\n}\nSetOfBook Set<Book>;\nSetOfTag Set<Tag> @HashKey(name);\nMapOfBookToCount Map<Book,Count>;\nMapOfTagToBook Map<Tag,Book> @HashKey(name);\nListOfSetOfBook List<SetOfBook>;\n",
+ "numShards": {
+  "Book": 2,
+  "SetOfBook": 2
+ },
+ "cycles": [
+  {
+   "version": 1,
+   "records": [
+    {
+     "type": "Shelf",
+     "data": {
+      "id": 0,
+      "books": [
+       {
+        "n": 0,
+        "title": {
+         "value": "book 0"
+        }
+       },
+       {
+        "n": 1,
+        "title": {
+         "value": "book 1"
+        }
+       }
+      ],
+      "tags": [
+       {
+        "name": "red"
+       }
+      ],
+      "counts": [
+       [
+        {
+         "n": 0,
+         "title": {
+          "value": "book 0"
+         }
+        },
+        {
+         "value": 0
+        }
+       ]
+      ],
+      "byTag": [],
+      "nested": [
+       [
+        {
+         "n": 1,
+         "title": {
+          "value": "book 1"
+         }
+        },
+        {
+         "n": 2,
+         "title": {
+          "value": "book 2"
+         }
+        }
+       ]
+      ]
+     }
+    },
+    {
+     "type": "Shelf",
+     "data": {
+      "id": 1,
+      "books": [
+       {
+        "n": 3,
+        "title": {
+         "value": "book 3"
+        }
+       },
+       {
+        "n": 4,
+        "title": {
+         "value": "book 4"
+        }
+       },
+       {
+        "n": 5,
+        "title": {
+         "value": "book 5"
+        }
+       }
+      ],
+      "tags": [
+       {
+        "name": "red"
+       },
+       {
+        "name": "green"
+       }
+      ],
+      "counts": [
+       [
+        {
+         "n": 1,
+         "title": {
+          "value": "book 1"
+         }
+        },
+        {
+         "value": 10
+        }
+       ],
+       [
+        {
+         "n": 2,
+         "title": {
+          "value": "book 2"
+         }
+        },
+        {
+         "value": 20
+        }
+       ]
+      ],
+      "byTag": [
+       [
+        {
+         "name": "red"
+        },
+        {
+         "n": 0,
+         "title": {
+          "value": "book 0"
+         }
+        }
+       ]
+      ],
+      "nested": [
+       [
+        {
+         "n": 1,
+         "title": {
+          "value": "book 1"
+         }
+        },
+        {
+         "n": 2,
+         "title": {
+          "value": "book 2"
+         }
+        }
+       ],
+       []
+      ]
+     }
+    },
+    {
+     "type": "Shelf",
+     "data": {
+      "id": 2,
+      "books": [
+       {
+        "n": 6,
+        "title": {
+         "value": "book 6"
+        }
+       },
+       {
+        "n": 7,
+        "title": {
+         "value": "book 7"
+        }
+       },
+       {
+        "n": 8,
+        "title": {
+         "value": "book 8"
+        }
+       },
+       {
+        "n": 9,
+        "title": {
+         "value": "book 9"
+        }
+       }
+      ],
+      "tags": [
+       {
+        "name": "red"
+       },
+       {
+        "name": "green"
+       },
+       {
+        "name": "blue"
+       }
+      ],
+      "counts": [
+       [
+        {
+         "n": 2,
+         "title": {
+          "value": "book 2"
+         }
+        },
+        {
+         "value": 20
+        }
+       ],
+       [
+        {
+         "n": 3,
+         "title": {
+          "value": "book 3"
+         }
+        },
+        {
+         "value": 30
+        }
+       ],
+       [
+        {
+         "n": 4,
+         "title": {
+          "value": "book 4"
+         }
+        },
+        {
+         "value": 40
+        }
+       ]
+      ],
+      "byTag": [
+       [
+        {
+         "name": "red"
+        },
+        {
+         "n": 0,
+         "title": {
+          "value": "book 0"
+         }
+        }
+       ],
+       [
+        {
+         "name": "green"
+        },
+        {
+         "n": 1,
+         "title": {
+          "value": "book 1"
+         }
+        }
+       ]
+      ],
+      "nested": [
+       [
+        {
+         "n": 1,
+         "title": {
+          "value": "book 1"
+         }
+        },
+        {
+         "n": 2,
+         "title": {
+          "value": "book 2"
+         }
+        }
+       ],
+       [],
+       [
+        {
+         "n": 2,
+         "title": {
+          "value": "book 2"
+         }
+        }
+       ]
+      ]
+     }
+    },
+    {
+     "type": "Shelf",
+     "data": {
+      "id": 3,
+      "books": [
+       {
+        "n": 9,
+        "title": {
+         "value": "book 9"
+        }
+       },
+       {
+        "n": 10,
+        "title": {
+         "value": "book 10"
+        }
+       },
+       {
+        "n": 11,
+        "title": {
+         "value": "book 11"
+        }
+       },
+       {
+        "n": 12,
+        "title": {
+         "value": "book 12"
+        }
+       },
+       {
+        "n": 13,
+        "title": {
+         "value": "book 13"
+        }
+       }
+      ],
+      "tags": [
+       {
+        "name": "red"
+       },
+       {
+        "name": "green"
+       },
+       {
+        "name": "blue"
+       },
+       {
+        "name": "cyan"
+       }
+      ],
+      "counts": [
+       [
+        {
+         "n": 3,
+         "title": {
+          "value": "book 3"
+         }
+        },
+        {
+         "value": 30
+        }
+       ],
+       [
+        {
+         "n": 4,
+         "title": {
+          "value": "book 4"
+         }
+        },
+        {
+         "value": 40
+        }
+       ],
+       [
+        {
+         "n": 5,
+         "title": {
+          "value": "book 5"
+         }
+        },
+        {
+         "value": 50
+        }
+       ],
+       [
+        {
+         "n": 6,
+         "title": {
+          "value": "book 6"
+         }
+        },
+        {
+         "value": 60
+        }
+       ]
+      ],
+      "byTag": [
+       [
+        {
+         "name": "red"
+        },
+        {
+         "n": 0,
+         "title": {
+          "value": "book 0"
+         }
+        }
+       ],
+       [
+        {
+         "name": "green"
+        },
+        {
+         "n": 1,
+         "title": {
+          "value": "book 1"
+         }
+        }
+       ],
+       [
+        {
+         "name": "blue"
+        },
+        {
+         "n": 2,
+         "title": {
+          "value": "book 2"
+         }
+        }
+       ]
+      ],
+      "nested": [
+       [
+        {
+         "n": 1,
+         "title": {
+          "value": "book 1"
+         }
+        },
+        {
+         "n": 2,
+         "title": {
+          "value": "book 2"
+         }
+        }
+       ]
+      ]
+     }
+    },
+    {
+     "type": "Shelf",
+     "data": {
+      "id": 4,
+      "books": [
+       {
+        "n": 12,
+        "title": {
+         "value": "book 12"
+        }
+       },
+       {
+        "n": 13,
+        "title": {
+         "value": "book 13"
+        }
+       },
+       {
+        "n": 14,
+        "title": {
+         "value": "book 14"
+        }
+       },
+       {
+        "n": 15,
+        "title": {
+         "value": "book 15"
+        }
+       },
+       {
+        "n": 16,
+        "title": {
+         "value": "book 16"
+        }
+       },
+       {
+        "n": 17,
+        "title": {
+         "value": "book 17"
+        }
+       }
+      ],
+      "tags": [
+       {
+        "name": "red"
+       },
+       {
+        "name": "green"
+       },
+       {
+        "name": "blue"
+       },
+       {
+        "name": "cyan"
+       },
+       {
+        "name": "rosé"
+       }
+      ],
+      "counts": [
+       [
+        {
+         "n": 4,
+         "title": {
+          "value": "book 4"
+         }
+        },
+        {
+         "value": 40
+        }
+       ],
+       [
+        {
+         "n": 5,
+         "title": {
+          "value": "book 5"
+         }
+        },
+        {
+         "value": 50
+        }
+       ],
+       [
+        {
+         "n": 6,
+         "title": {
+          "value": "book 6"
+         }
+        },
+        {
+         "value": 60
+        }
+       ],
+       [
+        {
+         "n": 7,
+         "title": {
+          "value": "book 7"
+         }
+        },
+        {
+         "value": 70
+        }
+       ],
+       [
+        {
+         "n": 8,
+         "title": {
+          "value": "book 8"
+         }
+        },
+        {
+         "value": 80
+        }
+       ]
+      ],
+      "byTag": [
+       [
+        {
+         "name": "red"
+        },
+        {
+         "n": 0,
+         "title": {
+          "value": "book 0"
+         }
+        }
+       ],
+       [
+        {
+         "name": "green"
+        },
+        {
+         "n": 1,
+         "title": {
+          "value": "book 1"
+         }
+        }
+       ],
+       [
+        {
+         "name": "blue"
+        },
+        {
+         "n": 2,
+         "title": {
+          "value": "book 2"
+         }
+        }
+       ],
+       [
+        {
+         "name": "cyan"
+        },
+        {
+         "n": 3,
+         "title": {
+          "value": "book 3"
+         }
+        }
+       ]
+      ],
+      "nested": [
+       [
+        {
+         "n": 1,
+         "title": {
+          "value": "book 1"
+         }
+        },
+        {
+         "n": 2,
+         "title": {
+          "value": "book 2"
+         }
+        }
+       ],
+       []
+      ]
+     }
+    },
+    {
+     "type": "Shelf",
+     "data": {
+      "id": 99
+     }
+    }
+   ]
+  }
+ ]
+}

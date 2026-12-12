@@ -14,6 +14,7 @@ consumers. Each implementation reads and writes the same files as Java Hollow,
 so producers and consumers written in different languages share one data set.
 
 [Get started with Go](go/get-started.md){ .md-button .md-button--primary }
+[Get started with Rust](rust/get-started.md){ .md-button .md-button--primary }
 [What is Hollow?](concepts/index.md){ .md-button }
 
 </div>
@@ -39,13 +40,15 @@ so producers and consumers written in different languages share one data set.
 
 <div class="hn-card" markdown>
 
-### Rust <span class="hn-status" data-status="planned">planned</span>
+### Rust <span class="hn-status" data-status="alpha">alpha</span>
 
-* Not started yet.
-* Will join the same parity suite by shipping a driver, and get a section of
-  this site with the same pages as Go's.
+* Crate `hollow-native`, not yet released; Rust 1.85 or later, no
+  dependencies, no `unsafe` code, `#[derive(Hollow)]` for typed data.
+* <span class="hn-status" data-status="parity">parity</span> with Java Hollow
+  7.17.0: the parity suite finds no difference.
+* At or below Java on every metric of the provisional recorded run.
 
-[What is planned](rust/index.md)
+[Rust documentation](rust/index.md)
 
 </div>
 

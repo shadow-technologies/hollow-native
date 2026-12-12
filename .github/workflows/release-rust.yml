@@ -1,0 +1,459 @@
+# Publishes a release of the Rust crates (hollow-native-derive, when it
+# exists, and hollow-native) to crates.io when a rust/vX.Y.Z tag is pushed.
+# The procedure around it, and what each check is for, is in RELEASING.md;
+# the Go module is released by release.yml.
+#
+# Nothing is published unless every check passes. The crates are published
+# with crates.io's Trusted Publishing: the publish job exchanges a GitHub
+# OIDC token for a short-lived crates.io token, so the repository holds no
+# crates.io secret. It is the only job that may request that token (id-token:
+# write), and the github-release job the only one that may write to the
+# repository; every other job reads. crates.io trusts this file by name, so
+# no other workflow of the repository can publish the crates.
+#
+# Run by hand (workflow_dispatch) it is a rehearsal: every check runs for the
+# version given, from the branch it is started on, and nothing is published.
+# A pushed tag cannot be taken back, and a published crate version can never
+# be replaced, so rehearse a change to this file before the next tag.
+name: release-rust
+
+on:
+  push:
+    tags:
+      - "rust/v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Rehearse the release of this tag (rust/vX.Y.Z) without publishing; rust/CHANGELOG.md must have its section and the crates its version"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-rust-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    # bash with -o pipefail, so that a failing command piped into another
+    # fails the step.
+    shell: bash
+
+jobs:
+  # The tag is rust/vX.Y.Z, on the default branch, rust/CHANGELOG.md has a
+  # dated section for that version, and the published crates carry it.
+  tag:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      crates: ${{ steps.crates.outputs.crates }}
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: rustup toolchain install stable --profile minimal && cargo --version
+      - id: version
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if [[ "$TAG" != rust/v* ]]; then
+            echo "error: $TAG is not a rust/vX.Y.Z tag; release.yml releases the Go module" >&2
+            exit 1
+          fi
+          # Assigned first: a command substitution that fails inside
+          # echo's argument would not fail the step.
+          version="$(tools/release/check-tag.sh "$TAG")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      # The published crates, in the order they are published: a crate
+      # before the crates that depend on it.
+      - id: crates
+        run: |
+          crates="$(cargo metadata --no-deps --format-version 1 --manifest-path rust/Cargo.toml |
+            jq -r '.packages[] | select(.publish == null or (.publish | length) > 0) | .name')"
+          ordered=()
+          for crate in hollow-native-derive hollow-native; do
+            if grep -qx "$crate" <<<"$crates"; then
+              ordered+=("$crate")
+            fi
+          done
+          echo "crates=${ordered[*]}" | tee -a "$GITHUB_OUTPUT"
+      - name: The tagged commit is on the default branch
+        if: github.event_name == 'push'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git fetch --no-tags origin "refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH"
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" "origin/$DEFAULT_BRANCH"; then
+            echo "error: $GITHUB_REF_NAME ($GITHUB_SHA) is not on $DEFAULT_BRANCH" >&2
+            exit 1
+          fi
+
+  # Build, every test (doctests included), the examples, and the license
+  # copies, on the minimum Rust (rust-version in rust/Cargo.toml) and the
+  # latest stable release; formatting, clippy and rustdoc with warnings
+  # denied on stable. --locked: the committed Cargo.lock is what is tested.
+  verify:
+    name: verify (${{ matrix.rust }})
+    needs: tag
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        rust:
+          - minimum
+          - stable
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain
+        env:
+          WHICH: ${{ matrix.rust }}
+        run: |
+          if [[ "$WHICH" == minimum ]]; then
+            toolchain="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)"
+            if [[ -z "$toolchain" ]]; then
+              echo "error: no rust-version in rust/Cargo.toml" >&2
+              exit 1
+            fi
+            rustup toolchain install "$toolchain" --profile minimal
+          else
+            toolchain=stable
+            rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          fi
+          echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
+      - run: rustc --version && cargo --version
+      # Each published crate is distributed on its own, so it carries its
+      # own copies of the license and attribution files.
+      - name: The published crates carry LICENSE and NOTICE
+        run: |
+          dirs="$(cargo metadata --no-deps --format-version 1 |
+            jq -r '.packages[] | select(.publish == null or (.publish | length) > 0) | .manifest_path | sub("/Cargo.toml$"; "")')"
+          while read -r dir; do
+            cmp ../LICENSE "$dir/LICENSE"
+            cmp ../NOTICE "$dir/NOTICE"
+          done <<<"$dirs"
+      - run: cargo build --workspace --all-targets --locked
+      - run: cargo test --workspace --locked
+      - if: matrix.rust == 'stable'
+        run: cargo fmt --all --check
+      - if: matrix.rust == 'stable'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - if: matrix.rust == 'stable'
+        run: cargo doc --workspace --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  # The parity suite with the Rust driver in strict mode (a listed known gap
+  # fails too) with more random data models than a pull request runs, and
+  # the self-check (Java against Java). Their reports are attached to the
+  # release.
+  parity:
+    needs: tag
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: go
+    env:
+      GOTOOLCHAIN: local
+      RUSTUP_TOOLCHAIN: stable
+      HOLLOW_PARITY_REQUIRE_JAVA: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: rustup toolchain install stable --profile minimal && rustc --version
+      - run: cargo build --release --locked -p hollow-parity
+        working-directory: rust
+      - run: go test ./parity -run TestParity -parity.impl "rust=$GITHUB_WORKSPACE/rust/target/release/hollow-parity" -parity.strict -parity.random=50 -count=1 -v -timeout 60m | tee "$RUNNER_TEMP/parity.log"
+      - run: go test ./parity -run TestParity -parity.impl=java -parity.random=20 -count=1 -v -timeout 60m | tee "$RUNNER_TEMP/self-check.log"
+      # The driver's own tests against Java (a chain with compaction cycles,
+      # and one populated from four threads, consumed by Java): the verify
+      # job has no JDK or submodule, so they skip there; here a missing JDK
+      # fails them (HOLLOW_PARITY_REQUIRE_JAVA). --release reuses the build
+      # above.
+      - run: cargo test --release --locked -p hollow-parity --test java
+        working-directory: rust
+      # Checks that do not apply to a scenario are skipped subtests (n/a in
+      # the report); the suite itself must have run and passed.
+      - name: Neither run was skipped
+        run: |
+          for log in "$RUNNER_TEMP/parity.log" "$RUNNER_TEMP/self-check.log"; do
+            if ! grep -q '^--- PASS: TestParity ' "$log"; then
+              echo "error: TestParity did not run and pass in $log" >&2
+              exit 1
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parity-report
+          path: parity/build/report/
+          if-no-files-found: error
+
+  # Netflix's public fake-data chain, produced by Java Hollow: the Rust
+  # driver and Java compare digests along it.
+  public-fakedata:
+    needs: tag
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: go
+    env:
+      GOTOOLCHAIN: local
+      RUSTUP_TOOLCHAIN: stable
+      HOLLOW_PARITY_REQUIRE_JAVA: "1"
+    steps:
+      # The runner context is not available in a job's env, so the directory
+      # is set here for the steps that follow.
+      - run: echo "HOLLOW_FAKEDATA_DIR=$RUNNER_TEMP/hollow-fakedata" >> "$GITHUB_ENV"
+        working-directory: ${{ github.workspace }}
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: rustup toolchain install stable --profile minimal && rustc --version
+      - run: cargo build --release --locked -p hollow-parity
+        working-directory: rust
+      - run: ../tools/java-fixtures/download-fakedata.sh "$HOLLOW_FAKEDATA_DIR"
+      - run: go test ./parity -run TestPublicFakeData -parity.impl "rust=$GITHUB_WORKSPACE/rust/target/release/hollow-parity" -count=1 -v -timeout 30m | tee "$RUNNER_TEMP/fakedata.log"
+      - name: The run was not skipped
+        run: |
+          if ! grep -q '^--- PASS: TestPublicFakeData ' "$RUNNER_TEMP/fakedata.log"; then
+            echo "error: TestPublicFakeData did not run and pass" >&2
+            exit 1
+          fi
+
+  # The public API compared with the previous rust/v* release, with
+  # cargo-semver-checks: a breaking change is refused in a patch release
+  # (and, from v1, in a minor release). Passes, successfully, for the first
+  # release. The tool is a release binary pinned by version and by the
+  # checksum GitHub publishes for it, as the ci workflow pins actionlint.
+  # It reads rustdoc's JSON output, whose format changes between Rust
+  # releases, so the toolchain is pinned with it: upgrade the two together
+  # (a cargo-semver-checks release reads the format of the Rust releases
+  # published before it).
+  api:
+    needs: tag
+    runs-on: ubuntu-latest
+    env:
+      SEMVER_CHECKS_VERSION: "0.52.0"
+      SEMVER_CHECKS_SHA256: 3240d156a489369b42e17dddced9cb4bb3e976dc4a84ab1d93e46e47115e0e4b
+      RUSTUP_TOOLCHAIN: "1.100.1"
+      VERSION: ${{ needs.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal && rustc --version
+      - name: Download cargo-semver-checks and check its checksum
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/cargo-semver-checks.tar.gz" \
+            "https://github.com/obi1kenobi/cargo-semver-checks/releases/download/v$SEMVER_CHECKS_VERSION/cargo-semver-checks-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$SEMVER_CHECKS_SHA256  $RUNNER_TEMP/cargo-semver-checks.tar.gz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/cargo-semver-checks"
+          tar -xzf "$RUNNER_TEMP/cargo-semver-checks.tar.gz" -C "$RUNNER_TEMP/cargo-semver-checks"
+          binary="$(find "$RUNNER_TEMP/cargo-semver-checks" -type f -name cargo-semver-checks | head -n 1)"
+          if [[ -z "$binary" ]]; then
+            echo "error: no cargo-semver-checks binary in the archive" >&2
+            exit 1
+          fi
+          dirname "$binary" >> "$GITHUB_PATH"
+      - run: cargo semver-checks --version
+      - run: tools/release/check-api-rust.sh "$VERSION"
+
+  # What will be uploaded: cargo package builds each published crate from
+  # its packaged tarball, alone, as crates.io will hold it (with LICENSE,
+  # NOTICE and README.md inside), and cargo publish --dry-run runs every
+  # check of a publish but the upload. The crates are packaged together, so
+  # hollow-native is verified against the packaged hollow-native-derive
+  # rather than one on crates.io.
+  package:
+    needs: tag
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      CRATES: ${{ needs.tag.outputs.crates }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && cargo --version
+      - name: The packages hold LICENSE, NOTICE and README.md
+        run: |
+          read -ra crates <<<"$CRATES"
+          for crate in "${crates[@]}"; do
+            echo "== $crate"
+            cargo package --list --locked -p "$crate" | tee "$RUNNER_TEMP/$crate.list"
+            for file in LICENSE NOTICE README.md Cargo.toml; do
+              if ! grep -qx "$file" "$RUNNER_TEMP/$crate.list"; then
+                echo "error: the package of $crate does not hold $file" >&2
+                exit 1
+              fi
+            done
+          done
+      - name: cargo package
+        run: |
+          read -ra crates <<<"$CRATES"
+          packages=()
+          for crate in "${crates[@]}"; do packages+=(-p "$crate"); done
+          cargo package --locked "${packages[@]}"
+      - name: cargo publish --dry-run
+        run: |
+          read -ra crates <<<"$CRATES"
+          packages=()
+          for crate in "${crates[@]}"; do packages+=(-p "$crate"); done
+          cargo publish --dry-run --locked "${packages[@]}"
+
+  # The documentation site builds, strictly, from the tagged commit.
+  docs:
+    needs: tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r docs/requirements.txt
+      - run: zensical build --strict
+
+  # Publishes the crates to crates.io, once everything above passed, for a
+  # pushed tag only. A crate before the crates that depend on it; a crate
+  # whose version crates.io already has is skipped, so that re-running this
+  # job after a partial failure (the derive crate published, the library
+  # not) completes the release instead of failing on the first crate.
+  publish:
+    if: github.event_name == 'push'
+    needs:
+      - tag
+      - verify
+      - parity
+      - public-fakedata
+      - api
+      - package
+      - docs
+    runs-on: ubuntu-latest
+    # crates.io's Trusted Publishing configuration names this environment;
+    # its protection rules (RELEASING.md) apply before the job starts.
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      VERSION: ${{ needs.tag.outputs.version }}
+      CRATES: ${{ needs.tag.outputs.crates }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && cargo --version
+      # Pinned to a commit, not to a tag that can be moved: this is the
+      # step that receives the crates.io token, in the one job that may
+      # request one.
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      - name: Publish the crates
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          read -ra crates <<<"$CRATES"
+          for crate in "${crates[@]}"; do
+            status="$(curl -sS -o /dev/null -w '%{http_code}' \
+              -A "hollow-native release workflow (https://github.com/$GITHUB_REPOSITORY)" \
+              "https://crates.io/api/v1/crates/$crate/$VERSION")"
+            case "$status" in
+              200)
+                echo "$crate $VERSION is already on crates.io: skipped"
+                ;;
+              404)
+                # --no-verify: verifying builds the package, which would
+                # run build scripts and proc-macros with the token in their
+                # environment. The package job built these same packages
+                # from this commit already.
+                cargo publish --locked --no-verify -p "$crate"
+                ;;
+              *)
+                echo "error: crates.io answered $status when asked for $crate $VERSION" >&2
+                exit 1
+                ;;
+            esac
+          done
+
+  # The GitHub release: the changelog section as its notes, and the parity
+  # reports attached. After the crates are on crates.io.
+  github-release:
+    if: github.event_name == 'push'
+    needs:
+      - tag
+      - publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.tag.outputs.version }}
+      CRATES: ${{ needs.tag.outputs.crates }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: parity-report
+          path: ${{ runner.temp }}/parity-report
+      - name: Release notes
+        run: |
+          {
+            tools/release/changelog-notes.sh "rust/v$VERSION"
+            echo
+            echo "---"
+            echo
+            echo "Install: \`cargo add hollow-native@$VERSION\`"
+            echo
+            echo "On crates.io:"
+            echo
+            read -ra crates <<<"$CRATES"
+            for crate in "${crates[@]}"; do
+              echo "- [$crate $VERSION](https://crates.io/crates/$crate/$VERSION)"
+            done
+            echo
+            echo "Attached: the parity report of this release (\`rust.md\`, \`rust.json\`) and of the suite's self-check (\`java-self.md\`, \`java-self.json\`)."
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+      - name: Create the GitHub release
+        run: |
+          shopt -s nullglob
+          reports=()
+          for f in "$RUNNER_TEMP"/parity-report/*.md "$RUNNER_TEMP"/parity-report/*.json; do
+            reports+=("$f#parity-$(basename "$f")")
+          done
+          gh release create "$GITHUB_REF_NAME" \
+            --verify-tag \
+            --title "Rust v$VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            "${reports[@]}"

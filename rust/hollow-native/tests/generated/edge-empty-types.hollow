@@ -1,0 +1,14 @@
+Holder @PrimaryKey(id) {
+    long id;
+    String name;
+    SetOfString labels;
+    MapOfStringToUnused extras;
+}
+String {
+    string value;
+}
+Unused {
+    int value;
+}
+SetOfString Set<String> @HashKey(value);
+MapOfStringToUnused Map<String,Unused> @HashKey(value);

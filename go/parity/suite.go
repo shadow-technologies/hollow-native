@@ -133,8 +133,8 @@ func (s *Suite) Prepare(c Case) (*Env, error) {
 const ObjectMapperScenario = "object-mapper"
 
 // PrepareObjectMapper has both drivers run produce-mapped, which publishes
-// a fixed data model built in code from annotated classes (Java) and
-// structs (the implementation), and returns the result for
+// a fixed data model built in code from annotated classes (Java) and the
+// implementation's native types, and returns the result for
 // ObjectMapperChecks. An error means the reference itself failed.
 func (s *Suite) PrepareObjectMapper() (*Env, error) {
 	e := &Env{suite: s, Case: Case{Scenario: &scenario.Scenario{Name: ObjectMapperScenario}},
@@ -186,18 +186,29 @@ func (e *Env) produce(d Driver, out string, extra ...string) error {
 	return nil
 }
 
-// run executes a driver command under the suite's timeout.
+// run executes a driver command under the suite's timeout. A driver that
+// implements TimeoutDriver (ExecDriver does) has the command stopped when
+// the timeout expires; for any other the suite only stops waiting, and the
+// command keeps running.
 func (s *Suite) run(d Driver, args ...string) error {
 	timeout := s.CommandTimeout
 	if timeout == 0 {
 		timeout = 2 * time.Minute
 	}
 	done := make(chan error, 1)
-	go func() { done <- d.Run(args...) }()
+	wait := timeout
+	if td, ok := d.(TimeoutDriver); ok {
+		go func() { done <- td.RunTimeout(timeout, args...) }()
+		// The driver reports the hang itself once the command is killed;
+		// the margin covers the kill and the reading of its output.
+		wait += killWaitDelay + time.Second
+	} else {
+		go func() { done <- d.Run(args...) }()
+	}
 	select {
 	case err := <-done:
 		return err
-	case <-time.After(timeout):
+	case <-time.After(wait):
 		return fmt.Errorf("%s %s: no result after %s (hang)", d.Name(), args[0], timeout)
 	}
 }

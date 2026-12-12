@@ -1,0 +1,9 @@
+Movie @PrimaryKey(id) {
+    long id;
+    String title;
+    ListOfString tags;
+}
+String {
+    string value;
+}
+ListOfString List<String>;

@@ -1,0 +1,36 @@
+Methods @PrimaryKey(clone) {
+    int clone;
+    int clone_from;
+    int fmt;
+    int to_owned;
+    int toString;
+    int into;
+    int try_into;
+    int from;
+    int eq;
+    int ne;
+    int lt;
+    int hash;
+    int cmp;
+    int partial_cmp;
+    int max;
+    int default;
+    int drop;
+    int borrow;
+    int borrow_mut;
+    int as_ref;
+    int as_mut;
+    int into_iter;
+    int next;
+    int extend;
+    int type_id;
+    int ordinal;
+    int located;
+    int read_owned;
+    int view;
+    int at;
+    String text;
+}
+String {
+    string value;
+}

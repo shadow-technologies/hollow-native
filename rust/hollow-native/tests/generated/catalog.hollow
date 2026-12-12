@@ -1,0 +1,8 @@
+Title @PrimaryKey(id) { long id; String name; int year; float rating; double score; boolean released; Studio studio; ListOfCredit credits; SetOfString genres; MapOfStringToString attributes; bytes artwork; }
+Credit { Person person; String role; int billing; }
+Person { String name; int born; }
+Studio { String name; String country; }
+String { string value; }
+ListOfCredit List<Credit>;
+SetOfString Set<String> @HashKey(value);
+MapOfStringToString Map<String,String> @HashKey(value);

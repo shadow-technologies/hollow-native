@@ -18,17 +18,32 @@
 //
 // layout_test.go enforces the site's structure (docs/project/blueprint.md):
 //
-//   - a shared page (outside docs/go/) holds Go blocks and API links only in
-//     a "Go" tab or a "go" admonition, and as many tabs for each language;
-//   - docs/go/ has exactly the pages of the blueprint, listed in mkdocs.yml in
-//     the blueprint's order, each linking to the shared pages it requires.
+//   - a shared page holds a language's blocks and API links only in a tab or
+//     an admonition of that language ("Go", "go"; "Rust", "rust"), and as
+//     many tabs for each language;
+//   - docs/go/ and docs/rust/ have exactly the pages of the blueprint, listed
+//     in mkdocs.yml in the blueprint's order, each linking to the shared
+//     pages it requires.
 //   - every page is in the navigation of mkdocs.yml, every page the
 //     navigation lists exists, and every redirect leads to a page (the site's
 //     build tool, Zensical, checks links and anchors but not these).
 //
+// The same checks apply to the Rust samples, the crate rust/hollow-docsite
+// (the languages list of layout_test.go names each language's samples):
+// every ```rust block appears verbatim in a .rs file of that crate, every
+// block titled "Output" shown for Rust in a file under its output/
+// directory (which cargo test -p hollow-docsite compares with what the
+// samples print), and every Rust API link
+// ([`ReadState`][hollow_native::read::ReadState]) is defined in
+// api-links.md with the docs.rs address of the kind of item the crate's
+// sources declare; rust/hollow-docsite/src/api_links.rs, which names every
+// linked item for the compiler and rustdoc, must be what the links
+// generate (-update rewrites it).
+//
 // performance_test.go generates the measurements on
 // docs/compatibility/performance.md from each implementation's recorded run
-// (docs/compatibility/performance/go.json) and fails when the page differs.
+// (docs/compatibility/performance/go.json, rust.json) and fails when the
+// page differs.
 //
 // Update the files the tests compare with after changing an example:
 //

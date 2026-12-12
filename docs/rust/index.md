@@ -1,36 +1,87 @@
 # Hollow for Rust
 
-A Rust implementation of Hollow is planned and not yet started. This page
-says what is planned and what is already in place for it. After it you know
-what you can use today and where a Rust implementation will plug in.
+The Rust implementation of Hollow is a crate, `hollow-native`, that uses
+nothing but the Rust standard library and contains no `unsafe` code. It
+produces and consumes the same blobs as Java Hollow. This page gives its
+status, its modules and their Java counterparts, and the pages of this
+section. After it you know whether it covers what you need and where to
+start.
 { .hn-lead }
+
+New to Hollow? Read [What Hollow is](../concepts/index.md) first; the pages
+of this section link to the concepts as they use them.
 
 ## Status
 
 | | |
 | --- | --- |
-| Crate | not yet published |
-| Maturity | <span class="hn-status" data-status="planned">planned</span> |
-| Compatibility with Java Hollow | not measured |
+| Crate | `hollow-native`, with the optional derive macro crate `hollow-native-derive` |
+| Release | <span class="hn-status" data-status="alpha">alpha</span> Not yet released: nothing is on crates.io yet. The first release will be version 0.1.0, and while the major version is 0, a minor release may change the API, never a patch release. |
+| Requires | Rust 1.85 or later (edition 2024); no dependencies (the `derive` feature adds the macro crate, which uses `syn`, `quote` and `proc-macro2` at compile time) |
+| Compatibility with Java Hollow 7.17.0 | <span class="hn-status" data-status="parity">parity</span> The parity suite finds no difference; see [Status by area](../compatibility/status.md). |
+| Performance against Java | At or below Java on every metric of the provisional recorded run; see [Measured performance](../compatibility/performance.md#rust). |
 
-## What is in place
+The crate covers the core of Java Hollow: the producer and the incremental
+producer, the consumer, the read and write states, indexes, the object
+mapper and a typed read API (derived from Rust types, or generated from
+schema text), the validators Java ships, filters and checksums. It has no
+command-line tools yet, and no diff, history, stringifier or traversal
+tools; Java's web UIs and format adapters are out of scope.
+[Not ported](../compatibility/not-ported.md#rust) lists what is missing, and
+each page here says what to use instead where a Java feature has no Rust
+counterpart.
 
-* **The concepts.** Everything under [Concepts](../concepts/index.md), the
-  [Reference](../reference/glossary.md) pages and the
-  [compatibility method](../compatibility/index.md) apply to every
-  implementation, Rust included.
-* **The parity suite.** The suite is language-neutral: a Rust implementation
-  joins it by shipping a driver program that speaks the suite's protocol, and
-  is then compared with Java exactly as Go is
-  ([How compatibility is established](../compatibility/index.md#what-the-suite-runs)).
-* **The documentation template.** The Rust section of this site will have the
-  same pages as the [Go section](../go/index.md), listed on the
-  [Documentation blueprint](../project/blueprint.md), with code samples
-  tested the same way.
+The API is its own design rather than a translation of Java's: a state is
+an immutable value shared through `Arc`, a consumer publishes each version
+as a *bundle* of the state and the values attached to it (indexes, typed
+views), the object mapper and the typed read API come from
+`#[derive(Hollow)]`, and every read returns an `Option` for Hollow's null.
+[Migrate from Java](from-java.md) maps Java's API to it.
 
-## Using Hollow from Rust today
+## Modules
 
-Until the Rust implementation exists, a Rust service cannot read Hollow data
-natively. The data a Go or Java producer publishes is the same either way, so
-nothing needs to change on the producer side when a Rust consumer becomes
-available.
+<div class="hn-mapping" markdown>
+
+| Java | Rust module | Role |
+| --- | --- | --- |
+| `HollowProducer` | [`producer`][hollow_native::producer] | Runs cycles; publishes and announces states. |
+| Producer validators | [`producer::validation`][hollow_native::producer::validation] | The validators Java's producer ships. |
+| `HollowConsumer` | [`consumer`][hollow_native::consumer] | Loads and follows published states; attaches indexes and views to each version. |
+| `HollowObjectMapper`, the generated API, typed indexes | [`model`][hollow_native::model], `#[derive(Hollow)]` | Maps Rust types to Hollow types; typed handles and indexes. |
+| `HollowAPIGenerator` | [`codegen`][hollow_native::codegen] | Generates Rust structs for the derive from schema text. |
+| `HollowWriteStateEngine`, `HollowBlobWriter` | [`write`][hollow_native::write] | Builds states and writes blobs; incremental mutations; compaction. |
+| `HollowReadStateEngine`, `HollowBlobReader`, `HollowChecksum`, `TypeFilter` | [`read`][hollow_native::read] | Loads blobs and reads records generically; filters; checksums; changes between states. |
+| `HollowSchema`, `HollowSchemaParser` | [`schema`][hollow_native::schema] | Schemas and the schema language. |
+| `HollowPrimaryKeyIndex`, `HollowHashIndex` | [`index`][hollow_native::index] | Indexes over any read state. |
+| Blob headers, compression, the filesystem layout | [`blob`][hollow_native::blob] | What producers and consumers share about blobs. |
+
+</div>
+
+The derive macro is behind the feature `derive`, off by default:
+`hollow_native::Hollow` is the macro of the crate `hollow-native-derive`.
+[API reference](api-reference.md) explains how to read the documentation of
+each module.
+
+## The pages of this section
+
+| Page | After it you can |
+| --- | --- |
+| [Install and first run](get-started.md) | Add the crate and run a producer and a consumer in one program. |
+| [Walkthrough](walkthrough.md) | Build the life of a data set step by step: model, publish, generate structs, consume, follow deltas, index, restore. |
+| [Model your data](model-data.md) | Declare a data model as Rust types or schema text, and predict its schemas. |
+| [Produce](produce.md) | Configure a producer, run cycles, restore, roll back and compact. |
+| [Add records](add-records.md) | Get data into a cycle: Rust values, several threads, other formats, mutations, the low-level write API. |
+| [Consume](consume.md) | Configure a consumer, attach indexes and views, follow refreshes, read consistently, filter types. |
+| [Read data](read-data.md) | Read records through typed handles or the generic API. |
+| [Index and query](index-and-query.md) | Look records up by key, by hash index, inside sets and maps, or by scanning. |
+| [Validate](validate.md) | Stop a bad state from being announced. |
+| [Run in production](production.md) | Connect producers and consumers to your storage, pin consumers, alert, size, and choose an allocator. |
+| [Test](testing.md) | Test code that reads Hollow data. |
+| [Tools](tools.md) | Inspect and check data from Rust. |
+| [Use the state engines](state-engines.md) | Work with snapshots and deltas below the producer and consumer. |
+| [Migrate from Java](from-java.md) | Translate Java Hollow code to Rust. |
+| [API reference](api-reference.md) | Find the module and type behind each Hollow term. |
+
+Every Rust sample in this section is code that `cargo test` compiles and
+runs, in the crate `rust/hollow-docsite` of the repository, and every output
+shown is what it printed ([About these docs](../project/about-these-docs.md#code-samples-are-tested)).

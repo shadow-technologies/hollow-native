@@ -1,0 +1,256 @@
+pk Rec id
+key long:0
+key long:1
+key long:4
+key long:99
+key long:-1
+key null
+dups
+pk Rec i
+key int:1
+key int:-2147483648
+key int:0
+key int:7
+key int:5
+key null
+dups
+pk Rec l
+key long:10
+key long:-9223372036854775808
+key long:0
+dups
+pk Rec f
+key float:3fc00000
+key float:80000000
+key float:00000000
+key float:7fc00000
+key null
+dups
+pk Rec d
+key double:4004000000000000
+key double:8000000000000000
+key double:0000000000000000
+key double:7ff8000000000001
+dups
+pk Rec b
+key bool:true
+key bool:false
+key null
+dups
+pk Rec s
+key string:a
+key string:h%C3%A9llo
+key string:
+key null
+key string:zzz
+dups
+pk Rec by
+key bytes:01
+key bytes:
+key bytes:02
+dups
+pk Rec name
+dups
+pk Rec name!
+key int:0
+key int:-1
+key int:1
+dups
+pk Rec name.value
+dups
+pk Rec two
+dups
+pk Rec tags
+dups
+pk Rec nosuch
+dups
+pk Rec s.x
+dups
+pk Rec i,s
+key int:1 string:a
+key int:1 string:h%C3%A9llo
+key int:1 string:zzz
+key int:1
+dups
+pk Rec b,i
+key bool:true int:1
+key null int:-2147483648
+dups
+pk Holder box
+key int:1
+key int:2
+key int:3
+dups
+pk Holder box!
+key int:0
+key int:1
+dups
+pk Holder kd
+key string:k1
+key string:k2
+key string:k3
+dups
+pk Holder name
+key string:alice
+key string:carol
+dups
+pk Holder name.value,kd
+key string:alice string:k1
+key string:carol string:k1
+dups
+pk Empty x
+key int:0
+dups
+pk Rec <empty>
+key long:4
+dups
+pk Holder <empty>
+key int:1
+dups
+pk Rec i,<empty>
+key int:1 long:0
+dups
+pkrk Rec id,i,l,f,d,b,s,by,name! 0
+pkrk Rec id,i,l,f,d,b,s,by,name! 1
+pkrk Rec id,i,l,f,d,b,s,by,name! 2
+pkrk Rec id,i,l,f,d,b,s,by,name! 3
+pkrk Rec id,i,l,f,d,b,s,by,name! 4
+pkrk Rec id,i,l,f,d,b,s,by,name! 5
+pkrk Rec id,i,l,f,d,b,s,by,name! 6
+pkrk Rec id,i,l,f,d,b,s,by,name! 99
+hash Rec <root> i
+key int:1
+key int:-2147483648
+key int:0
+key null
+key long:1
+hash Rec <root> l
+key long:10
+key long:-9223372036854775808
+hash Rec <root> f
+key float:3fc00000
+key float:7fc00000
+key float:00000000
+key float:80000000
+hash Rec <root> d
+key double:7ff8000000000001
+key double:0000000000000000
+key double:8000000000000000
+hash Rec <root> b
+key bool:true
+key bool:false
+key null
+hash Rec <root> s
+key string:a
+key string:
+key string:h%C3%A9llo
+key null
+hash Rec <root> by
+key bytes:01
+key bytes:
+hash Rec <root> id
+key long:4
+key long:-1
+hash Rec <root> name.value
+key string:alice
+key string:carol
+key string:nobody
+hash Rec <root> name
+key int:0
+key int:-1
+hash Rec <root> box.n
+key int:1
+key int:2
+hash Rec <root> kd.code
+key string:k1
+hash Rec <root> tags.element.label.value
+key string:alice
+key string:bob
+key string:carol
+key string:zed
+hash Rec <root> tags.element.weight
+key int:1
+key int:4
+key int:3
+hash Rec <root> tags.element.label
+key int:0
+key int:-1
+hash Rec <root> tags.element
+key int:0
+key int:3
+hash Rec <root> tags.element.label.value,tags.element.weight
+key string:alice int:2
+key string:bob int:2
+key string:carol int:3
+key string:alice int:1
+hash Rec <root> tags.element.weight,tagset.element.weight
+key int:1 int:1
+key int:2 int:1
+key int:1 int:2
+key int:3 int:2
+hash Rec <root> tagset.element.label.value
+key string:alice
+key string:bob
+key string:carol
+hash Rec <root> m.key.value
+key string:x
+key string:y
+hash Rec <root> m.value.weight
+key int:1
+key int:2
+hash Rec <root> m.key.value,m.value.weight
+key string:x int:2
+key string:x int:1
+key string:y int:2
+key string:y int:1
+hash Rec <root> i,s
+key int:1 string:a
+key int:1 string:h%C3%A9llo
+hash Rec <root> i,tags.element.weight
+key int:1 int:1
+key int:1 int:2
+hash Rec <root> 
+key int:2
+key int:0
+hash Rec tags.element tags.element.weight
+key int:1
+key int:2
+key int:4
+hash Rec tags.element.label i
+key int:1
+key int:0
+hash Rec tags.element.label.value i
+key int:1
+hash Rec name.value i
+key int:1
+key int:7
+hash Rec box b
+key bool:true
+key bool:false
+hash Rec name s
+key string:a
+hash Rec tags tags.element.weight
+key int:1
+key int:3
+hash Rec m.value m.key.value
+key string:x
+key string:y
+hash Rec kd.code i
+key int:1
+hash Rec tags.element m.key.value
+key string:x
+hash Rec id i
+key int:1
+hash Rec m i
+key int:1
+key int:0
+hash Rec two i
+key int:1
+hash Holder kd kd.code
+key string:k1
+hash Empty <root> x
+key int:0
+hash Rec <root> nosuch
+hash Rec <root> s.x
+hash Rec <root> tags.foo
+hash Rec nosuch i

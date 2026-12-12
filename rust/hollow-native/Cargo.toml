@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "hollow-native"
+description = "A native Rust implementation of Netflix Hollow: reads and writes the blobs Java Hollow reads and writes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/hollow-native"
+readme = "README.md"
+keywords = ["hollow", "dataset", "in-memory", "snapshot", "delta"]
+categories = ["data-structures", "encoding"]
+# What crates.io receives: the sources, the examples, the README it shows,
+# and the license and attribution files. Not tests/, whose blobs Java wrote
+# for the tests and doctests of this repository (cargo package --list
+# shows the result; the ci workflow checks the package builds on its own).
+include = [
+  "/src/**/*.rs",
+  "/src/**/*.md",
+  "/examples/**/*.rs",
+  "/README.md",
+  "/LICENSE",
+  "/NOTICE",
+]
+
+# No dependencies but the derive macro, optional and off by default: the
+# library and its tests need only the standard library, and an application
+# that does not derive builds nothing else. The derive is released with the
+# library as a pair, hence the exact requirement (RELEASING.md). No
+# dev-dependencies.
+[dependencies]
+hollow-native-derive = { version = "=0.1.0", path = "../hollow-native-derive", optional = true }
+
+[features]
+# `#[derive(Hollow)]`, re-exported as `hollow_native::Hollow`.
+derive = ["dep:hollow-native-derive"]
+
+# The examples that derive their models need the `derive` feature.
+[[example]]
+name = "derive_movie"
+required-features = ["derive"]
+
+[[example]]
+name = "derive_mapped"
+required-features = ["derive"]
+
+[[example]]
+name = "produce"
+required-features = ["derive"]
+
+[[example]]
+name = "produce_incremental"
+required-features = ["derive"]
+
+[[test]]
+name = "model"
+required-features = ["derive"]
+
+[[test]]
+name = "typed_producer"
+required-features = ["derive"]
+
+[[test]]
+name = "codegen"
+required-features = ["derive"]
+
+[[test]]
+name = "typed_perf"
+required-features = ["derive"]
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+# The crate is the same on every platform: one target's documentation.
+targets = ["x86_64-unknown-linux-gnu"]

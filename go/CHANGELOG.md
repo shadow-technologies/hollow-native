@@ -11,6 +11,37 @@ is in
 
 ## [Unreleased]
 
+### Added
+
+- **Parity suite** (`parity`), ready for a second implementation; all
+  changes are additions, so code using the package still compiles:
+  - `ExecDriver.Timeout` and the `TimeoutDriver` interface
+    (`RunTimeout`), which `ExecDriver` implements. `Suite` now kills an
+    external driver's command, with every process it started (its process
+    group, on Unix), when `CommandTimeout` expires. Before, it reported the
+    hang and left the process running. A driver in a group of its own no
+    longer receives the terminal's Ctrl-C, so a run that is interrupted or
+    terminated kills the external drivers it is running before it ends.
+  - A baseline implementation in the performance comparison:
+    `PerfOptions.BaselineName` and `BaselineCommand` run a second driver
+    on every workload, alternating with the reference and the
+    implementation run by run. The baseline's results are reported in
+    `PerfReport.Baseline`, `PerfReport.WorseThanBaseline`,
+    `PerfWorkload.BaselineError` and `BaselineResultsMatch`, and
+    `PerfMetric.Baseline`, `BaselineRatio` and `WorseThanBaseline`. The
+    baseline is informational: `PerfReport.Complete` and the ratios to
+    Java do not depend on it.
+  - `PerfOptions.SourceDirs` and `PerfEnvironment.BaselineToolchain`. The
+    new JSON fields are omitted when empty, so a report without a baseline
+    is serialized exactly as before.
+  - `TestPerformance` and `TestPublicFakeData` take the implementation
+    from `-parity.impl` (`go`, or `name=command ...` for an external
+    driver), as `TestParity` already did. They also take the flags
+    `-parity.impl.toolchain`, `-parity.perf.baseline` and
+    `-parity.perf.baseline.toolchain`.
+- `read.Engine.Filtered` reports whether an engine was read with a filter
+  that left out a type or a field.
+
 ### Fixed
 
 - A producer or write engine no longer accepts a read state that was read
@@ -23,11 +54,6 @@ is in
   whole state that followed the delta, Java ones in particular, ended up
   with wrong records. Restore from an unfiltered state instead, as
   `Producer.Restore` does.
-
-### Added
-
-- `read.Engine.Filtered` reports whether an engine was read with a filter
-  that left out a type or a field.
 
 ## [0.1.0] - 2026-12-10
 

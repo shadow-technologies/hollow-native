@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "hollow-parity"
+description = "The Rust driver of the hollow-native parity suite (parity/README.md)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+hollow-native = { path = "../hollow-native", features = ["derive"] }
+
+[lints]
+workspace = true
