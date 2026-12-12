@@ -56,7 +56,9 @@ code; the optional feature `derive` adds the macro crate, which depends on
   applies deltas on several threads, sharing every type and shard a delta
   did not change; reads records generically, without allocating; finds
   elements and entries of sets and maps by hash key; computes Java's
-  checksums; reports the records changed between two states of a chain.
+  checksums (over the schemas two states share, leaving out the types and
+  fields Java refuses to compare); reports the records changed between two
+  states of a chain.
   Truncated or corrupt blobs, deltas from another state, and max ordinals
   above a limit (`ReadOptions::max_ordinal`) are errors, never panics.
 - **Write state** (`write`, `HollowWriteStateEngine` and

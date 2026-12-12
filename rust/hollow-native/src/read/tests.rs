@@ -498,6 +498,98 @@ fn filters_types_and_fields_as_java_does() {
     assert_eq!(state.checksum_with_common_schemas(&full), state.checksum());
 }
 
+/// A snapshot of the schemas in `text`, with no records.
+fn schemas_only(text: &str) -> ReadState {
+    let write = crate::write::WriteState::new();
+    for schema in crate::schema::parse_all(text).unwrap() {
+        write.add_type(schema).unwrap();
+    }
+    let mut write = write;
+    let mut blob = Vec::new();
+    write.write_snapshot(&mut blob).unwrap();
+    ReadState::read_snapshot(&blob[..]).unwrap()
+}
+
+/// The checksum over the common schemas covers a list, set or map type
+/// only when both states declare it alike (element type, key and value
+/// types, hash key), and an object type's field only when both declare it
+/// with the same type (for a reference, to the same type): Java throws for
+/// the rest (`HollowListTypeReadState.applyToChecksum`, the set's and the
+/// map's, `HollowObjectSchema.findCommonSchema`), and here they are left
+/// out, as Go's integrity check does. Each case checks against the other
+/// state without the type (or field): the result must be the same.
+#[test]
+fn the_checksum_leaves_out_what_java_refuses_to_compare() {
+    const TYPES: [(&str, &str); 6] = [
+        ("A", "A { int v; }"),
+        ("B", "B { int v; }"),
+        ("L", "L List<A>;"),
+        ("S", "S Set<A> @HashKey(v);"),
+        ("M", "M Map<A,A> @HashKey(v);"),
+        ("O", "O { A r; int n; }"),
+    ];
+    let text = |replace: &str, with: &str| -> String {
+        TYPES
+            .iter()
+            .map(|&(name, decl)| if name == replace { with } else { decl })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    // The state checked, with a few records of each type.
+    let ours = {
+        let write = crate::write::WriteState::new();
+        for schema in crate::schema::parse_all(&text("", "")).unwrap() {
+            write.add_type(schema).unwrap();
+        }
+        let a_type = write.object_type("A").unwrap();
+        let o_type = write.object_type("O").unwrap();
+        let (l_type, s_type) = (write.list_type("L").unwrap(), write.set_type("S").unwrap());
+        let m_type = write.map_type("M").unwrap();
+        let mut w = write.writer();
+        let a: Vec<_> = (0..5)
+            .map(|v| w.object(&a_type).set_int(0, v).add().unwrap())
+            .collect();
+        w.object(&write.object_type("B").unwrap())
+            .set_int(0, 9)
+            .add()
+            .unwrap();
+        w.add_list(&l_type, &[a[2], a[0], a[2]]).unwrap();
+        w.add_set(&s_type, &a[1..4]).unwrap();
+        w.add_map(&m_type, &[(a[0], a[4]), (a[3], a[1])]).unwrap();
+        w.object(&o_type)
+            .set_ref(0, a[1])
+            .set_int(1, 7)
+            .add()
+            .unwrap();
+        drop(w);
+        let mut write = write;
+        let mut blob = Vec::new();
+        write.write_snapshot(&mut blob).unwrap();
+        ReadState::read_snapshot(&blob[..]).unwrap()
+    };
+    let all = ours.checksum_with_common_schemas(&schemas_only(&text("", "")));
+    assert_eq!(all, ours.checksum());
+    for (name, theirs, without) in [
+        ("L", "L List<B>;", ""),
+        ("S", "S Set<B> @HashKey(v);", ""),
+        ("S", "S Set<A>;", ""),
+        ("M", "M Map<B,A> @HashKey(v);", ""),
+        ("M", "M Map<A,B> @HashKey(v);", ""),
+        ("M", "M Map<A,A>;", ""),
+        // An object type of another kind.
+        ("L", "L { int v; }", ""),
+        ("B", "B List<A>;", ""),
+        // An object field of another type, or referring to another type.
+        ("O", "O { B r; int n; }", "O { int n; }"),
+        ("O", "O { long r; int n; }", "O { int n; }"),
+    ] {
+        let got = ours.checksum_with_common_schemas(&schemas_only(&text(name, theirs)));
+        let want = ours.checksum_with_common_schemas(&schemas_only(&text(name, without)));
+        assert_ne!(want, all, "{theirs}: the case must leave something out");
+        assert_eq!(got, want, "{theirs}");
+    }
+}
+
 /// An empty state has no types, and its tag is Java's initial one.
 #[test]
 fn the_empty_state() {

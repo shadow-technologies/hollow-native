@@ -22,7 +22,7 @@
 use std::sync::Arc;
 
 use super::collection::{CollShard, CollState};
-use super::object::{FieldKind, FieldLayout, ObjectShard, ObjectState};
+use super::object::{FieldLayout, ObjectShard, ObjectState};
 use super::{OrdinalSet, ReadState, TypeState};
 use crate::encoding::hash::{hash_bytes, hash_int, hash_long, hash_table_size};
 
@@ -43,11 +43,19 @@ impl Checksum {
 /// The checksum of `state` over the types and fields it has in common with
 /// `other` (Java's `HollowChecksum.forStateEngineWithCommonSchemas`).
 ///
-/// A field is common when both states have a field of that name and type
-/// (for a reference, whatever type it refers to, as in Java). Java throws
-/// for a type of another kind in each state, or a field of another type in
-/// each; here such a type is left out of the checksum, and such a field
-/// too.
+/// The rule is Java's for what is covered, but what Java refuses to
+/// compare is left out instead (as Go's integrity check leaves out a type
+/// whose schema differs):
+///
+/// - a type is covered when both states have it, with the same kind;
+/// - a list, set or map type only when its schema is the same in both
+///   states: element type, key and value types, hash key (Java's
+///   `applyToChecksum` throws "cannot calculate checksum with unequal
+///   schemas");
+/// - an object type over the fields both states have with the same type,
+///   and for a reference, to the same type (Java's
+///   `HollowObjectSchema.findCommonSchema` throws for a field of the same
+///   name with another type or referring to another type).
 pub(crate) fn checksum(state: &ReadState, other: &ReadState) -> i32 {
     let mut total = Checksum::default();
     // Types are sorted by name in both states.
@@ -57,9 +65,17 @@ pub(crate) fn checksum(state: &ReadState, other: &ReadState) -> i32 {
         };
         let type_checksum = match (t, theirs) {
             (TypeState::Object(ours), TypeState::Object(theirs)) => object_checksum(ours, theirs),
-            (TypeState::List(ours), TypeState::List(_)) => list_checksum(ours.coll()),
-            (TypeState::Set(ours), TypeState::Set(_)) => hashed_checksum(ours.coll(), false),
-            (TypeState::Map(ours), TypeState::Map(_)) => hashed_checksum(ours.coll(), true),
+            (TypeState::List(ours), TypeState::List(theirs))
+                if ours.schema() == theirs.schema() =>
+            {
+                list_checksum(ours.coll())
+            }
+            (TypeState::Set(ours), TypeState::Set(theirs)) if ours.schema() == theirs.schema() => {
+                hashed_checksum(ours.coll(), false)
+            }
+            (TypeState::Map(ours), TypeState::Map(theirs)) if ours.schema() == theirs.schema() => {
+                hashed_checksum(ours.coll(), true)
+            }
             _ => continue,
         };
         total.apply_int(type_checksum);
@@ -117,10 +133,9 @@ fn object_checksum(ours: &ObjectState, theirs: &ObjectState) -> i32 {
         .iter()
         .enumerate()
         .filter(|(_, f)| {
-            their_fields.iter().any(|t| {
-                t.name() == f.name()
-                    && FieldKind::of(t.field_type()) == FieldKind::of(f.field_type())
-            })
+            their_fields
+                .iter()
+                .any(|t| t.name() == f.name() && t.field_type() == f.field_type())
         })
         .map(|(i, f)| (f.name(), i))
         .collect();
