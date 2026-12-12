@@ -280,15 +280,21 @@ impl Publisher for FilesystemPublisher {
             let tmp = self.dir.join(unique_name(&format!(".{}.tmp", blob.blob())));
             if fs::hard_link(staged, &tmp).is_ok() {
                 // The staged file's data, now the blob's, is synced before
-                // the blob gets its name.
-                let linked = fs::File::open(&tmp)
+                // the blob gets its name. The handle is opened for writing
+                // (nothing is written): on Windows, syncing
+                // (`FlushFileBuffers`) needs write access, and fails on a
+                // read-only handle. It is closed before the rename. A
+                // staged file that cannot be opened for writing (read-only)
+                // is copied instead.
+                let linked = fs::OpenOptions::new()
+                    .write(true)
+                    .open(&tmp)
                     .and_then(|file| file.sync_all())
                     .and_then(|()| fs::rename(&tmp, &path));
-                if linked.is_err() {
-                    let _ = fs::remove_file(&tmp);
+                if linked.is_ok() {
+                    return sync_published(&self.dir);
                 }
-                linked?;
-                return sync_published(&self.dir);
+                let _ = fs::remove_file(&tmp);
             }
         }
         write_atomically(&path, |file| {

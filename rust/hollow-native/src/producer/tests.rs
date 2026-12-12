@@ -1160,3 +1160,51 @@ fn the_schema_hash_orders_names_as_java() {
         expected
     );
 }
+
+/// A file blob is published by linking it into place and syncing it through
+/// a handle opened for writing, as Windows needs; a staged file that cannot
+/// be opened for writing (read-only) is copied instead.
+#[test]
+fn a_read_only_staged_file_is_copied() {
+    struct ReadOnly(std::path::PathBuf);
+    impl StagedBlob for ReadOnly {
+        fn blob(&self) -> crate::blob::Blob {
+            crate::blob::Blob::Snapshot { version: 1 }
+        }
+        fn size(&self) -> u64 {
+            5
+        }
+        fn open(&self) -> io::Result<Box<dyn Read + Send + '_>> {
+            Ok(Box::new(std::fs::File::open(&self.0)?))
+        }
+        fn path(&self) -> Option<&std::path::Path> {
+            Some(&self.0)
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("hollow-publish-ro-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for read_only in [false, true] {
+        let staged = dir.join(format!("staged-{read_only}"));
+        std::fs::write(&staged, b"hello").unwrap();
+        let mut perms = std::fs::metadata(&staged).unwrap().permissions();
+        perms.set_readonly(read_only);
+        std::fs::set_permissions(&staged, perms).unwrap();
+        let out = dir.join(format!("published-{read_only}"));
+        let publisher = FilesystemPublisher::new(&out);
+        publisher.publish(&ReadOnly(staged)).unwrap();
+        assert_eq!(std::fs::read(out.join("snapshot-1")).unwrap(), b"hello");
+        let leftovers: Vec<_> = std::fs::read_dir(&out)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(leftovers.len(), 1, "{leftovers:?}");
+    }
+    let mut perms = std::fs::metadata(dir.join("staged-true"))
+        .unwrap()
+        .permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    perms.set_readonly(false);
+    std::fs::set_permissions(dir.join("staged-true"), perms).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}

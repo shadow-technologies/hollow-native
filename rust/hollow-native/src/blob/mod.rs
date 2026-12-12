@@ -331,7 +331,12 @@ pub fn write_announcement(dir: &Path, version: i64) -> io::Result<()> {
 }
 
 /// Syncs the directory `dir`, so that the names renamed into it survive a
-/// crash. Directories are synced on Unix; elsewhere this does nothing.
+/// crash. Directories are synced on Unix only: elsewhere a directory cannot
+/// be opened as a file (on Windows `File::open` of a directory fails), and
+/// this does nothing. The rename that precedes it is still atomic there
+/// (`MoveFileExW` with `MOVEFILE_REPLACE_EXISTING`, which `fs::rename`
+/// uses), so a reader sees the old file or the new one, never part of
+/// one; NTFS journals the rename itself.
 pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {

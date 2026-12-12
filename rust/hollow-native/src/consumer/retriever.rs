@@ -432,8 +432,12 @@ impl Read for SavingReader {
             // so that a file under a blob's name is always complete, after
             // a crash too.
             if let Some((file, tmp)) = self.cache.take() {
-                let saved = file.sync_all().and_then(|()| fs::rename(&tmp, &self.path));
+                // Synced through the handle that wrote it (write access,
+                // which Windows needs to sync), and closed before the
+                // rename.
+                let synced = file.sync_all();
                 drop(file);
+                let saved = synced.and_then(|()| fs::rename(&tmp, &self.path));
                 match saved {
                     Ok(()) => {
                         if let Some(dir) = self.path.parent() {
