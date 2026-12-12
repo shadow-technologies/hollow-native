@@ -25,8 +25,8 @@ simply disappear.
 A producer can continue its delta chain across these changes. Declare the new
 data model before [restoring](producers-and-consumers.md#restoring-at-startup),
 so that the producer carries each restored type over to its new schema. The
-parity suite checks that Java and Go continue each other's chains across a
-data model change.
+parity suite checks that Java and each implementation continue each other's
+chains across a data model change.
 
 ## Incompatible changes
 
@@ -37,7 +37,7 @@ These changes are not compatible:
 * changing the element, key or value type of an existing collection type.
 
 Java's producer refuses to continue a delta chain across a change of a
-collection's element types (its integrity check fails). The Go producer does
+collection's element types (its integrity check fails). The Go and Rust producers do
 not refuse it, but the parity suite does not cover the case, so treat it as
 incompatible: let the producer start a new delta chain by not restoring,
 which costs consumers a [double snapshot](memory-and-sharding.md#double-snapshots).
@@ -52,4 +52,9 @@ none is left.
 !!! go "In Go"
     [Model your data](../go/model-data.md#changing-a-data-model) shows which
     struct changes are which, including the tag options that rename a
+    collection's element types.
+
+!!! rust "In Rust"
+    [Model your data](../rust/model-data.md#changing-a-data-model) shows which
+    changes to Rust types are which, including the options that rename a
     collection's element types.

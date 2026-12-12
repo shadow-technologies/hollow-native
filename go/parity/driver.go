@@ -9,6 +9,8 @@ package parity
 
 import (
 	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Driver runs parity protocol commands against one Hollow implementation.
@@ -39,24 +42,76 @@ func (d FuncDriver) Name() string             { return d.ImplName }
 func (d FuncDriver) Run(args ...string) error { return d.Fn(args) }
 func (d FuncDriver) Close() error             { return nil }
 
+// TimeoutDriver is a Driver that can bound a command itself: when the
+// timeout expires, it stops the command (for an external process, kills it)
+// and returns an error, instead of leaving it running. Suite runs every
+// command of a driver that implements it through RunTimeout; for any other
+// driver it can only stop waiting for the command.
+type TimeoutDriver interface {
+	Driver
+	// RunTimeout is Run bounded by timeout; zero or less means no bound.
+	RunTimeout(timeout time.Duration, args ...string) error
+}
+
 // ExecDriver runs an external driver binary once per command. It is how
 // implementations in other languages plug into the suite.
 type ExecDriver struct {
 	ImplName string
 	Command  []string
+	// Timeout, when positive, bounds each command Run executes. A command
+	// still running when it expires is killed, together with the processes
+	// it started (on Unix, its whole process group). Suite passes its own
+	// CommandTimeout through RunTimeout, whatever this is set to.
+	Timeout time.Duration
 }
+
+var _ TimeoutDriver = ExecDriver{}
 
 func (d ExecDriver) Name() string { return d.ImplName }
 func (d ExecDriver) Close() error { return nil }
 
+// Run executes one command, bounded by d.Timeout when it is positive.
 func (d ExecDriver) Run(args ...string) error {
-	cmd := exec.Command(d.Command[0], append(append([]string(nil), d.Command[1:]...), args...)...)
-	out, err := cmd.CombinedOutput()
+	return d.RunTimeout(d.Timeout, args...)
+}
+
+// RunTimeout executes one command, killing it (and on Unix every process in
+// its process group) when timeout expires; zero or less means no bound.
+func (d ExecDriver) RunTimeout(timeout time.Duration, args ...string) error {
+	ctx := context.Background()
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	cmd := exec.CommandContext(ctx, d.Command[0], append(append([]string(nil), d.Command[1:]...), args...)...)
+	killProcessGroup(cmd)
+	// A grandchild that survives the kill and still holds the output pipe
+	// open must not keep Wait from returning.
+	cmd.WaitDelay = killWaitDelay
+	// The driver's output, standard output and error together.
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Start()
+	if err == nil {
+		// In a process group of its own the driver does not receive the
+		// terminal's Ctrl-C: an interrupted run kills it instead.
+		untrack := trackProcessGroup(cmd.Process.Pid)
+		err = cmd.Wait()
+		untrack()
+	}
+	if err != nil && ctx.Err() == context.DeadlineExceeded {
+		return fmt.Errorf("%s %s: no result after %s (hang); killed\n%s", d.ImplName, args[0], timeout, head(out.String(), 40))
+	}
 	if err != nil {
-		return fmt.Errorf("%s %s: %w\n%s", d.ImplName, args[0], err, head(string(out), 40))
+		return fmt.Errorf("%s %s: %w\n%s", d.ImplName, args[0], err, head(out.String(), 40))
 	}
 	return nil
 }
+
+// killWaitDelay is how long a killed command's output may stay open (held
+// by a process that escaped the kill) before RunTimeout stops reading it.
+const killWaitDelay = 5 * time.Second
 
 // RepoRoot locates the repository root (the directory holding parity/java).
 func RepoRoot() (string, error) {

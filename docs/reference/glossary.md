@@ -1,8 +1,9 @@
 # Glossary
 
 The Hollow terms this site uses, each with the page that explains it. The
-terms are the same in every implementation; [API reference](../go/api-reference.md#hollow-terms-and-their-go-types)
-gives the Go type behind each.
+terms are the same in every implementation; the API reference gives the
+type behind each, [in Go](../go/api-reference.md#hollow-terms-and-their-go-types)
+and [in Rust](../rust/api-reference.md#hollow-terms-and-their-rust-types).
 { .hn-lead }
 
 ## Adjacent states
@@ -126,7 +127,7 @@ per field, through which application code reads records.
 ## Ghost record
 
 In Java, a record a delta removed that stays readable at its ordinal until
-the next delta. The Go implementation has none. See
+the next delta. The Go and Rust implementations have none. See
 [Reading a removed record](../concepts/records-and-ordinals.md#reading-a-removed-record).
 
 ## Hash index
@@ -185,7 +186,7 @@ from Java with its root cause. See
 ## Object longevity
 
 Java's mechanism for keeping old data readable after a delta, for objects
-held across a refresh. Not needed in Go, whose states are immutable.
+held across a refresh. Not needed in Go and Rust, whose states are immutable.
 
 ## Ordinal
 
@@ -253,8 +254,8 @@ A consumer's move to a new version, along an update plan.
 
 ## Resharding
 
-Changing a type's shard count within a delta chain; experimental in Java and
-Go. See [Type sharding](../concepts/memory-and-sharding.md#type-sharding).
+Changing a type's shard count within a delta chain; experimental in Java, Go
+and Rust. See [Type sharding](../concepts/memory-and-sharding.md#type-sharding).
 
 ## Restore
 

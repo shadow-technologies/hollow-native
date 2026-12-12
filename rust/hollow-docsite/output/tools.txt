@@ -1,0 +1,17 @@
+Movie 0:
+  id: Long(1)
+  title: "The Matrix"
+  releaseYear: Int(1999)
+  actors: -> SetOfActor 0
+---
+changed: 2
+removed: 3
+added: 4
+---
+Actor (1 records)
+Movie (3 records)
+SetOfActor (2 records)
+---
+checksum: 910f8339
+checksum over the common schemas: 910f8339
+primary key index of Movie: 24 bytes

@@ -1,0 +1,125 @@
+Chain0 @PrimaryKey(next) {
+    Chain1 next;
+    int v;
+}
+Chain1 @PrimaryKey(next) {
+    Chain2 next;
+    int v;
+}
+Chain2 @PrimaryKey(next) {
+    Chain3 next;
+    int v;
+}
+Chain3 @PrimaryKey(next) {
+    Chain4 next;
+    int v;
+}
+Chain4 @PrimaryKey(next) {
+    Chain5 next;
+    int v;
+}
+Chain5 @PrimaryKey(next) {
+    Chain6 next;
+    int v;
+}
+Chain6 @PrimaryKey(next) {
+    Chain7 next;
+    int v;
+}
+Chain7 @PrimaryKey(next) {
+    Chain8 next;
+    int v;
+}
+Chain8 @PrimaryKey(next) {
+    Chain9 next;
+    int v;
+}
+Chain9 @PrimaryKey(next) {
+    Chain10 next;
+    int v;
+}
+Chain10 @PrimaryKey(next) {
+    Chain11 next;
+    int v;
+}
+Chain11 @PrimaryKey(next) {
+    Chain12 next;
+    int v;
+}
+Chain12 @PrimaryKey(next) {
+    Chain13 next;
+    int v;
+}
+Chain13 @PrimaryKey(next) {
+    Chain14 next;
+    int v;
+}
+Chain14 @PrimaryKey(next) {
+    Chain15 next;
+    int v;
+}
+Chain15 @PrimaryKey(next) {
+    Chain16 next;
+    int v;
+}
+Chain16 @PrimaryKey(next) {
+    Chain17 next;
+    int v;
+}
+Chain17 @PrimaryKey(next) {
+    Chain18 next;
+    int v;
+}
+Chain18 @PrimaryKey(next) {
+    Chain19 next;
+    int v;
+}
+Chain19 @PrimaryKey(next) {
+    Chain20 next;
+    int v;
+}
+Chain20 @PrimaryKey(next) {
+    Chain21 next;
+    int v;
+}
+Chain21 @PrimaryKey(next) {
+    Chain22 next;
+    int v;
+}
+Chain22 @PrimaryKey(next) {
+    Chain23 next;
+    int v;
+}
+Chain23 @PrimaryKey(next) {
+    Leaf next;
+    int v;
+}
+Leaf @PrimaryKey(v) {
+    int v;
+}
+Nest {
+    Level0 levels;
+}
+Level0 List<Level1>;
+Level1 Set<Level2>;
+Level2 Map<Leaf, Level3>;
+Level3 List<Level4>;
+Level4 Set<Level5>;
+Level5 Map<Leaf, Level6>;
+Level6 List<Level7>;
+Level7 Set<Level8>;
+Level8 Map<Leaf, Level9>;
+Level9 List<Level10>;
+Level10 Set<Level11>;
+Level11 Map<Leaf, Level12>;
+Level12 List<Level13>;
+Level13 Set<Level14>;
+Level14 Map<Leaf, Level15>;
+Level15 List<Level16>;
+Level16 Set<Level17>;
+Level17 Map<Leaf, Level18>;
+Level18 List<Level19>;
+Level19 Set<Level20>;
+Level20 Map<Leaf, Level21>;
+Level21 List<Level22>;
+Level22 Set<Leaf>;

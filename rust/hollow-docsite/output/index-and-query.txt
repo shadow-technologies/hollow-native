@@ -1,0 +1,24 @@
+id 6: Event Horizon
+John Wick: id 7
+The Matrix (1999): id 1
+Keanu Reeves starred in The Matrix
+Keanu Reeves starred in John Wick
+---
+Event Horizon stars Laurence Fishburne
+Event Horizon stars Sam Neill
+---
+found in the cast: Carrie-Anne Moss
+---
+match: Actor 4
+---
+key value 0 cannot be compared with a field of type long
+key has 2 values, the index has 1 fields
+---
+Event Horizon (1997) is ordinal 1
+---
+Matches: 2
+Starred in: The Matrix
+Starred in: Event Horizon
+---
+John Wick: 2014
+field path imdbId of Movie: in the state, no field imdbId in Movie

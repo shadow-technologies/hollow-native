@@ -15,8 +15,8 @@ integrity, runs the validators, and announces the version only if all of
 them pass. Validation therefore sees the state exactly as consumers would
 load it. When it fails, the producer returns to the last announced state, and
 its next cycle publishes a delta from there. A failed state's blobs can be
-loaded to inspect what went wrong, unless the producer removed them (the Go
-producer does when the blob store allows it).
+loaded to inspect what went wrong, unless the producer removed them (the Go and
+Rust producers do when the blob store allows it).
 
 ## Validators
 
@@ -39,8 +39,8 @@ instances of one validator for different types report different names.
 
 ## The validators
 
-Java's producer ships six validators, and the Go implementation has the same
-six. They pass and fail where Java's do and report the same names, messages
+Java's producer ships six validators, and the Go and Rust implementations
+have the same six. They pass and fail where Java's do and report the same names, messages
 and details, so alerts keyed on them work for either implementation.
 
 | Validator | Fails a cycle when |
@@ -67,3 +67,7 @@ type resharding requires it.
 !!! go "In Go"
     [Validate](../go/validate.md) writes a validator, registers the shipped
     ones, and reads the results of a failed cycle.
+
+!!! rust "In Rust"
+    [Validate](../rust/validate.md) writes a validator, registers the
+    shipped ones, and reads the results of a failed cycle.

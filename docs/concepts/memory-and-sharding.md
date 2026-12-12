@@ -57,16 +57,16 @@ extra memory of applying a delta by the size of a shard instead of the size
 of the type.
 
 The producer chooses each type's shard count from a target shard size, 16 MiB
-by default (Java and Go): the smallest power of two that keeps every shard
+by default (Java, Go and Rust): the smallest power of two that keeps every shard
 under the target, chosen when the type is first written. A count can also be
 fixed per type, in the data model or when the type is registered.
 
 Within a delta chain a type keeps its shard count, and a restored producer
 takes the counts of the state it restores, unless *resharding* is enabled
-(experimental, in Java and Go): each cycle may then double or halve a type's
+(experimental, in Java, Go and Rust): each cycle may then double or halve a type's
 shard count to keep its shards near the target. Consumers of such a chain
-must support resharded deltas, which the Go implementation and the Java
-version it is compared with ([Reference baseline](../compatibility/reference-baseline.md))
+must support resharded deltas, which the Go and Rust implementations and
+the Java version they are compared with ([Reference baseline](../compatibility/reference-baseline.md))
 do.
 
 ## Keeping the delta small
@@ -85,3 +85,9 @@ reference changes. To keep deltas small:
     options for shard sizes and the consumer's double snapshot settings;
     [Model your data](../go/model-data.md#enums-dates-keys-and-shards) pins a
     type's shard count in a struct.
+
+!!! rust "In Rust"
+    [Run in production](../rust/production.md#capacity) covers the producer
+    options for shard sizes, the consumer's double snapshot settings and
+    the memory allocator; [Model your data](../rust/model-data.md#enums-dates-keys-and-shards)
+    pins a type's shard count with `#[hollow(shards = N)]`.

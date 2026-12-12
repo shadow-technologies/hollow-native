@@ -77,7 +77,7 @@ or above it). A refresh then reaches the requested version whenever the store
 leads there, and never lands on a rejected version on the way.
 
 !!! differs "Differs from Java"
-    The Go filesystem retriever chooses as described above, and a delta from
+    The Go and Rust filesystem retrievers choose as described above, and a delta from
     version N must be named for exactly N. Java's filesystem retriever takes
     whichever matching file the directory lists first, with a prefix match
     that lets `delta-1` match `delta-10-11`; a Java consumer can therefore
@@ -156,3 +156,9 @@ a way old consumers cannot read (see [Evolving a data model](evolution.md)).
     a generic object store, with pinning and namespaces, and adds a local
     blob store; [Install and first run](../go/get-started.md) uses the
     filesystem implementations.
+
+!!! rust "In Rust"
+    [Run in production](../rust/production.md) implements all four roles
+    over a generic object store, with pinning and namespaces, and adds a
+    local blob store; [Install and first run](../rust/get-started.md) uses
+    the filesystem implementations.

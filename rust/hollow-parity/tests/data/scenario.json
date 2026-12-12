@@ -1,0 +1,23 @@
+{
+  "name": "generated-primitives",
+  "schema": "Primitive @PrimaryKey(id) {\n    long id;\n    int i;\n    long l;\n    float f;\n    double d;\n    boolean b;\n    string s;\n}\n",
+  "cycles": [
+    {
+      "version": 1,
+      "recordsFile": "cycle-1.jsonl"
+    },
+    {
+      "version": 2,
+      "recordsFile": "cycle-2.jsonl"
+    },
+    {
+      "version": 3,
+      "schema": "Primitive @PrimaryKey(id) {\n    long id;\n    int i;\n    long l;\n    float f;\n    double d;\n    boolean b;\n    string s;\n    bytes y;\n}\n",
+      "recordsFile": "cycle-3.jsonl"
+    },
+    {
+      "version": 4,
+      "recordsFile": "cycle-4.jsonl"
+    }
+  ]
+}

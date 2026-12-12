@@ -1,0 +1,6 @@
+Movie @PrimaryKey(id) { long id; string title; String tagline; Actor lead; CastList cast; SetOfTag tags; }
+Actor @PrimaryKey(actorId) { long actorId; string actorName; }
+CastList List<Actor>;
+SetOfTag Set<Tag> @HashKey(name);
+Tag { String name; }
+String { string value; }

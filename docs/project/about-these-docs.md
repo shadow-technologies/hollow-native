@@ -93,7 +93,7 @@ a build of this site:
 | Custom CSS (`extra_css`) | Works unchanged with the classic variant. |
 | Template override (`custom_dir`, the logo partial) | Supported; templates are rendered with MiniJinja, and the override needed no change. |
 | Linked content tabs (`content.tabs.link`) | Supported. |
-| Admonitions, with this site's own `go` and `differs` types | Supported; the types are styled by `hollow-native.css` as before. |
+| Admonitions, with this site's own `go`, `rust` and `differs` types | Supported; the types are styled by `hollow-native.css` as before. |
 | Code copy button; code annotations | Supported. No page uses annotations yet. |
 | Search, with highlighting | Built in, with a new search engine and dialog (opened with Ctrl+K). A `?q=` address no longer opens a search. |
 | Redirects from moved pages | Built in since 0.0.58; same `redirect_maps`. |
@@ -141,7 +141,8 @@ rejects them, remove them from `validation`. Update the pinned version in
 
 ## Code samples are tested
 
-Every Go block on this site is code that `go test` compiles and runs. The
+Every Go block on this site is code that `go test` compiles and runs, and
+every Rust block code that `cargo test` compiles and runs. The Go
 samples live in the package `go/internal/docsite` (and the first-run program
 in `go/internal/docsite/quickstart`), as functions that the package's tests
 call; the pages quote them. The package's tests also check the pages
@@ -160,14 +161,14 @@ themselves, every Markdown file under `docs/`, and fail when:
 * a Go block or an API link appears on a shared page outside a `=== "Go"`
   tab or a `!!! go` box, or a shared page has more tabs for one language than
   for another;
-* the Go section's pages are not exactly those of the
+* the Go or Rust section's pages are not exactly those of the
   [blueprint](blueprint.md), in its order in `mkdocs.yml`, each with the links
   the blueprint requires;
 * a page is missing from the navigation in `mkdocs.yml`, or a redirect leads
   nowhere;
 * the measurements on [Measured performance](../compatibility/performance.md)
-  are not what the recorded run, `docs/compatibility/performance/go.json`,
-  produces (see [Recorded performance](blueprint.md#recorded-performance)).
+  are not what the recorded runs, `docs/compatibility/performance/go.json`
+  and `rust.json`, produce (see [Recorded performance](blueprint.md#recorded-performance)).
 
 These tests are part of `go test ./...`. To change a sample, change the code
 in `go/internal/docsite`, then copy it into the page. After changing what an
@@ -182,6 +183,46 @@ go generate ./internal/docsite
 
 The first command also regenerates the measured-performance tables from the
 recorded run.
+
+### Rust samples
+
+The Rust samples live in the unpublished crate `rust/hollow-docsite` of the
+Rust workspace: one module per page of the Rust section, compiled for its
+tests (`src/walkthrough.rs`, `src/consume.rs`, ...), the movie model
+(`src/movie.rs`) and the first-run program (`src/quickstart.rs`, with
+`src/bin/quickstart.rs`). Its build script generates `src/movie_api.rs`'s
+structs from `movie.hollow` with `codegen`, as a consumer crate does. The
+same tests of `go/internal/docsite`, driven by the `languages` list of
+`layout_test.go`, check the pages against it:
+
+* a ` ```rust ` block must appear verbatim (ignoring indentation and blank
+  lines) in a `.rs` file of the crate;
+* a block titled `Output` in the Rust section, or in a Rust tab or box, must
+  be part of a file under `rust/hollow-docsite/output`;
+* a block titled `movie.hollow` there must be part of the crate's
+  `movie.hollow`;
+* a Rust API link, whose label is the item's full path
+  (`hollow_native::read::ReadState`), must be defined in
+  `docs/.includes/api-links.md` with the docs.rs address of the kind of item
+  the crate's sources declare (a struct, a trait, a method, a variant), and
+  `rust/hollow-docsite/src/api_links.rs` must be what the links generate.
+
+What needs the compiler is checked by Cargo: `cargo test -p hollow-docsite`
+compiles every sample, runs the tests that compare what the samples print
+with the recorded outputs, and checks that `movie.hollow` is the schema of
+`Movie`; the crate compiles only when every item an API link names exists
+(the `use` items of `api_links.rs`), and
+`RUSTDOCFLAGS="-D warnings" cargo doc -p hollow-docsite --no-deps` fails on
+a link to a method or variant that does not exist (the intra-doc links of
+the same file). To change a Rust sample, change the code in the crate,
+format it with `cargo fmt`, then copy it into the page. After changing what
+a sample prints, or adding a Rust API link, regenerate the files the tests
+compare with:
+
+```bash
+cd rust && DOCSITE_UPDATE=1 cargo test -p hollow-docsite
+cd go && go test ./internal/docsite -run TestDocsAPILinks -update
+```
 
 Shell commands and their output on the pages were run as shown when the page
 was written; they are not re-run automatically.
@@ -200,8 +241,18 @@ was written; they are not re-run automatically.
     go doc ./read Engine
     ```
 
-On shared pages, API links may appear only inside a Go box or tab, like the
-one above.
+!!! rust "API links in Rust pages"
+    A link such as [`ReadState`][hollow_native::read::ReadState] points at
+    the item's page on docs.rs, which serves the crate's documentation from
+    its first release on. Until then, build the same documentation from the
+    `rust` directory:
+
+    ```bash
+    cargo doc -p hollow-native --features derive --no-deps --open
+    ```
+
+On shared pages, API links may appear only inside a box or tab of their
+language, like the ones above.
 
 ## Conventions
 
@@ -290,6 +341,9 @@ implementation; one box per implemented language:
 
 !!! go "In Go"
     Written as `!!! go "In Go"`, linking to the pages of the Go section.
+
+!!! rust "In Rust"
+    Written as `!!! rust "In Rust"`, linking to the pages of the Rust section.
 
 **Language tabs.** On a shared page, code in each implemented language, one
 `=== "Go"` tab per language; [In-memory layout](../reference/in-memory-layout.md#objects)

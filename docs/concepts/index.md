@@ -99,4 +99,8 @@ cycle, or when the data set is too large for one machine's memory.
     [Walkthrough](../go/walkthrough.md) then builds the same pieces step by
     step.
 
-Rust is [planned](../rust/index.md).
+!!! rust "In Rust"
+    [Install and first run](../rust/get-started.md) runs a producer and a
+    consumer in one program; the [Walkthrough](../rust/walkthrough.md) then
+    builds the same pieces step by step.
+

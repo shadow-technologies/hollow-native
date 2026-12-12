@@ -1,0 +1,256 @@
+pk Rec id -> index ok
+key long:0 -> 0
+key long:1 -> 1
+key long:4 -> 4
+key long:99 -> -1
+key long:-1 -> 6
+key null -> error NullPointerException
+dups -> true dup 2 long:4
+pk Rec i -> index ok
+key int:1 -> 0
+key int:-2147483648 -> 2
+key int:0 -> 4
+key int:7 -> 5
+key int:5 -> -1
+key null -> error NullPointerException
+dups -> true dup 2 null | dup 3 int:1
+pk Rec l -> index ok
+key long:10 -> 0
+key long:-9223372036854775808 -> 2
+key long:0 -> -1
+dups -> true dup 2 long:10 | dup 5 null
+pk Rec f -> index ok
+key float:3fc00000 -> 0
+key float:80000000 -> 1
+key float:00000000 -> 4
+key float:7fc00000 -> -1
+key null -> error NullPointerException
+dups -> true dup 4 null
+pk Rec d -> index ok
+key double:4004000000000000 -> 0
+key double:8000000000000000 -> 1
+key double:0000000000000000 -> 4
+key double:7ff8000000000001 -> -1
+dups -> true dup 4 null
+pk Rec b -> index ok
+key bool:true -> 0
+key bool:false -> 1
+key null -> 2
+dups -> true dup 2 bool:false | dup 2 bool:true | dup 3 null
+pk Rec s -> index ok
+key string:a -> 0
+key string:h%C3%A9llo -> 1
+key string: -> 3
+key null -> 2
+key string:zzz -> -1
+dups -> true dup 2 null | dup 3 string:a
+pk Rec by -> index ok
+key bytes:01 -> 0
+key bytes: -> 1
+key bytes:02 -> -1
+dups -> true dup 2 bytes:01 | dup 3 null | dup 4 null
+pk Rec name -> index error NullPointerException
+dups -> no index
+pk Rec name! -> index ok
+key int:0 -> 0
+key int:-1 -> 2
+key int:1 -> 1
+dups -> true dup 2 int:0 | dup 3 null
+pk Rec name.value -> index error NullPointerException
+dups -> no index
+pk Rec two -> index error FieldPathException
+dups -> no index
+pk Rec tags -> index error FieldPathException
+dups -> no index
+pk Rec nosuch -> index error FieldPathException
+dups -> no index
+pk Rec s.x -> index error FieldPathException
+dups -> no index
+pk Rec i,s -> index ok
+key int:1 string:a -> 0
+key int:1 string:h%C3%A9llo -> 1
+key int:1 string:zzz -> -1
+key int:1 -> -1
+dups -> true dup 2 int:1 string:a
+pk Rec b,i -> index ok
+key bool:true int:1 -> 0
+key null int:-2147483648 -> 2
+dups -> false 
+pk Holder box -> index ok
+key int:1 -> 0
+key int:2 -> 1
+key int:3 -> -1
+dups -> true dup 2 int:1
+pk Holder box! -> index ok
+key int:0 -> 0
+key int:1 -> 1
+dups -> true dup 2 int:0
+pk Holder kd -> index ok
+key string:k1 -> 0
+key string:k2 -> 1
+key string:k3 -> -1
+dups -> true dup 2 string:k1
+pk Holder name -> index ok
+key string:alice -> 0
+key string:carol -> 2
+dups -> false 
+pk Holder name.value,kd -> index ok
+key string:alice string:k1 -> 0
+key string:carol string:k1 -> 2
+dups -> false 
+pk Empty x -> index ok
+key int:0 -> -1
+dups -> false 
+pk Rec <empty> -> index ok
+key long:4 -> 4
+dups -> true dup 2 long:4
+pk Holder <empty> -> index ok
+key int:1 -> 0
+dups -> true dup 2 int:1
+pk Rec i,<empty> -> index ok
+key int:1 long:0 -> 0
+dups -> false 
+pkrk Rec id,i,l,f,d,b,s,by,name! 0 -> long:0 int:1 long:10 float:3fc00000 double:4004000000000000 bool:true string:a bytes:01 int:0
+pkrk Rec id,i,l,f,d,b,s,by,name! 1 -> long:1 int:1 long:10 float:80000000 double:8000000000000000 bool:false string:h%C3%A9llo bytes: int:1
+pkrk Rec id,i,l,f,d,b,s,by,name! 2 -> long:2 null null null null null null null null
+pkrk Rec id,i,l,f,d,b,s,by,name! 3 -> long:3 null null null null bool:true string: bytes:01 int:0
+pkrk Rec id,i,l,f,d,b,s,by,name! 4 -> long:4 int:0 null float:00000000 double:0000000000000000 bool:false string:a null int:4
+pkrk Rec id,i,l,f,d,b,s,by,name! 5 -> long:4 int:7 null null null null null null null
+pkrk Rec id,i,l,f,d,b,s,by,name! 6 -> long:-1 int:1 null null null null string:a null null
+pkrk Rec id,i,l,f,d,b,s,by,name! 99 -> none
+hash Rec <root> i -> index ok
+key int:1 -> [0,1,6]
+key int:-2147483648 -> [2,3]
+key int:0 -> [4]
+key null -> error IllegalArgumentException
+key long:1 -> error ClassCastException
+hash Rec <root> l -> index ok
+key long:10 -> [0,1]
+key long:-9223372036854775808 -> [2,3,4,5,6]
+hash Rec <root> f -> index ok
+key float:3fc00000 -> [0]
+key float:7fc00000 -> [2,3,5,6]
+key float:00000000 -> [4]
+key float:80000000 -> [1]
+hash Rec <root> d -> index ok
+key double:7ff8000000000001 -> [2,3,5,6]
+key double:0000000000000000 -> [4]
+key double:8000000000000000 -> [1]
+hash Rec <root> b -> index ok
+key bool:true -> [0,3]
+key bool:false -> [1,4]
+key null -> error IllegalArgumentException
+hash Rec <root> s -> index ok
+key string:a -> [0,4,6]
+key string: -> [3]
+key string:h%C3%A9llo -> [1]
+key null -> error IllegalArgumentException
+hash Rec <root> by -> index ok
+key bytes:01 -> [0,3]
+key bytes: -> [1]
+hash Rec <root> id -> index ok
+key long:4 -> [4,5]
+key long:-1 -> [6]
+hash Rec <root> name.value -> index ok
+key string:alice -> [0,3]
+key string:carol -> [4]
+key string:nobody -> []
+hash Rec <root> name -> index ok
+key int:0 -> [0,3]
+key int:-1 -> [2,5,6]
+hash Rec <root> box.n -> index ok
+key int:1 -> [0,3]
+key int:2 -> [1]
+hash Rec <root> kd.code -> index ok
+key string:k1 -> [0,3]
+hash Rec <root> tags.element.label.value -> index ok
+key string:alice -> [0,1]
+key string:bob -> [0]
+key string:carol -> [4]
+key string:zed -> []
+hash Rec <root> tags.element.weight -> index ok
+key int:1 -> [0,1]
+key int:4 -> [4]
+key int:3 -> [4]
+hash Rec <root> tags.element.label -> index ok
+key int:0 -> [0,1]
+key int:-1 -> [4]
+hash Rec <root> tags.element -> index ok
+key int:0 -> [0,1]
+key int:3 -> [4]
+hash Rec <root> tags.element.label.value,tags.element.weight -> index ok
+key string:alice int:2 -> []
+key string:bob int:2 -> [0]
+key string:carol int:3 -> [4]
+key string:alice int:1 -> [0,1]
+hash Rec <root> tags.element.weight,tagset.element.weight -> index ok
+key int:1 int:1 -> [0]
+key int:2 int:1 -> [0]
+key int:1 int:2 -> []
+key int:3 int:2 -> []
+hash Rec <root> tagset.element.label.value -> index ok
+key string:alice -> [0]
+key string:bob -> [3]
+key string:carol -> [3]
+hash Rec <root> m.key.value -> index ok
+key string:x -> [0,1]
+key string:y -> [1]
+hash Rec <root> m.value.weight -> index ok
+key int:1 -> [1]
+key int:2 -> [0,1]
+hash Rec <root> m.key.value,m.value.weight -> index ok
+key string:x int:2 -> [0]
+key string:x int:1 -> [1]
+key string:y int:2 -> [1]
+key string:y int:1 -> []
+hash Rec <root> i,s -> index ok
+key int:1 string:a -> [0,6]
+key int:1 string:h%C3%A9llo -> [1]
+hash Rec <root> i,tags.element.weight -> index ok
+key int:1 int:1 -> [0,1]
+key int:1 int:2 -> [0]
+hash Rec <root> -> index ok
+key int:2 -> [2]
+key int:0 -> [0]
+hash Rec tags.element tags.element.weight -> index ok
+key int:1 -> [0]
+key int:2 -> [1]
+key int:4 -> [3]
+hash Rec tags.element.label i -> index ok
+key int:1 -> [0,1]
+key int:0 -> [4]
+hash Rec tags.element.label.value i -> index ok
+key int:1 -> [0,1]
+hash Rec name.value i -> index ok
+key int:1 -> [0,1]
+key int:7 -> []
+hash Rec box b -> index ok
+key bool:true -> [0]
+key bool:false -> [1]
+hash Rec name s -> index ok
+key string:a -> [0,4]
+hash Rec tags tags.element.weight -> index ok
+key int:1 -> [0,1]
+key int:3 -> [3]
+hash Rec m.value m.key.value -> index ok
+key string:x -> [0,1]
+key string:y -> [1]
+hash Rec kd.code i -> index ok
+key int:1 -> [0,1]
+hash Rec tags.element m.key.value -> index ok
+key string:x -> [0,1]
+hash Rec id i -> index ok
+key int:1 -> [0,1,6]
+hash Rec m i -> index ok
+key int:1 -> [0,1]
+key int:0 -> []
+hash Rec two i -> index ok
+key int:1 -> [0]
+hash Holder kd kd.code -> index ok
+key string:k1 -> [0,2]
+hash Empty <root> x -> index ok
+key int:0 -> []
+hash Rec <root> nosuch -> index error FieldPathException
+hash Rec <root> s.x -> index error FieldPathException
+hash Rec <root> tags.foo -> index error FieldPathException
+hash Rec nosuch i -> index error FieldPathException

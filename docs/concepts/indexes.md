@@ -67,7 +67,7 @@ keys) by the hash of those fields, so each set works like a small primary key
 index over its elements. The rules for a hash key's field paths are those of
 a primary key, starting from the element type (for a map, the key type). If
 several elements of one set have the same hash key, a lookup returns one of
-them. Sets and maps iterate in this bucket order, in Java and in Go.
+them. Sets and maps iterate in this bucket order, in Java, Go and Rust.
 
 ## Scanning
 
@@ -86,8 +86,8 @@ crosses a null reference, makes the record impossible to find by that key.
 
 !!! differs "Differs from Java"
     Where Java throws on a lookup with the wrong number of values, a value of
-    a type the field cannot take, or a null for most field types, the Go
-    indexes find nothing. Each duplicate key is reported once, with the
+    a type the field cannot take, or a null for most field types, the Go and
+    Rust indexes find nothing. Each duplicate key is reported once, with the
     number of records that share it.
 
 ## Indexes that follow a consumer
@@ -118,3 +118,8 @@ through a state taken separately, which a refresh may have moved on.
     generated API, generic indexes over any state, hash key lookups and
     scans; `hollow-query` runs the same lookups from the command line
     ([Tools](../go/tools.md#hollow-query)).
+
+!!! rust "In Rust"
+    [Index and query](../rust/index-and-query.md) attaches typed indexes to
+    a consumer, and covers the generic indexes over any state, hash key
+    lookups and scans.

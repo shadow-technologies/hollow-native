@@ -12,7 +12,7 @@ consumer needs to reach a version.
 A *data state*, or *state*, is the complete data set at one point in time.
 Each state is identified by a *version*, a number that increases from one
 state to the next. The producer *mints* a version at the start of each cycle;
-by default, in Java and in Go, it is the UTC time of the cycle as
+by default, in Java, Go and Rust, it is the UTC time of the cycle as
 `yyyyMMddHHmmss` followed by a three-digit counter, such as
 `20261209161515001`.
 
@@ -98,4 +98,10 @@ To reach a version, a consumer builds an *update plan*:
     [Use the state engines](../go/state-engines.md) writes and reads a
     snapshot, a delta and a reverse delta by hand, and shows a delta being
     refused; [Consume](../go/consume.md) configures the consumer's update
+    plans.
+
+!!! rust "In Rust"
+    [Use the state engines](../rust/state-engines.md) writes and reads a
+    snapshot, a delta and a reverse delta by hand, and shows a delta being
+    refused; [Consume](../rust/consume.md) configures the consumer's update
     plans.

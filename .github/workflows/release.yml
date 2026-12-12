@@ -10,6 +10,8 @@
 # version given, from the branch it is started on, and nothing is published.
 # A pushed tag cannot be taken back, so rehearse a change to this file before
 # the next tag.
+#
+# The Rust crates (rust/vX.Y.Z tags) are released by release-rust.yml.
 name: release
 
 on:
@@ -50,7 +52,16 @@ jobs:
       - id: version
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
-        run: echo "version=$(tools/release/check-tag.sh "$TAG")" >> "$GITHUB_OUTPUT"
+        # check-tag.sh takes Rust tags too; release-rust.yml releases those.
+        run: |
+          if [[ "$TAG" != go/v* ]]; then
+            echo "error: $TAG is not a go/vX.Y.Z tag; release-rust.yml releases the Rust crates" >&2
+            exit 1
+          fi
+          # Assigned first: a command substitution that fails inside
+          # echo's argument would not fail the step.
+          version="$(tools/release/check-tag.sh "$TAG")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: The tagged commit is on the default branch
         if: github.event_name == 'push'
         env:
@@ -248,7 +259,7 @@ jobs:
       - name: Release notes
         run: |
           {
-            tools/release/changelog-notes.sh "$VERSION"
+            tools/release/changelog-notes.sh "go/v$VERSION"
             echo
             echo "---"
             echo

@@ -1,0 +1,13 @@
+Actor @PrimaryKey(actorId) {
+	long actorId;
+	string actorName;
+}
+
+SetOfActor Set<Actor> @HashKey(actorId);
+
+Movie @PrimaryKey(id) {
+	long id;
+	string title;
+	int releaseYear;
+	SetOfActor actors;
+}

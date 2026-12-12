@@ -1,0 +1,12 @@
+Catalog @PrimaryKey(id) { long id; ListOfString tags; SetOfString genres; SetOfInteger codes; SetOfCast cast; MapOfStringToString attrs; MapOfCastToInteger billing; MapOfIntegerToListOfString groups; ListOfListOfString matrix; }
+Cast { long actorId; String role; }
+String { string value; }
+Integer { int value; }
+ListOfString List<String>;
+ListOfListOfString List<ListOfString>;
+SetOfString Set<String> @HashKey(value);
+SetOfInteger Set<Integer>;
+SetOfCast Set<Cast> @HashKey(actorId);
+MapOfStringToString Map<String,String> @HashKey(value);
+MapOfCastToInteger Map<Cast,Integer> @HashKey(actorId);
+MapOfIntegerToListOfString Map<Integer,ListOfString>;
