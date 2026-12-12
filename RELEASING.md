@@ -205,6 +205,15 @@ Rust procedure will be added with the Rust implementation.
       against.
 - [ ] Check that `docs/compatibility/reference-baseline.md` names the Java
       Hollow version the submodule points to.
+- [ ] Add the release to `docs/compatibility/versions.json` (its version,
+      the date of the changelog section, and the Java Hollow version it was
+      verified against), then regenerate the version compatibility tables
+      of the documentation and the README, from `go/`:
+
+      go test ./internal/docsite -run TestDocsVersionMatrix -update
+
+      The same test fails in continuous integration while the changelog has
+      a released version the file does not list.
 - [ ] If the `go` directive should change (see
       [Supported Go versions](#supported-go-versions)), change it in this pull
       request and note it in the changelog.
