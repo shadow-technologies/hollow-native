@@ -147,7 +147,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .num_states_between_snapshots(4)
         .listener(CycleLog)
         .validator(DuplicateDataDetectionValidator::new("Movie"))
-        .validator(RecordCountVarianceValidator::new("Movie", 50.0))
+        .validator(RecordCountVarianceValidator::new("Movie", 50.0)?)
         .validator(TitleValidator {
             movies: Model::new()?,
         })

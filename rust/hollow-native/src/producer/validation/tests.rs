@@ -265,10 +265,12 @@ fn run_script(script: &str) -> String {
                     "variance" => {
                         *threshold.lock().unwrap() = f[2].parse().ok();
                         let t = threshold.clone();
-                        Arc::new(RecordCountVarianceValidator::dynamic(
-                            "VarianceRecord",
-                            move || *t.lock().unwrap(),
-                        ))
+                        Arc::new(
+                            RecordCountVarianceValidator::dynamic("VarianceRecord", move || {
+                                *t.lock().unwrap()
+                            })
+                            .unwrap(),
+                        )
                     }
                     "min" => {
                         *minimum.lock().unwrap() = f[2].parse().ok();
@@ -511,4 +513,41 @@ fn shipped_validators_are_send_and_sync() {
     check::<RecordCountVarianceValidator>();
     check::<RecordCountPercentChangeValidator>();
     let _: Option<&WriteState> = None;
+}
+
+/// Java's `List.hashCode` of boxed key values, which orders the keys an
+/// incremental duplicate check lists: values from Java's specification.
+#[test]
+fn java_list_hashes() {
+    use super::shipped::java_list_hash;
+    use crate::read::FieldValue;
+    let one = |v: FieldValue<'_>| java_list_hash(&[Some(v)]);
+    assert_eq!(one(FieldValue::Int(1)), 32);
+    assert_eq!(one(FieldValue::Long(1 << 32)), 31 + 1);
+    assert_eq!(one(FieldValue::Long(-1)), 31);
+    assert_eq!(one(FieldValue::Bool(true)), 31 + 1231);
+    assert_eq!(one(FieldValue::Float(1.0)), 31 + 1_065_353_216);
+    assert_eq!(one(FieldValue::Double(1.0)), 31 + 1_072_693_248);
+    let hello = crate::read::HollowStr::from_stored(b"hello");
+    assert_eq!(one(FieldValue::String(hello)), 31 + 99_162_322);
+    assert_eq!(
+        java_list_hash(&[None, Some(FieldValue::Int(3))]),
+        31 * 31 + 3
+    );
+}
+
+/// The variance validator refuses a negative or missing allowance when it
+/// is built, with Java's message; a negative one read later fails the
+/// validation (see the probe's scenarios).
+#[test]
+fn a_variance_allowance_must_not_be_negative() {
+    let err = RecordCountVarianceValidator::new("T", -1.0).unwrap_err();
+    assert_eq!(
+        err,
+        "RecordCountVarianceValidator for type T: cannot have allowableVariancePercent be null or less than 0. Value provided: -1.0"
+    );
+    let err = RecordCountVarianceValidator::dynamic("T", || None).unwrap_err();
+    assert!(err.ends_with("Value provided: null"), "{err}");
+    RecordCountVarianceValidator::new("T", 0.0).unwrap();
+    RecordCountVarianceValidator::new("T", f32::NAN).unwrap();
 }

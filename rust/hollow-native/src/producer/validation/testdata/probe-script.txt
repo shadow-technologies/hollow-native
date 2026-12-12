@@ -244,3 +244,28 @@ cycle 1:a 2:b ~:c
 new modification-null
 cycle ~:a 1:b
 cycle ~:c 1:b
+# edges (review of the Rust port): a negative variance allowance at
+# validation time fails; a NaN one passes
+new variance 10
+cycle 1:a:x
+cycle 1:a:x 2:b:x
+threshold -5
+cycle 1:a:x 2:b:x 3:c:x
+threshold NaN
+cycle 1:a:x 2:b:x 3:c:x 4:d:x
+# a NaN percent-change threshold fails, with no detail
+new percent NaN - -
+cycle 1:a:x 2:b:x
+cycle 1:a:x
+# updated records are matched among the removed ones only, when keys are
+# duplicated: the kept duplicate first, then the removed one first
+new percent - - 0.1
+cycle 1:a:x 1:a:y 2:b:z
+cycle 1:a:x 1:a:w 2:b:z
+new percent - - 0.1
+cycle 1:a:x 1:a:y 2:b:z
+cycle 1:a:y 1:a:w 2:b:z
+# incremental duplicates matching existing keys, listed in HashMap order
+new ddd-inc
+cycle 5:E 3:C 1:A 20:T 36:U
+cycle 5:E 3:C 1:A 20:T 36:U 36:U2 5:E2 20:T2 3:C2
