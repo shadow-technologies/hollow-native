@@ -881,6 +881,91 @@ fn restore_refuses_a_filtered_state() {
     WriteState::restored_from(&unfiltered.apply_delta(&delta[..]).unwrap()).unwrap();
 }
 
+/// After a restore under a data model whose object type gained a field, a
+/// record added again with the new field set keeps the ordinal of the
+/// restored record it equals in the fields both schemas have (Java's
+/// `HollowTypeWriteState.reuseOrdinalFromRestoredState`): the first delta
+/// holds only the records that changed in those fields, and the records
+/// referring to the kept ones do not change. Before, every record of the
+/// type was removed and added again under a new ordinal, and so was every
+/// record referring to one.
+#[test]
+fn restore_under_a_grown_model_keeps_ordinals() {
+    let mut old = state_with("T { int id; string s; } R { T t; }");
+    let (t, r) = (old.object_type("T").unwrap(), old.object_type("R").unwrap());
+    {
+        let mut w = old.writer();
+        for (id, s) in [(1, "a"), (2, "b"), (3, "c")] {
+            let o = w.object(&t).set_int(0, id).set_str(1, s).add().unwrap();
+            w.object(&r).set_ref(0, o).add().unwrap();
+        }
+    }
+    let read = snapshot(&mut old);
+    let mut new = state_with("T { int id; string s; boolean flag; } R { T t; }");
+    new.restore_from(&read).unwrap();
+    let (t, r) = (new.object_type("T").unwrap(), new.object_type("R").unwrap());
+    let add = |w: &mut Writer<'_>, id: i32, s: &str, flag: Option<bool>| {
+        let mut b = w.object(&t);
+        b.set_int(0, id).set_str(1, s);
+        if let Some(flag) = flag {
+            b.set_bool(2, flag);
+        }
+        let o = b.add().unwrap();
+        (o, w.object(&r).set_ref(0, o).add().unwrap())
+    };
+    {
+        let mut w = new.writer();
+        // Unchanged in the common fields, with the new field set: kept.
+        assert_eq!(add(&mut w, 1, "a", Some(true)), (0, 0));
+        // The same, twice: the second cannot take the ordinal again.
+        assert_eq!(add(&mut w, 2, "b", Some(true)), (1, 1));
+        assert_eq!(add(&mut w, 2, "b", Some(false)).0, 3);
+        // Changed in a common field, and new.
+        assert_eq!(add(&mut w, 3, "c2", None).0, 4);
+        assert_eq!(add(&mut w, 4, "d", Some(true)).0, 5);
+    }
+    let after = snapshot(&mut new);
+    let mut delta = Vec::new();
+    new.write_delta(&mut delta).unwrap();
+    let applied = read.apply_delta(&delta[..]).unwrap();
+    let ordinals = |s: &ReadState, name: &str| -> Vec<u32> {
+        s.type_state(name)
+            .unwrap()
+            .populated_ordinals()
+            .iter()
+            .collect()
+    };
+    let changes = |name: &str| {
+        let (before, now) = (ordinals(&read, name), ordinals(&applied, name));
+        let removed: Vec<u32> = before
+            .iter()
+            .copied()
+            .filter(|o| !now.contains(o))
+            .collect();
+        let added: Vec<u32> = now
+            .iter()
+            .copied()
+            .filter(|o| !before.contains(o))
+            .collect();
+        (removed, added)
+    };
+    assert_eq!(changes("T"), (vec![2], vec![3, 4, 5]));
+    assert_eq!(changes("R"), (vec![2], vec![3, 4, 5]));
+    assert_eq!(ordinals(&after, "T"), ordinals(&applied, "T"));
+    // The state the delta leads to holds the snapshot's records in the
+    // fields it has (it keeps its own schema, without the new field).
+    assert_eq!(
+        applied.checksum_with_common_schemas(&after),
+        after.checksum_with_common_schemas(&applied)
+    );
+    let flags = after.object_type("T").unwrap();
+    assert_eq!(
+        flags.read_bool(0, 2),
+        Some(true),
+        "the snapshot has the new field"
+    );
+}
+
 #[test]
 fn header_tags_in_blobs() {
     let (mut state, t) = int_model();

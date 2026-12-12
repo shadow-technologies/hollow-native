@@ -1053,7 +1053,7 @@ impl WriteState {
                 buf,
                 |_, local| ordinals[local as usize],
             );
-            match ts.map.assign(buf, &ts.current) {
+            match ts.assign(buf) {
                 Ok((ordinal, _)) => ordinals.push(ordinal),
                 Err(Full) => {
                     return Err(Error::TooManyRecords {

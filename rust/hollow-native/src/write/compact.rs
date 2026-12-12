@@ -381,7 +381,7 @@ pub(super) fn compact(
         };
         let mut moved = HashMap::new();
         for (from, rec) in rewritten {
-            let to = match ts.map.assign(&rec, &ts.current) {
+            let to = match ts.assign(&rec) {
                 Ok((to, _)) => to,
                 Err(Full) => {
                     return Err(Error::TooManyRecords {

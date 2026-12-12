@@ -233,7 +233,7 @@ impl WriterInner<'_> {
         let Some(ts) = state.types.get(info.index) else {
             return Err(Error::ForeignHandle);
         };
-        match ts.map.assign(&self.record, &ts.current) {
+        match ts.assign(&self.record) {
             Ok((ordinal, _)) => Ok(ordinal),
             Err(Full) => Err(Error::TooManyRecords {
                 type_name: info.name().to_owned(),

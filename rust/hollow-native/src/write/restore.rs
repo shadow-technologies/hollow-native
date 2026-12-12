@@ -13,13 +13,132 @@
 //! with another type, is null. Floats and doubles are copied as their bits,
 //! never through the null sentinel or NaN canonicalisation, and strings as
 //! their stored code units.
+//!
+//! # Keeping ordinals when the data model grew
+//!
+//! When the registered schema has fields the read state lacks, a record
+//! added in the first cycle after the restore usually sets them, and so
+//! differs from every restored record. Java
+//! (`HollowTypeWriteState.reuseOrdinalFromRestoredState`) looks such a
+//! record up among the restored records by the fields both schemas have,
+//! and gives it the ordinal of the one it matches, if no record of the
+//! cycle took it yet: the delta then leaves the record out (its ordinal is
+//! populated before and after), and the records that refer to it do not
+//! change. [`Restored`] does the same here: the restored records are stored
+//! with null in the fields the read state lacks, so the record looked up is
+//! the new one with those fields null, in the type's own ordinal map. A
+//! record that takes over an ordinal supersedes the restored one in the map
+//! (see [`super::ordinal_map`]). Adds to such a type are serialized during
+//! that cycle; every other type, and every later cycle, keeps the map's
+//! concurrent path untouched.
 
 use std::sync::atomic::Ordering;
+use std::sync::{Mutex, PoisonError};
 
+use super::ordinal_map::{Frozen, Full, OrdinalMap};
+use super::populated::Populated;
 use super::record::{self, Kind};
 use super::types::TypeState;
+use crate::packed::bitset::BitSet;
 use crate::read::{self, ObjectState};
 use crate::schema::Schema;
+
+/// The state of an object type restored under a schema with fields the
+/// read state lacks, for the first cycle after the restore (see the module
+/// documentation).
+pub(super) struct Restored {
+    /// Per field of the registered schema: whether the read state lacks it
+    /// (null in every restored record).
+    lacking: Box<[bool]>,
+    claims: Mutex<Claims>,
+}
+
+/// What the cycle's adds did to the restored records.
+#[derive(Default)]
+struct Claims {
+    /// The ordinals an add of this cycle took.
+    claimed: BitSet,
+    /// The restored records superseded by another record, by ordinal.
+    superseded: Vec<(u32, Box<[u8]>)>,
+    /// Scratch: a record with the lacking fields null.
+    form: Vec<u8>,
+}
+
+impl Restored {
+    /// Finds or assigns the ordinal of the object record `bytes`: the
+    /// record's own if the map holds it, else that of the restored record
+    /// it equals in the fields the read state has (when that ordinal held
+    /// a record in the previous cycle and no add took it yet), else a new
+    /// one. Marks it in `populated`; returns it and whether the record is
+    /// new to the map.
+    pub(super) fn assign(
+        &self,
+        map: &OrdinalMap,
+        kinds: &[Kind],
+        previous: &BitSet,
+        bytes: &[u8],
+        populated: &Populated,
+    ) -> Result<(u32, bool), Full> {
+        let mut claims = self.claims.lock().unwrap_or_else(PoisonError::into_inner);
+        let claims = &mut *claims;
+        if let Some(o) = map.get(bytes) {
+            claims.claimed.set(o as usize);
+            populated.insert(o);
+            return Ok((o, false));
+        }
+        claims.form.clear();
+        restored_form(&mut claims.form, bytes, kinds, &self.lacking);
+        let form = &claims.form[..];
+        if form != bytes {
+            if let Some(o) = map.get(form) {
+                if previous.get(o as usize)
+                    && !claims.claimed.get(o as usize)
+                    && map.supersede(form, o)
+                {
+                    claims.claimed.set(o as usize);
+                    claims.superseded.push((o, form.into()));
+                    let o = map.insert_at(bytes, o);
+                    populated.insert(o);
+                    return Ok((o, true));
+                }
+            }
+        }
+        map.assign(bytes, populated)
+    }
+
+    /// Undoes the cycle's adds after `map` was thawed from `frozen` with
+    /// the previous cycle's records: every superseded record is stored
+    /// under its ordinal again, as restored.
+    pub(super) fn reset(&mut self, map: &OrdinalMap, frozen: &Frozen) {
+        let claims = self
+            .claims
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        for (o, old) in claims.superseded.drain(..) {
+            if let Some(new) = frozen.record(o) {
+                if map.supersede(new, o) {
+                    map.insert_at(&old, o);
+                }
+            }
+        }
+        claims.claimed = BitSet::new();
+    }
+}
+
+/// Appends `rec`, an object record of fields of `kinds`, with the fields
+/// `lacking` marks null.
+fn restored_form(out: &mut Vec<u8>, rec: &[u8], kinds: &[Kind], lacking: &[bool]) {
+    let mut pos = 0;
+    for (&kind, &lacks) in kinds.iter().zip(lacking) {
+        let end = record::skip_field(rec, pos, kind);
+        if lacks {
+            record::push_null(out, kind);
+        } else {
+            out.extend_from_slice(&rec[pos..end]);
+        }
+        pos = end;
+    }
+}
 
 /// Restores the records of `read` into `ts`, which holds none.
 pub(super) fn restore_type(ts: &mut TypeState, read: &read::TypeState) {
@@ -46,6 +165,12 @@ pub(super) fn restore_type(ts: &mut TypeState, read: &read::TypeState) {
                 buf.clear();
                 encode_object(&mut buf, state, o, &kinds, &source);
                 put(ts, o, &buf);
+            }
+            if source.iter().any(Option::is_none) && !state.populated_ordinals().is_empty() {
+                ts.restored = Some(Box::new(Restored {
+                    lacking: source.iter().map(Option::is_none).collect(),
+                    claims: Mutex::default(),
+                }));
             }
         }
         (read::TypeState::List(state), _) => {
