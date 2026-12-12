@@ -104,7 +104,9 @@ ones a migration meets first:
   is an error for that version alone.
 - A failed cycle's blobs are withdrawn (`Publisher::withdraw`), unless
   announcing failed; `restore` fails unless the store reaches the version
-  exactly.
+  exactly; restoring from a read state loaded with a type filter that left
+  something out is refused (`FilteredState`), since its next delta would
+  corrupt unfiltered consumers.
 - Null is `Option`; a null or mistyped key finds nothing rather than
   throwing; the typed primary key index reads the model's key.
 - The object mapper refuses values Hollow would read back as something

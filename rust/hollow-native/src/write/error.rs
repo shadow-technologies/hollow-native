@@ -164,6 +164,16 @@ pub enum Error {
         /// What does not match.
         reason: String,
     },
+    /// The read state given to [`restore_from`](super::WriteState::restore_from)
+    /// or [`restored_from`](super::WriteState::restored_from) (or as the
+    /// previous state of [`apply_mutations`](super::WriteState::apply_mutations)
+    /// or a compaction) was read with a
+    /// [`TypeFilter`](crate::read::TypeFilter) that left out a type or a
+    /// field of its snapshot. Its records, or their values, are missing:
+    /// the next cycle's delta would add records over the live ones of every
+    /// consumer that holds them, or rewrite every record. Restore from a
+    /// state read without a filter (Java's producer always reads one).
+    FilteredState,
     /// Writing a blob failed; the blob is incomplete. The write state is
     /// unchanged and the write can be retried.
     Io(io::Error),
@@ -246,6 +256,11 @@ impl fmt::Display for Error {
                 f.write_str("a type handle, writer or mutations of another write state")
             }
             Error::PriorState { reason } => write!(f, "previous state: {reason}"),
+            Error::FilteredState => f.write_str(
+                "previous state: the read state was read with a type filter that left out \
+                 types or fields, and a delta from it would corrupt unfiltered consumers; \
+                 restore from a state read without a filter",
+            ),
             Error::Io(_) => f.write_str("writing a blob failed"),
         }
     }

@@ -13,7 +13,7 @@ use super::validation::{self, Outcome, ValidationStatus};
 use super::*;
 use crate::blob::{CompressWriter, Compressor, header_tags};
 use crate::consumer::Consumer;
-use crate::read::{KeyValue, ReadState};
+use crate::read::{KeyValue, ReadOptions, ReadState, TypeFilter};
 use crate::schema::{self, Field, FieldType, ObjectSchema, Schema};
 use crate::test_util::Rng;
 use crate::write::{CompactionConfig, ObjectType, Writer};
@@ -790,6 +790,78 @@ fn the_removal_closure_follows_the_prior_state_when_the_model_changed() {
         .map(|o| tags.read_str(o, 0).unwrap().to_string())
         .collect();
     assert_eq!(names, ["y"]);
+}
+
+/// A consumer's state read with a filter lacks the records, or the field
+/// values, it filtered out: a producer restored from it would publish, in
+/// its next cycle, a delta that adds records on top of live ones for every
+/// unfiltered consumer (the integrity check, which compares the types both
+/// states hold, would pass). The restore is refused; a restore through the
+/// blob store reads unfiltered.
+#[test]
+fn restore_refuses_a_filtered_state() {
+    let store = InMemoryPublisher::new();
+    let mut p = producer(&store).build().unwrap();
+    p.initialize_data_model(&schemas()).unwrap();
+    run(&mut p, &[(1, "a", 10, "x"), (2, "b", 11, "y")]).unwrap();
+    run(
+        &mut p,
+        &[(1, "a", 10, "x"), (2, "b", 11, "y"), (3, "c", 12, "z")],
+    )
+    .unwrap();
+    let filtered = |filter: TypeFilter| {
+        let consumer = Consumer::builder(store.clone())
+            .read_options(ReadOptions::new().filter(filter))
+            .build();
+        consumer.refresh_to(2).unwrap().state().clone()
+    };
+    let restored = |state: &ReadState| {
+        let mut q = Producer::builder(store.clone())
+            .blob_stager(InMemoryBlobStager)
+            .version_minter(|| 3)
+            .build()
+            .unwrap();
+        q.initialize_data_model(&schemas()).unwrap();
+        q.restore_from_state(2, state).map(|()| q)
+    };
+
+    // A type left out: before the fix, the next cycle added every actor
+    // again from ordinal 0, over the live ones.
+    let without_actors = filtered(TypeFilter::new().exclude("Actor"));
+    match restored(&without_actors) {
+        Err(err) => assert!(matches!(err, Error::FilteredState), "{err}"),
+        Ok(mut q) => {
+            // Movie 2 and its actor go: the write state never knew the
+            // actor's ordinal, so the delta leaves it in the consumer.
+            run(&mut q, &[(3, "c", 12, "z"), (1, "a", 10, "x")]).unwrap();
+            let consumer = Consumer::builder(store.clone()).build();
+            consumer.refresh_to(2).unwrap();
+            let state = consumer.refresh_to(3).unwrap().state().clone();
+            let blob = store
+                .blobs()
+                .into_iter()
+                .find(|b| b.to_string() == "snapshot-3")
+                .expect("a snapshot of version 3");
+            let snapshot = ReadState::read_snapshot(&store.get(&blob).unwrap()[..]).unwrap();
+            assert_eq!(
+                state.checksum(),
+                snapshot.checksum(),
+                "the delta led the consumer to another state than the snapshot"
+            );
+            panic!("a filtered state was restored");
+        }
+    }
+    // A field left out.
+    let without_titles = filtered(
+        TypeFilter::new()
+            .exclude("Movie")
+            .include_field("Movie", "id")
+            .include_field("Movie", "lead"),
+    );
+    let err = restored(&without_titles).err().expect("refused");
+    assert!(matches!(err, Error::FilteredState), "{err}");
+    // An unfiltered state restores, and so does the blob store's.
+    restored(&filtered(TypeFilter::new())).unwrap();
 }
 
 #[test]

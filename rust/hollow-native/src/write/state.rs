@@ -361,6 +361,9 @@ impl WriteState {
     ///
     /// As [`restore_from`](WriteState::restore_from).
     pub fn restored_from(state: &ReadState) -> Result<WriteState, Error> {
+        if state.is_filtered() {
+            return Err(Error::FilteredState);
+        }
         let mut write = WriteState::new();
         for t in state.types() {
             match t.shard_count() {
@@ -803,10 +806,14 @@ impl WriteState {
     /// Only registered types are restored; types `state` has and this one
     /// does not are ignored. An object type whose registered schema differs
     /// from `state`'s is restored field by field, by name. A pinned shard
-    /// count must equal `state`'s.
+    /// count must equal `state`'s. `state` must hold the whole data set:
+    /// one read with a [`TypeFilter`](crate::read::TypeFilter) that left out
+    /// a type or a field of its snapshot is refused, since the next delta
+    /// would corrupt every consumer that holds what it lacks.
     ///
     /// # Errors
     ///
+    /// [`Error::FilteredState`] for a filtered `state`;
     /// [`Error::PriorState`] when this state holds records or wrote a blob,
     /// or when `state` holds a record at an ordinal above 2^29 - 1 in a
     /// registered type (a state produced with Java's partitioned ordinal
@@ -818,6 +825,9 @@ impl WriteState {
             return Err(Error::PriorState {
                 reason: "the write state has written a blob".to_owned(),
             });
+        }
+        if state.is_filtered() {
+            return Err(Error::FilteredState);
         }
         let names = lock(&inner.registry).clone();
         for t in state.types() {
@@ -897,7 +907,8 @@ impl WriteState {
     ///
     /// [`Error::ForeignHandle`] for mutations of another state,
     /// [`Error::PriorState`] for a `prior` that does not hold the previous
-    /// state, [`Error::CycleWritten`].
+    /// state, [`Error::FilteredState`] for a `prior` read with a filter that
+    /// left something out, [`Error::CycleWritten`].
     pub fn apply_mutations(
         &mut self,
         mutations: Mutations,
@@ -905,6 +916,9 @@ impl WriteState {
     ) -> Result<(), Error> {
         if mutations.state_id() != self.inner.id {
             return Err(Error::ForeignHandle);
+        }
+        if prior.is_some_and(ReadState::is_filtered) {
+            return Err(Error::FilteredState);
         }
         if self.inner.closed {
             return Err(Error::CycleWritten);

@@ -87,6 +87,9 @@ struct StateInner {
     tags: BTreeMap<String, String>,
     randomized_tag: i64,
     options: ReadOptions,
+    /// Whether the filter left out a type or a field of the snapshot the
+    /// state descends from.
+    filtered: bool,
     lineage: Arc<Lineage>,
 }
 
@@ -111,8 +114,14 @@ impl ReadState {
     }
 
     /// A state of `types`, sorted by name, read from a blob with `header`
-    /// and `options`.
-    pub(crate) fn new(header: BlobHeader, types: Box<[TypeState]>, options: ReadOptions) -> Self {
+    /// and `options`; `filtered` when the filter left out a type or field
+    /// of the blob.
+    pub(crate) fn new(
+        header: BlobHeader,
+        types: Box<[TypeState]>,
+        options: ReadOptions,
+        filtered: bool,
+    ) -> Self {
         debug_assert!(types.is_sorted_by(|a, b| a.name() < b.name()));
         ReadState {
             inner: Arc::new(StateInner {
@@ -120,6 +129,7 @@ impl ReadState {
                 tags: header.tags,
                 randomized_tag: header.destination_randomized_tag,
                 options,
+                filtered,
                 lineage: Arc::default(),
             }),
         }
@@ -140,9 +150,21 @@ impl ReadState {
                 tags: header.tags,
                 randomized_tag: header.destination_randomized_tag,
                 options: self.inner.options.clone(),
+                filtered: self.inner.filtered,
                 lineage,
             }),
         }
+    }
+
+    /// Whether the snapshot this state descends from was read with a
+    /// filter that left out one of its types, or a field of one of its
+    /// object types: the state then lacks records, or values, of the data
+    /// set, and a producer cannot continue its delta chain from it. A
+    /// filter that leaves out nothing the snapshot holds does not count.
+    /// Types and fields that deltas add later are skipped by every state,
+    /// filtered or not, as in Java.
+    pub(crate) fn is_filtered(&self) -> bool {
+        self.inner.filtered
     }
 
     /// The state's lineage node.

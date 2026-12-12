@@ -85,6 +85,15 @@ pub enum Error {
     /// initialized: without it, the producer cannot tell which of the
     /// restored types it still produces (Java's `IllegalStateException`).
     NoDataModel,
+    /// [`restore_from_state`](super::Producer::restore_from_state) was given
+    /// a state read with a [`TypeFilter`](crate::read::TypeFilter) that
+    /// left out a type or a field of its snapshot, such as the state of a
+    /// consumer configured with a filter: its next delta would corrupt
+    /// every consumer that holds what was filtered out. Restore from a
+    /// state read without a filter, or through the blob store with
+    /// [`restore`](super::Producer::restore), which reads one (as Java's
+    /// producer always does).
+    FilteredState,
     /// The configuration is not valid, such as type resharding without the
     /// integrity check.
     Config(&'static str),
@@ -125,6 +134,10 @@ impl fmt::Display for Error {
             Error::NoDataModel => {
                 f.write_str("initialize the producer's data model before restoring")
             }
+            Error::FilteredState => f.write_str(
+                "cannot restore from a state read with a type filter that left out types or \
+                 fields: restore from an unfiltered state, or through the blob store",
+            ),
             Error::Config(reason) => write!(f, "invalid producer configuration: {reason}"),
         }
     }

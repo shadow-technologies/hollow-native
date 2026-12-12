@@ -745,6 +745,87 @@ fn restore_into_another_data_model() {
     );
 }
 
+/// A state read with a filter that left out a type or a field cannot be
+/// restored from: the type's records, or the field's values, would be
+/// missing from the previous state, and the next delta would add records on
+/// top of live ones (or rewrite every record) for unfiltered consumers. A
+/// filter that leaves out nothing the blob holds is no obstacle.
+#[test]
+fn restore_refuses_a_filtered_state() {
+    use crate::read::{ReadOptions, TypeFilter};
+    let model = "M { int a; string s; N n; } N { int b; }";
+    let mut old = state_with(model);
+    let (m, n) = (old.object_type("M").unwrap(), old.object_type("N").unwrap());
+    {
+        let mut w = old.writer();
+        let r = w.object(&n).set_int(0, 7).add().unwrap();
+        w.object(&m)
+            .set_int(0, 1)
+            .set_str(1, "x")
+            .set_ref(2, r)
+            .add()
+            .unwrap();
+    }
+    let blob = snapshot_bytes(&mut old);
+    let read = |filter: TypeFilter| {
+        ReadOptions::new()
+            .filter(filter)
+            .read_snapshot(&blob[..])
+            .unwrap()
+    };
+    for (what, filter) in [
+        ("a type", TypeFilter::new().exclude("N")),
+        (
+            "a field",
+            TypeFilter::new()
+                .exclude("M")
+                .include_field("M", "a")
+                .include_field("M", "n"),
+        ),
+    ] {
+        let filtered = read(filter);
+        let err = WriteState::restored_from(&filtered).unwrap_err();
+        assert!(matches!(err, Error::FilteredState), "{what}: {err}");
+        let mut fresh = state_with(model);
+        let err = fresh.restore_from(&filtered).unwrap_err();
+        assert!(matches!(err, Error::FilteredState), "{what}: {err}");
+        assert!(err.to_string().contains("filter"), "{err}");
+        // Nothing was restored.
+        assert_eq!(
+            snapshot(&mut fresh)
+                .object_type("M")
+                .unwrap()
+                .populated_ordinals()
+                .len(),
+            0
+        );
+    }
+    // Leaving out what the blob does not hold filters nothing.
+    let unfiltered = read(
+        TypeFilter::new()
+            .exclude("Absent")
+            .exclude_field("M", "absent"),
+    );
+    WriteState::restored_from(&unfiltered).unwrap();
+    // A state derived by a delta is as filtered as its snapshot.
+    old.prepare_for_next_cycle();
+    {
+        let mut w = old.writer();
+        w.object(&m).set_int(0, 2).add().unwrap();
+    }
+    let _ = snapshot(&mut old);
+    let mut delta = Vec::new();
+    old.write_delta(&mut delta).unwrap();
+    let next = read(TypeFilter::new().exclude("N"))
+        .apply_delta(&delta[..])
+        .unwrap();
+    assert!(matches!(
+        WriteState::restored_from(&next),
+        Err(Error::FilteredState)
+    ));
+    WriteState::restored_from(&unfiltered.apply_delta(&delta[..]).unwrap()).unwrap();
+}
+
 #[test]
 fn header_tags_in_blobs() {
     let (mut state, t) = int_model();

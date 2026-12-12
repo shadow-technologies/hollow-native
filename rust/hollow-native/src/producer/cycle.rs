@@ -162,6 +162,9 @@ impl Producer {
     /// delta chain: the next cycle publishes a delta from that version,
     /// which is how a producer recovers after pinning consumers.
     ///
+    /// The blobs are read without a filter, whatever the producer's
+    /// consumers use: the restored state holds every type and field.
+    ///
     /// # Errors
     ///
     /// - [`Error::NoDataModel`] before the data model is initialized;
@@ -179,19 +182,26 @@ impl Producer {
         })
     }
 
-    /// Restores the producer to `state`, already loaded (a consumer's
-    /// [`Bundle::state`](crate::consumer::Bundle::state), or a snapshot read
-    /// by hand), as version `version`: Go's `RestoreState`. `state` is
+    /// Restores the producer to `state`, already loaded (the
+    /// [`Bundle::state`](crate::consumer::Bundle::state) of a consumer
+    /// without a type filter, or a snapshot read by hand), as version
+    /// `version`: Go's `RestoreState`. `state` is
     /// shared, not copied, and stays usable.
     ///
     /// # Errors
     ///
-    /// [`Error::NoDataModel`], and [`Error::Write`] when the state cannot
-    /// be restored (see [`WriteState::restore_from`]).
+    /// [`Error::NoDataModel`]; [`Error::FilteredState`] for a state read
+    /// with a [`TypeFilter`](crate::read::TypeFilter) that left out a type
+    /// or a field (a filtered consumer's), whose next delta would corrupt
+    /// unfiltered consumers; [`Error::Write`] when the state cannot be
+    /// restored (see [`WriteState::restore_from`]).
     pub fn restore_from_state(&mut self, version: i64, state: &ReadState) -> Result<(), Error> {
         self.inner.restore(version, |inner| {
             if inner.state.schemas().is_empty() {
                 return Err((Error::NoDataModel, None));
+            }
+            if state.is_filtered() {
+                return Err((Error::FilteredState, None));
             }
             Ok(state.clone())
         })
