@@ -52,7 +52,7 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: stable
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - run: rustup toolchain install stable --profile minimal && cargo --version
@@ -111,7 +111,7 @@ jobs:
         shell: bash
         working-directory: rust
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install the toolchain
         env:
           WHICH: ${{ matrix.rust }}
@@ -166,14 +166,14 @@ jobs:
       RUSTUP_TOOLCHAIN: stable
       HOLLOW_PARITY_REQUIRE_JAVA: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: recursive
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: stable
           cache: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: "17"
@@ -199,7 +199,7 @@ jobs:
               exit 1
             fi
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: parity-report
           path: parity/build/report/
@@ -223,14 +223,14 @@ jobs:
       # is set here for the steps that follow.
       - run: echo "HOLLOW_FAKEDATA_DIR=$RUNNER_TEMP/hollow-fakedata" >> "$GITHUB_ENV"
         working-directory: ${{ github.workspace }}
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: recursive
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: stable
           cache: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: "17"
@@ -264,7 +264,7 @@ jobs:
       RUSTUP_TOOLCHAIN: "1.100.1"
       VERSION: ${{ needs.tag.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal && rustc --version
@@ -301,7 +301,7 @@ jobs:
       RUSTUP_TOOLCHAIN: stable
       CRATES: ${{ needs.tag.outputs.crates }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: rustup toolchain install stable --profile minimal && cargo --version
       - name: The packages hold LICENSE, NOTICE and README.md
         run: |
@@ -334,8 +334,8 @@ jobs:
     needs: tag
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
       - run: pip install -r docs/requirements.txt
@@ -372,7 +372,7 @@ jobs:
       VERSION: ${{ needs.tag.outputs.version }}
       CRATES: ${{ needs.tag.outputs.crates }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: rustup toolchain install stable --profile minimal && cargo --version
       # Pinned to a commit, not to a tag that can be moved: this is the
       # step that receives the crates.io token, in the one job that may
@@ -421,8 +421,8 @@ jobs:
       CRATES: ${{ needs.tag.outputs.crates }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: parity-report
           path: ${{ runner.temp }}/parity-report
