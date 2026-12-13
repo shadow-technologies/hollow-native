@@ -20,6 +20,13 @@ results ([parity suite](https://github.com/shadow-technologies/hollow-native/blo
 [`parity/known-gaps/go.txt`](https://github.com/shadow-technologies/hollow-native/blob/main/parity/known-gaps/go.txt), status by area in
 [the compatibility matrix](https://github.com/shadow-technologies/hollow-native/blob/main/docs/compatibility/status.md)).
 
+How far to trust it: this is new code. It has not yet run in a production
+service. It was written with AI assistance (Anthropic's Claude), and no
+person has reviewed it line by line. What stands behind it is the parity
+suite, and code reviews by separate AI agents whose findings were fixed with
+tests. Try it against your own data before you depend on it: a consumer
+running next to a Java one, compared by checksum, is a cheap way to do that.
+
 ## Installation
 
 The module path is `github.com/shadow-technologies/hollow-native/go`; its

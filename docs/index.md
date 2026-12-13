@@ -54,6 +54,17 @@ so producers and consumers written in different languages share one data set.
 
 </div>
 
+!!! note "How far to trust it"
+
+    This is new code at version 0. It has not yet run in a production
+    service. It was written with AI assistance (Anthropic's Claude), and no
+    person has reviewed it line by line. What stands behind it is the parity
+    suite described below, which compares each implementation with Java
+    Hollow on every change, and code reviews by separate AI agents whose
+    findings were fixed with tests. Try it against your own data before you
+    depend on it: a consumer running next to a Java one, compared by
+    checksum, is a cheap way to do that.
+
 ## How compatibility is proven
 
 <div class="hn-steps" markdown>
