@@ -354,5 +354,6 @@ fields of a large model. For application code the typed API is easier to
 use correctly, since the compiler checks type and field names that the
 generic API only finds out about at run time.
 
-Java's `HollowRecordStringifier`, which renders a record as text or JSON,
-has no Rust counterpart yet ([Tools](tools.md)).
+To render a record and its references as text or JSON, use
+`stringifier::object` or `stringifier::object_json`
+([Printing records](tools.md#printing-records)).

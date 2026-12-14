@@ -94,8 +94,8 @@ them.
 ## What the suite does not cover
 
 * Tools that are not on a request path: the diff, history, stringifier and
-  traversal tools, and the code generation process itself. They are tested
-  in each implementation only.
+  traversal tools, and the code generation process itself. Each implementation tests its own
+  tools. Their output formats can differ from Java’s.
 * Strings holding unpaired UTF-16 surrogates, which the scenario format
   cannot represent.
 * Blob compression, which the scenarios do not use.

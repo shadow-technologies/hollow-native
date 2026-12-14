@@ -6,13 +6,10 @@ and memory use, and where the command-line tools stand. After it you can
 inspect what a producer published or a consumer holds, from Rust code.
 { .hn-lead }
 
-Java Hollow ships a larger toolset, including web UIs, and the Go
-implementation ports a set of tools and command-line programs. The Rust
-crate has none of these as library modules or programs yet: it has the
-generic read API they are built on, and the few lines each needs are on
-this page. For each Java tool, the table gives the Rust counterpart, or
-what to use instead; [Not ported](../compatibility/not-ported.md#rust) lists
-the rest.
+The Rust crate includes the `stringifier`, `history` and `diff` modules.
+Java's web UIs and Go's command-line programs are separate tools. The
+table gives the closest Rust counterpart for each Java tool.
+[Not ported](../compatibility/not-ported.md#rust) lists the remaining gaps.
 
 <div class="hn-mapping" markdown>
 
@@ -20,9 +17,9 @@ the rest.
 | --- | --- |
 | `HollowMetricsCollector` | `producer::MetricsCollector` ([Produce](produce.md#metrics)), `consumer::MetricsCollector` ([Consume](consume.md#metrics)) |
 | `HollowFilesystemBlobStorageCleaner` | Not ported; see [Cleaning the blob store](production.md#cleaning-the-blob-store) |
-| Hollow Explorer UI, `HollowRecordStringifier`, `HollowRecordJsonStringifier` | Not ported; see [Printing records](#printing-records) |
-| History UI, `HollowHistory` | Not ported; see [Changes over time](#changes-over-time) |
-| `HollowDiff`, diff UI | Not ported; see [Comparing two states](#comparing-two-states) |
+| `HollowRecordStringifier`, `HollowRecordJsonStringifier` | `stringifier::object`, `stringifier::object_json` ([Printing records](#printing-records)) |
+| `HollowHistory` | `history::History` retains whole states ([Changes over time](#changes-over-time)) |
+| `HollowDiff` | `diff::objects`, `history::diff_objects` ([Comparing two states](#comparing-two-states)) |
 | Heap usage analysis | Indexes only; see [Memory use](#memory-use) |
 | Usage tracking (`HollowSamplingDirector`) | Not ported |
 | `TransitiveSetTraverser` | Not ported; follow references with the generic API ([Following references](#following-references)) |
@@ -36,9 +33,29 @@ the rest.
 
 ## Printing records
 
-The generic read API reads any record without the data model's types. This
-function prints a record of any object type, field by field, with the
-schema the state holds:
+Use `stringifier::object(&state, "Movie", 0)?` to print the movie at
+ordinal zero and everything it references. For JSON, call
+`stringifier::object_json(&state, "Movie", 0)?`. Both return a `String`.
+The output is for inspection and can be much larger than the record
+because a shared value expands at each occurrence.
+
+JSON objects include `_type` and `_ordinal` unless the schema already has
+fields with those names. Lists and sets become arrays. Maps become arrays
+of objects with `key` and `value` fields, so keys may themselves be objects.
+Byte arrays contain signed integers as in Java. Sets and maps print in
+ordinal order. JSON rejects non-finite numbers. Both formats show a
+filtered-out target by type and ordinal alone and return an error on a
+cycle or a missing ordinal.
+
+!!! differs "Differs from Java"
+
+    The Rust format follows the Go inspection tools. Java's default JSON
+    stringifier collapses single-field objects and skips null fields.
+    Rust keeps the object structure and null fields. Java can also print
+    maps with primitive wrapper keys as JSON objects.
+
+To print just the top-level fields, use the generic read API. This example
+keeps each reference as a type name and an ordinal.
 
 ```rust
 /// Prints a record of any object type, field by field, without knowing the
@@ -106,27 +123,59 @@ Movie (3 records)
 SetOfActor (2 records)
 ```
 
-A record as JSON (Java's `HollowRecordJsonStringifier`) has no counterpart:
-read the record into its Rust type with `read_owned` and serialize that
-with the serializer you use.
-
 ## Changes over time
 
+For changes on one delta chain,
 [`ReadState::changes_since`][hollow_native::read::ReadState::changes_since]
-gives the records removed and added between two states of one delta chain,
-type by type, computed from the deltas: [Version holds](consume.md#version-holds)
-prints it for two bundles. Java's `HollowHistory`, which keeps a browsable
-history of every version, is not ported; keep the bundles (or the
-`changes_since` results) a tool needs.
+reports ordinals removed and added by type, computed from the deltas.
+[Version holds](consume.md#version-holds) prints these changes for two bundles.
+
+To keep several versions available for inspection, create a
+`history::History` with a `NonZeroUsize` capacity and call
+`history.record(version, state.clone())` after each refresh.
+`history.versions()` lists retained versions in insertion order.
+`history.get(version)` gives the corresponding state, and
+`history.diff_objects(1, 2, "Movie")?` compares two retained versions.
+Recording a version again replaces it and moves it to the back.
+
+At capacity, a new version evicts the oldest entry. The history retains
+full immutable states, sharing unchanged shards where possible. Memory
+therefore depends on the data that changed and how often the consumer
+loaded a new snapshot. Java's compact historical storage and UI are
+outside this API.
 
 ## Comparing two states
 
-Java's `HollowDiff` compares two states by primary key, field by field, in
-any data model. It is not ported. For a typed model, a comparison by key is
-a few lines over typed views and primary key indexes
-([Indexes and queries](../concepts/indexes.md)); this one reports the movies
-removed, added and changed between two states, which need not be on one
-delta chain:
+Use `diff::objects(&older, &newer)?` for all changed object types or
+`history::diff_objects(&older, &newer, "Movie")?` for just one.
+The states can come from independent snapshots. Each result lists added
+ordinals in the newer state, removed ordinals in the older state and
+modified records with both ordinals and the names of changed fields.
+
+Records match by primary key, using the newer schema's key when both
+declare one. If the key is absent, fails to bind on either side, or passes
+through a null reference, the whole type matches by content. Changes then
+appear as additions and removals. A null final field is a valid key value.
+Check `matched_by` for the key paths actually used. A primary-key path
+ending in `!` explicitly uses a referenced ordinal, so take care when
+comparing snapshots with independent ordinal assignments.
+
+Fields compare by name, with a missing field equivalent to null. Reference
+fields compare by content, so moving a child to another ordinal leaves
+its parent unchanged. List order matters. Set and map order do not.
+Comparing a reference to a
+filtered-out record or following a cycle returns an error.
+
+!!! differs "Differs from Java"
+
+    Java's `HollowDiff` selects keyed object types by default and counts
+    differences along paths through the record hierarchy. Rust includes
+    unkeyed types and identifies the top-level fields whose contents changed.
+
+A typed comparison can instead report just the application-level IDs.
+This example uses typed views and primary key indexes
+([Indexes and queries](../concepts/indexes.md)) to report movies removed,
+added and changed between two states.
 
 ```rust
 /// The ids of the movies removed, added and changed between two states.

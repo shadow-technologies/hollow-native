@@ -44,6 +44,9 @@ programs: `cargo run --example derive_movie --features derive -- DIR`.
 | `HollowReadStateEngine`, `HollowBlobReader`, `TypeFilter`, `HollowChecksum` | [`read`][hollow_native::read] | Read states, blob reading and delta application, the generic API, hash key lookups, filters, checksums, changes between states. |
 | `HollowSchema`, `HollowSchemaParser` | [`schema`][hollow_native::schema] | Schemas, the schema language and their binary form. |
 | `HollowPrimaryKeyIndex`, `HollowHashIndex` | [`index`][hollow_native::index] | Indexes over any read state. |
+| `HollowDiff` | [`diff`][hollow_native::diff] | Compare objects across independent states. |
+| `HollowHistory` | [`history`][hollow_native::history] | Keep a bounded number of states and compare a type across versions. |
+| `HollowRecordStringifier`, `HollowRecordJsonStringifier` | [`stringifier`][hollow_native::stringifier] | Print a record and its references. |
 | `HollowBlobHeader`, `BlobCompressor`, the filesystem layout | [`blob`][hollow_native::blob] | Blob identities and headers, decoding errors, compression, the announcement file, header tags. |
 
 </div>

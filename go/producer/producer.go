@@ -327,6 +327,8 @@ func WithTypeResharding(enabled bool) Option {
 // check reads the produced snapshot back, applies the delta to the previous
 // state and the reverse delta to the new one, and fails the cycle unless
 // the checksums match. The checksums are computed concurrently, per type.
+// A list, set or map present in both states must keep the same schema,
+// including any hash key, or the cycle fails with [ErrIntegrityCheck].
 func WithIntegrityCheck(enabled bool) Option {
 	return func(p *Producer) error { p.integrityCheck = enabled; return nil }
 }

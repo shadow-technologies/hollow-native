@@ -1209,6 +1209,86 @@ fn a_read_only_staged_file_is_copied() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Java accepts the restore and checks shared collection schemas on the
+/// next publishing cycle, even if the collection has no records.
+#[test]
+fn collection_schema_integrity() {
+    fn model(group: &str) -> Vec<Schema> {
+        schema::parse_all(&format!(
+            "A {{ int id; int alt; }} B {{ int id; int alt; }} {group}"
+        ))
+        .unwrap()
+    }
+
+    fn cycle(p: &mut Producer, id: i32) -> Result<Option<i64>, Error> {
+        let a = p.write_state().object_type("A")?;
+        p.run_cycle(|c| {
+            c.writer().object(&a).set_int(0, id).add()?;
+            Ok::<(), crate::write::Error>(())
+        })
+    }
+
+    for (before, after, check, reject) in [
+        ("Group List<A>;", "Group List<B>;", true, true),
+        ("Group Set<A>;", "Group Set<B>;", true, true),
+        ("Group Map<A,A>;", "Group Map<B,A>;", true, true),
+        ("Group Map<A,A>;", "Group Map<A,B>;", true, true),
+        ("Group Set<A>;", "Group Set<A> @HashKey(id);", true, true),
+        (
+            "Group Map<A,B> @HashKey(id);",
+            "Group Map<A,B>;",
+            true,
+            true,
+        ),
+        (
+            "Group Set<A> @HashKey(id,alt);",
+            "Group Set<A> @HashKey(alt,id);",
+            true,
+            true,
+        ),
+        (
+            "Group Map<A,B> @HashKey(id);",
+            "Group Map<A,B> @HashKey(alt);",
+            true,
+            true,
+        ),
+        (
+            "Group Map<A,B> @HashKey(id);",
+            "Group Map<A,B> @HashKey(id);",
+            true,
+            false,
+        ),
+        ("", "Group List<A>;", true, false),
+        ("Group List<A>;", "", true, false),
+        ("Group List<A>;", "Group List<B>;", false, false),
+    ] {
+        let store = InMemoryPublisher::new();
+        let mut p = producer(&store).build().unwrap();
+        p.initialize_data_model(&model(before)).unwrap();
+        assert_eq!(cycle(&mut p, 1).unwrap(), Some(1));
+        let original = names(&store);
+
+        let mut q = producer(&store)
+            .version_minter(|| 2)
+            .integrity_check(check)
+            .build()
+            .unwrap();
+        q.initialize_data_model(&model(after)).unwrap();
+        q.restore(1, &store).unwrap();
+        let result = cycle(&mut q, 2);
+        if reject {
+            assert!(
+                matches!(&result, Err(Error::IncompatibleCollection { type_name }) if type_name == "Group"),
+                "{before} to {after}: {result:?}"
+            );
+            assert_eq!(q.version(), Some(1));
+            assert_eq!(names(&store), original);
+        } else {
+            assert_eq!(result.unwrap(), Some(2), "{before} to {after}");
+        }
+    }
+}
+
 /// A producer restored under a data model whose type gained a field, then
 /// fed the same records with the field set, publishes nothing (no record
 /// changed in the fields the published state has, as in Java); with one

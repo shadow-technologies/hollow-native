@@ -40,6 +40,10 @@ code; the optional feature `derive` adds the macro crate, which depends on
   pinned per type, or resharded between cycles. The incremental producer
   (`HollowProducer.Incremental`) is fed changes keyed by primary key, and
   compaction cycles fill the ordinal holes removed records leave.
+- **Collection evolution**. After restore, the default integrity check
+  rejects a changed element, key or value type or hash key (including
+  field order) with `producer::Error::IncompatibleCollection` on the first
+  publishing cycle, even for empty collections.
 - **Validators** (`producer::validation`): the validator trait and the six
   validators Java ships (duplicate data detection, null primary key fields,
   minimum record count, record count variance, record count percent
@@ -84,6 +88,10 @@ code; the optional feature `derive` adds the macro crate, which depends on
 - **Indexes** (`index`): unique key (Java's `HollowPrimaryKeyIndex`) and
   hash indexes (`HollowHashIndex`) over any read state; a unique key index
   follows deltas incrementally, as Java's does.
+- **Inspection**. Compare independent states by primary key or content
+  with `diff::objects` and `history::diff_objects`, retain a bounded set
+  of versions with `history::History` and print records as text or JSON
+  with `stringifier::object` and `stringifier::object_json`.
 - **Schemas** (`schema`): schemas valid by construction, the schema
   language parser and printer, and the binary schema encoding.
 - **Blobs** (`blob`): blob identities and headers, header tags, decoding

@@ -98,6 +98,14 @@ func (r FilesystemRetriever) deltaFrom(ctx context.Context, kind blob.Kind, curr
 	if err := r.cleanup(kind); err != nil {
 		return Blob{}, false, err
 	}
+	// An exact transition always wins ChooseDelta. Check its name before
+	// scanning the directory, excluding symlinks just as list does.
+	if desired != VersionLatest {
+		exact := Blob{Kind: kind, FromVersion: current, ToVersion: desired}
+		if info, err := os.Lstat(r.path(exact)); err == nil && info.Mode().IsRegular() {
+			return exact, true, nil
+		}
+	}
 	entries, err := r.list()
 	if err != nil {
 		return Blob{}, false, err

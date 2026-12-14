@@ -58,6 +58,14 @@ Requires Go 1.23 or later and only the standard library.
 
 ### Fixed
 
+- `history.DiffObjects` and `diff.Objects` now match duplicate keys in
+  ordinal order and distinguish null key fields from NaN. Reordering
+  fields or adding null fields no longer changes a record's content,
+  including when another record refers to it.
+- `stringifier.ObjectJSON` now preserves the type and ordinal of a
+  filtered-out collection element, map key or map value, as it does for
+  direct references. Previously it silently omitted the element or side
+  of the map entry.
 - The performance comparison now checks the digest and phase counts in
   every process, including the optional baseline. The producer benchmark
   folds the number of distinct records in each cycle into its digest.
@@ -142,9 +150,13 @@ Requires Go 1.23 or later and only the standard library.
   compares an object type whose schema changed over the fields both
   schemas have, as Java's does. Before, it left such a type out of the
   check altogether, so a delta that got its unchanged fields wrong would
-  have passed. A list, set or map type whose schema changed is still left
-  out (Java's check throws for it). A correct cycle passes as before;
-  nothing to change in code.
+  have passed.
+- After restore, the default producer integrity check now rejects a changed
+  list or set element type, map key or value type, or set or map hash key
+  (including its field order), even on empty collections. The first cycle
+  that publishes a change fails with an error wrapping
+  `producer.ErrIntegrityCheck`, as Java's integrity check also fails.
+  Use a new type name for the changed collection.
 
 ## [0.1.0] - 2026-12-10
 

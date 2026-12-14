@@ -223,3 +223,33 @@ fn the_watcher_reads_the_announcement_file() {
         .build();
     assert!(matches!(consumer.refresh(), Err(Error::Watcher(_))));
 }
+
+#[test]
+fn exact_deltas_win_but_directories_and_symlinks_do_not() {
+    let dir = TempDir::new("direct-deltas");
+    let d = dir.path();
+    for name in [
+        "delta-1-2",
+        "delta-1-4",
+        "reversedelta-4-3",
+        "reversedelta-4-1",
+    ] {
+        touch(d, name);
+    }
+    let r = FilesystemRetriever::new(d);
+    assert_eq!(r.delta(1, 4).unwrap(), Some(Blob::Delta { from: 1, to: 4 }));
+    assert_eq!(
+        r.reverse_delta(4, 1).unwrap(),
+        Some(Blob::ReverseDelta { from: 4, to: 1 })
+    );
+    fs::create_dir(d.join("delta-1-3")).unwrap();
+    assert_eq!(r.delta(1, 3).unwrap(), Some(Blob::Delta { from: 1, to: 2 }));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(d.join("reversedelta-4-1"), d.join("reversedelta-4-2")).unwrap();
+        assert_eq!(
+            r.reverse_delta(4, 2).unwrap(),
+            Some(Blob::ReverseDelta { from: 4, to: 3 })
+        );
+    }
+}

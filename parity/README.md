@@ -51,6 +51,7 @@ Requirements: a JDK (11+) on `PATH` and the submodule
 | Go vs Java on Netflix's public fake-data chain (170 MB snapshots, ~100 deltas), by digest | `tools/java-fixtures/download-fakedata.sh DIR`, then `HOLLOW_FAKEDATA_DIR=DIR go test ./parity -run TestPublicFakeData -v` |
 | Performance, Go vs Java | `go test ./parity -run TestPerformance -parity.perf -parity.perf.records 40000 -v` |
 | ... with Go as a second, informational baseline | add `-parity.perf.baseline go` |
+| [Sustained consumer refresh](#sustained-consumer-refresh), Go vs Java | `go test ./parity -run '^TestRefreshPerformance$' -parity.refresh -parity.perf.java=-Xmx1500m -count=1 -timeout 15m -v` |
 
 Without a JDK the functional suite skips; CI sets
 `HOLLOW_PARITY_REQUIRE_JAVA=1` to make that a failure instead.
@@ -70,6 +71,7 @@ and the reports. For Rust, build the driver once, from `rust/`, with
 | Functional parity, Rust vs Java | `go test ./parity -run TestParity -parity.impl "rust=$PWD/../rust/target/release/hollow-parity"` |
 | Performance, Rust vs Java and vs Go | `go test ./parity -run TestPerformance -parity.perf -parity.impl "rust=$PWD/../rust/target/release/hollow-parity" -parity.impl.toolchain "$(rustc --version)" -parity.perf.baseline go -v` |
 | Rust vs Java on the public fake-data chain | `HOLLOW_FAKEDATA_DIR=DIR go test ./parity -run TestPublicFakeData -parity.impl "rust=$PWD/../rust/target/release/hollow-parity" -v` |
+| Go and Rust against the same Java digests at every public snapshot and the chain end | `HOLLOW_FAKEDATA_DIR=DIR go test ./parity -run TestPublicFakeData -parity.fakedata.also "rust=$PWD/../rust/target/release/hollow-parity" -count=1 -timeout 30m -v` |
 
 `-parity.impl=java`, the functional suite's self-check, is refused by the
 performance comparison and the fake-data test, which compare an
@@ -108,6 +110,7 @@ checks then fall into three groups.
 | `produce/shard-counts` | Each produced snapshot splits every type into as many shards as Java's does (shard size bounds a consumer's delta memory). |
 | `produce/delta-chain`, `produce/reverse-chain` | Produced deltas, applied by Java, land on each produced snapshot (Hollow's integrity invariant) and on the right data. |
 | `produce/incremental` | The incremental producer, fed each cycle as mutations, publishes what Java's incremental producer publishes. |
+| `produce/collection-schema` | After restore, each producer continues a chain across a compatible object change. It rejects changes to a shared collection's element, key or value type or hash key during the integrity check. Runs once under `collection-evolution`. |
 | `mixed/impl-continues-reference` | The implementation restores a Java-produced state and continues the chain; both sides can follow it. |
 | `mixed/reference-continues-impl` | Java restores an implementation-produced state and continues the chain; both sides can follow it. |
 | `produce/object-mapper` | One fixed data model, defined as annotated Java classes and as the implementation's native types, publishes through the two object mappers the same blobs, and Java reads from both stores the same schemas and records at every version (from snapshots and through deltas) and the same shard counts. It runs once per suite run, reported under the scenario `object-mapper`. |
@@ -247,6 +250,69 @@ command with its `-parity.impl` and `-parity.impl.toolchain` writes
 `docs/compatibility/performance/<impl>.json`) and adds its entry to
 `perfImpls` in `go/internal/docsite/performance_test.go`, with
 `perf:<impl>` markers on the page.
+
+### Sustained consumer refresh
+
+`TestRefreshPerformance` measures a long-lived consumer following a changing
+catalog. Each process loads one snapshot, applies 20 untimed deltas and
+measures the next 120, one refresh per version. Java generates the blobs
+once, writing one cycle at a time. By default the catalog holds 20,000
+movies with shared tags. Each cycle replaces about 1% of the IDs and
+revises about 5% of the continuing titles. Each driver runs in three fresh
+processes, rotating which driver goes first in each round.
+
+To include all three drivers, build `hollow-parity` in release mode first,
+then run from `go/` on a quiet machine.
+
+```bash
+go test ./parity -run '^TestRefreshPerformance$' -parity.refresh -count=1 -timeout 30m -v \
+  -parity.impl "rust=$PWD/../rust/target/release/hollow-parity" \
+  -parity.impl.toolchain "$(rustc --version)" -parity.perf.baseline go \
+  -parity.perf.java=-Xmx1500m -parity.perf.records=40000 -parity.perf.runs=3 \
+  -parity.refresh.warmup=50 -parity.refresh.steps=1000
+```
+
+- On a dedicated host with ample memory, increase `-parity.perf.records`
+  (for example to 250000), JVM heap and timeout together. Check free disk
+  for the whole chain. Never run other benchmarks alongside this one.
+- To replay an existing immutable store, add
+  `-parity.refresh.blobs=/absolute/path/to/store`. The harness starts at
+  its earliest snapshot and follows forward deltas. Use one delta per
+  source version. The harness rejects ambiguous Java filename prefixes
+  such as `delta-1-2` alongside `delta-10-11`. Set
+  `-parity.refresh.steps=0` to measure all deltas after warm-up and lower
+  `-parity.refresh.warmup` for short chains. No blobs are written there.
+  Keep reports from private stores private too, as they contain versions,
+  digests and machine details.
+- For a CI smoke test, use 500 records, two warm-up deltas, twelve measured
+  deltas and one run. This checks the protocol and results only. Keep the
+  existing `TestPerformance` gate and recorded reports separate.
+
+The timer includes filesystem retrieval, planning, applying the update,
+publishing state and transition listeners. It excludes process startup,
+the initial snapshot, warm-up, validation and the final scan. Every
+driver must reach each requested version in one transition and agree on
+the final `read-all` digest. The digest is a workload check. Use the
+functional suite for detailed state comparisons.
+
+`parity/build/report/refresh-<impl>.md` shows nearest-rank p50, p95 and
+p99 per process. Its JSON companion keeps the environment, version list,
+raw nanoseconds in version order, final digest and allocation totals.
+Inspect multiple runs and use plenty of samples for tails. With fewer
+than 100 samples, p99 is simply the maximum.
+
+Allocation averages cover the entire measured batch including listener
+and driver work. Use them to track changes **within one runtime**.
+
+| Runtime | Counter scope |
+|---|---|
+| Go | Process-wide heap bytes and allocations from `runtime.MemStats.TotalAlloc` and `Mallocs`. |
+| Java | Approximate bytes allocated on the calling thread from `ThreadMXBean`, when enabled. |
+| Rust | Successful allocations and reallocations on the calling thread from the driver's existing counting allocator. |
+
+Thread counters exclude worker activity. A dash means unavailable.
+These counters measure allocation activity separately from retained heap
+and peak RSS in `TestPerformance`.
 
 ## Driver protocol
 
@@ -446,6 +512,22 @@ list folds its size then each element; a set folds its size then the sum of
 its elements; a map its size then the sum of `key*31 + value`. Index workloads
 fold each lookup result the same way (missing is -1 for primary key, 7 for
 hash; a hash hit folds the match count then the sum of ordinals).
+
+### `refresh --blobs DIR --versions FILE --warmup N --out FILE`
+
+Read one decimal version per line. The first is a snapshot and each
+subsequent version must be reached by exactly one forward delta through
+the same consumer. Skip timing the first N deltas. Write JSON with
+`ns` (one positive duration per remaining delta), `version` (the final
+version), `digest` (unsigned decimal string from the final `read-all`
+scan) and the applicable totals `processAllocatedBytes`,
+`processAllocations`, `threadAllocatedBytes` or `threadAllocations`.
+Java reports -1 if its thread byte counter is unavailable.
+
+The Java driver also provides
+`refresh-chain --out DIR --records M --steps N`. It creates a new store
+with a snapshot at version 10000000000 and N forward deltas, including
+warm-up. Equal-width version numbers avoid the Java prefix ambiguity.
 
 ### Serve mode (optional)
 

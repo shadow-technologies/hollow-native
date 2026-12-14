@@ -82,11 +82,20 @@ they match the records of the two states by primary key, so they compare any
 two states, of one delta chain or of two different ones: a key only the
 before state has is *removed*, a key only the after state has is *added*,
 and a key both have with different contents is *modified*, with the names
-of the fields that differ. Fields are compared deeply: a reference differs
-when the records it references differ, whatever their ordinals. A type
-without a primary key is matched by content instead, so a changed record of
-such a type shows as removed and added. The results are ordinals, of the
-before state for removed records and of the after state for added ones:
+of the fields that differ.
+
+The comparison uses the newer schema's primary key, or the older one's if
+only it has one. Duplicate keys pair in ascending ordinal order. A null key
+field matches another null in the same position. If a key path crosses a
+null reference, fails to bind in either schema, or neither schema declares
+a key, the entire type is matched by content. In that case a changed
+record shows as removed and added. `MatchedBy` lists the key paths used.
+
+Fields compare by name, with missing equivalent to null. References
+compare by the contents of the records they point to. List order matters.
+Set and map order do not. A key path ending in `!` explicitly uses a
+referenced record's ordinal. The result gives removed ordinals in the
+before state and added ordinals in the after state.
 
 ```go
 func printDiff(w io.Writer, before, after read.Engine) {

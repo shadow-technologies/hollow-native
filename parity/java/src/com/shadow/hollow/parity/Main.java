@@ -93,7 +93,7 @@ public final class Main {
 
     static void run(String[] args) throws Exception {
         if (args.length == 0) {
-            throw new IllegalArgumentException("usage: <produce|produce-mapped|dump|query|bench> ...");
+            throw new IllegalArgumentException("usage: <produce|produce-mapped|dump|query|bench|refresh|refresh-chain> ...");
         }
         Args a = new Args(Arrays.copyOfRange(args, 1, args.length));
         switch (args[0]) {
@@ -108,6 +108,12 @@ public final class Main {
                 break;
             case "query":
                 query(a);
+                break;
+            case "refresh-chain":
+                Refresh.generate(a);
+                break;
+            case "refresh":
+                Refresh.run(a);
                 break;
             case "bench":
                 Bench.run(a);

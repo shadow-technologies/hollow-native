@@ -172,4 +172,6 @@ directory in the filesystem layout, without AWS credentials. With
 `HOLLOW_FAKEDATA_DIR` set to that directory, `go test ./read -run
 TestApplyPublicS3FakeDataChainRoundTrip` replays the chain in Go, and
 `go test ./parity -run TestPublicFakeData` compares Go with Java on it.
-The download is large; the module's other tests do not need it.
+[Run all three implementations together](../rust/testing.md#the-public-fake-data-set)
+to check Go and Rust against the same Java snapshot and delta digests.
+The module's other tests do not need the download.

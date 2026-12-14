@@ -41,6 +41,12 @@ pub enum Error {
         /// What went wrong.
         source: Box<read::Error>,
     },
+    /// The integrity check found a list, set or map with the same name but
+    /// a different schema in the previous state and the new snapshot.
+    IncompatibleCollection {
+        /// The name of the collection whose schema changed.
+        type_name: String,
+    },
     /// The integrity check found that a delta or reverse delta does not
     /// lead to the state the snapshot holds (Java's
     /// `ChecksumValidationException`): a bug, in the write state or the
@@ -109,6 +115,10 @@ impl fmt::Display for Error {
             Error::ReadBack { blob, .. } => {
                 write!(f, "reading back {blob} for the integrity check failed")
             }
+            Error::IncompatibleCollection { type_name } => write!(
+                f,
+                "integrity check failed: incompatible schemas for {type_name} across the delta chain"
+            ),
             Error::IntegrityCheck {
                 blob,
                 applied,

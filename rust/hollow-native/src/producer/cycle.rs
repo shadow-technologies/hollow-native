@@ -227,7 +227,7 @@ impl Producer {
     ///
     /// Any stage that fails fails the cycle: [`Error::Populate`],
     /// [`Error::Write`], [`Error::Stage`], [`Error::Publish`],
-    /// [`Error::ReadBack`], [`Error::IntegrityCheck`],
+    /// [`Error::ReadBack`], [`Error::IncompatibleCollection`], [`Error::IntegrityCheck`],
     /// [`Error::Validation`], [`Error::Announce`]. The producer then
     /// discards the cycle's records, withdraws the blobs it published unless
     /// announcing failed (see [`Publisher::withdraw`]), and stays on the last
@@ -499,6 +499,9 @@ impl ProducerBuilder {
     /// state back from its snapshot (or the previous state with the delta
     /// applied, when no snapshot is due), applies the reverse delta, and
     /// compares checksums ([`ReadState::checksum_with_common_schemas`]).
+    /// A list, set or map present in both states must keep the same schema,
+    /// including any hash key, or the cycle fails with
+    /// [`Error::IncompatibleCollection`].
     pub fn integrity_check(mut self, enabled: bool) -> ProducerBuilder {
         self.inner.config.integrity_check = enabled;
         self

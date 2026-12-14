@@ -207,6 +207,12 @@ the consumer's state is not modified by the producer and stays usable. It
 must be the whole published state: the state of a consumer that reads with a
 type filter is refused.
 
+A restore can succeed after a list, set or map changes its schema under
+the same name. The default integrity check then fails the first cycle
+that publishes a new version. Use `producer.IsIntegrityCheckFailure(err)`
+to identify integrity errors. See [Incompatible changes](../concepts/evolution.md#incompatible-changes)
+for how to migrate.
+
 !!! differs "Differs from Java"
     Java's `restore` falls back to the nearest version below the requested
     one when the store does not reach it; `Producer.Restore` fails instead.

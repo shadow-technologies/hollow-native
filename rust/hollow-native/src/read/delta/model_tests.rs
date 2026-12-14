@@ -207,6 +207,51 @@ fn cover<T>(records: &[Option<T>]) -> u32 {
         .map_or(0, |i| i as u32 + 1)
 }
 
+// Replacement at ordinal zero moves the remaining end offsets together.
+// Exercise both signs, nulls in either half of a pair, and an odd tail.
+#[test]
+fn string_table_offsets_move_without_changing_nulls() {
+    let bytes = |n| Some(vec![Value::Bytes(vec![42; n])]);
+    let null = Some(vec![Value::Null]);
+    let kinds = [FieldKind::String];
+    for width in 6..=29 {
+        let from = [
+            bytes(5),
+            null.clone(),
+            bytes(2),
+            bytes(0),
+            null.clone(),
+            bytes(1),
+        ];
+        let old = Arc::new(encode_object(&kinds, &[width], &from));
+        for n in [0, 5, 20] {
+            let data = encode_object(&kinds, &[width], &[bytes(n)]);
+            let delta = ObjectDelta {
+                changed: Changed {
+                    removed: Box::new([0]),
+                    added: Box::new([0]),
+                },
+                records: old.records,
+                bits_per_record: data.bits_per_record,
+                fields: vec![Some(data.fields[0])].into(),
+                fixed: data.fixed,
+                var_data: data.var_data,
+            };
+            let out = object::apply(&old, &delta, old.records).unwrap();
+            check_object_shard(&out);
+            let mut want = from.clone();
+            want[0] = bytes(n);
+            for (i, record) in want.into_iter().enumerate() {
+                assert_eq!(
+                    Some(decode_object(&out, i as u32)),
+                    record,
+                    "width {width}, n {n}, record {i}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn object_deltas_match_the_model() {
     let mut rng = Rng::new(711);

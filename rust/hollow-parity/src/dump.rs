@@ -266,6 +266,13 @@ impl<'a> Session<'a> {
         Ok(bundle.state().clone())
     }
 
+    /// Checks a single transition without cloning the listener's log into
+    /// the measured allocation count.
+    pub(crate) fn refreshed_to(&self, version: i64, transition: &str) -> bool {
+        self.consumer.as_ref().and_then(|c| c.current().version()) == Some(version)
+            && self.transitions == [transition]
+    }
+
     /// The consumer's version and the transitions of the latest refresh
     /// step, once a refresh step has run (and left the consumer at a
     /// version): what the ordinal dumps of every later step start with, as

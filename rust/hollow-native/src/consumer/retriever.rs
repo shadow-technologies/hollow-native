@@ -274,6 +274,24 @@ impl FilesystemRetriever {
     /// fallback's.
     fn delta_from(&self, kind: BlobKind, current: i64, desired: i64) -> io::Result<Option<Blob>> {
         self.expire(kind)?;
+        // An exact transition always wins choose_delta. As in local(),
+        // only regular files count, so do not follow a symlink.
+        if desired != super::LATEST_VERSION {
+            let exact = match kind {
+                BlobKind::Delta => Blob::Delta {
+                    from: current,
+                    to: desired,
+                },
+                BlobKind::ReverseDelta => Blob::ReverseDelta {
+                    from: current,
+                    to: desired,
+                },
+                _ => unreachable!("delta_from only handles deltas"),
+            };
+            if fs::symlink_metadata(exact.local_path(&self.root)).is_ok_and(|m| m.is_file()) {
+                return Ok(Some(exact));
+            }
+        }
         let candidates: Vec<Blob> = self
             .local(kind)?
             .into_iter()
