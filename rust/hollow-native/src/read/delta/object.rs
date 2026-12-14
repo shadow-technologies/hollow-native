@@ -254,6 +254,34 @@ impl Builder {
     fn copy_run(&mut self, old: &ObjectShard, lo: u32, hi: u32) {
         let bpr = self.bits_per_record;
         let (lo64, n) = (u64::from(lo), u64::from(hi - lo));
+        // A string table holds just end offsets. Move and adjust two in
+        // one read and write when the pair fits the packed 56-bit window.
+        if bpr <= 28 && self.fields.len() == 1 && !self.var_fields.is_empty() {
+            let (start, end) = (var_start(old, lo, 0), var_end(old, hi - 1, 0));
+            let shift = self.written(0).wrapping_sub(start);
+            self.var_data[0].extend_from_slice(&old.var_data[0][start as usize..end as usize]);
+            let mut at = lo64 * bpr;
+            if shift == 0 {
+                self.fixed.copy_bits(&old.fixed, at, at, n * bpr);
+                return;
+            }
+            // Both adjusted offsets fit below their null bit by construction.
+            // Thus neither a carry nor a borrow crosses the field boundary,
+            // even for a negative shift represented modulo 2^64.
+            let pair = shift.wrapping_add(shift << bpr);
+            let width = (2 * bpr) as u32;
+            for _ in 0..n / 2 {
+                self.fixed
+                    .set(at, width, old.fixed.get(at, width).wrapping_add(pair));
+                at += 2 * bpr;
+            }
+            if n % 2 != 0 {
+                let width = bpr as u32;
+                self.fixed
+                    .set(at, width, old.fixed.get(at, width).wrapping_add(shift));
+            }
+            return;
+        }
         self.fixed
             .copy_bits(&old.fixed, lo64 * bpr, lo64 * bpr, n * bpr);
         for &f in &self.var_fields {
