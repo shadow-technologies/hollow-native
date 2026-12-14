@@ -49,6 +49,17 @@ is in
 
 ### Fixed
 
+- Restoring a write engine or a producer from a state in which a field has
+  the same name as in the data model and another type (an `int` that became
+  a `long`, a reference to another type) is refused, with an error wrapping
+  the new `write.ErrIncompatibleSchema`, as Java refuses it
+  (`IncompatibleSchemaException`). Before, the field was restored as null,
+  so every record of the type differed from the one added next, and the
+  first delta removed and added the whole type. Give a field whose type
+  changes a new name.
+- If a type changed kind (for example, from an object to a list),
+  `write.Engine.RestoreFrom` now rejects the change before restoring any
+  records. You can retry with a compatible snapshot on the same engine.
 - A producer or write engine no longer accepts a read state that was read
   with a type filter when restoring (`Producer.RestoreState`,
   `Incremental.RestoreState`, `write.Engine.RestoreFrom`,
