@@ -493,10 +493,13 @@ type as having no records. Changing a field's Go type so that it maps to
 another Hollow field type, or changing its `key` or `hash` options, is
 [incompatible](../concepts/evolution.md#incompatible-changes).
 
-Adding `elemtype=`, `keytype=` or `valuetype=` to a field that already
-exists changes the element, key or value type of its collection type, and
-adding `type=` changes the field's type; both are incompatible. The Go producer does not refuse to continue
-a delta chain across such a change, but the parity suite does not cover it,
-so let the producer start a new delta chain by not restoring.
+Like Java, the producer refuses to restore a field whose Hollow type
+changed under the same name (`write.ErrIncompatibleSchema`). This includes changing
+the target of a reference with `type=`. Give the new field a new name.
+
+Adding `elemtype=`, `keytype=` or `valuetype=` to an existing
+collection can change its element, key or value type. The producer may
+accept that change even though it is incompatible. Start a new delta
+chain without restoring the previous state.
 [Evolving a data model](../concepts/evolution.md) explains how to roll out
 an incompatible change.

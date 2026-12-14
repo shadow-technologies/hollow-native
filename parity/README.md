@@ -163,9 +163,9 @@ How the comparison is kept honest:
 
 - **Same inputs.** Read workloads consume blobs Java produced, so a producer
   defect in the implementation cannot skew them.
-- **Same work.** Every workload folds what it read into a digest; if the two
-  digests differ the report says so, because the implementations did not see
-  the same data.
+- **Same work.** Each fresh process must match Java's digest, operation
+  counts and number of timings for each reference phase. The write workloads
+  check record counts. The functional suite checks record contents.
 - **Fresh processes.** Process metrics include runtime startup and JIT
   warm-up, which is what a deployment pays. "First" versus "steady" separates
   the JVM's cold and warmed-up latency.
@@ -430,7 +430,12 @@ Run one workload (table above) and write
 (read workloads), `--deltas A-B,B-C` (`apply-deltas`), `--type T --field F`
 (index workloads), `--scenario FILE` (`produce`, `populate-concurrent`, which
 also takes `--workers N` and reports as its digest the number of distinct
-records the state holds, the same however the adds interleave). Index workloads load a fresh
+records the state holds, the same however the adds interleave). For
+`produce`, start the digest at zero and after each snapshot cycle and each
+delta cycle of every iteration, outside the timed interval, fold
+`d = d*31 + n` with 64-bit wrapping, where `n` is the total number of distinct
+populated records across all types in the current write state.
+Index workloads load a fresh
 state for every iteration so no build reuses earlier work.
 
 The `read-all` digest starts at 0 and, for types by name and populated ordinals

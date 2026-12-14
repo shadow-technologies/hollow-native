@@ -12,6 +12,7 @@ import (
 	"math"
 	"math/bits"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/shadow-technologies/hollow-native/go/read"
@@ -24,6 +25,13 @@ import (
 // records of a left-out type again at ordinals consumers already use, and
 // leave their old records in place.
 var ErrFilteredState = errors.New("restore needs the whole published state: the read state was read with a type filter")
+
+// ErrIncompatibleSchema is returned when an engine is restored from a read
+// state in which a field of an object type has the same name as in the
+// engine's schema and another type: the field's values cannot be carried
+// over. Java refuses such a restore too (IncompatibleSchemaException). Give
+// the changed field a new name instead.
+var ErrIncompatibleSchema = errors.New("restore: a field has another type in the read state")
 
 // RestoreFromRead returns an engine holding the state of a read engine as
 // its previous state, with every type the read state has, so that the next
@@ -57,7 +65,9 @@ func RestoreFromRead(state read.Engine) (*Engine, error) {
 //
 // Only registered types are restored; types of the read state the engine
 // does not have are ignored. A registered object type whose schema differs
-// from the read state's is restored field by field, by name. When the
+// from the read state's is restored field by field, by name: a field the
+// read state holds with another type is refused, with
+// [ErrIncompatibleSchema], as Java refuses it. When the
 // engine's schema has fields the read state lacks, a record added in the
 // next cycle that equals a restored record in the fields both have takes
 // the restored record's ordinal, unless another record of the cycle took
@@ -85,6 +95,17 @@ func (e *Engine) RestoreFrom(state read.Engine) error {
 		if ts.numShards != 0 && t.NumShards != 0 && ts.numShards != t.NumShards {
 			return fmt.Errorf("restore type %s: the read state has %d shards, the engine %d", t.Schema.Name, t.NumShards, ts.numShards)
 		}
+		if ts.schema.Kind != t.Schema.Kind {
+			return fmt.Errorf("restore type %s: kind %v in the engine, %v in the read state", t.Schema.Name, ts.schema.Kind, t.Schema.Kind)
+		}
+		if t.Object != nil {
+			for _, f := range t.Object.Schema.Fields {
+				if i, ok := ts.layout.index[f.Name]; ok && !sameField(ts.schema.Fields[i], f) {
+					return fmt.Errorf("restore type %s: field %s is %s in the engine and %s in the read state: %w",
+						t.Schema.Name, f.Name, fieldTypeName(ts.schema.Fields[i]), fieldTypeName(f), ErrIncompatibleSchema)
+				}
+			}
+		}
 	}
 	for _, t := range state.Types {
 		ts := e.typeState(t.Schema.Name)
@@ -105,9 +126,6 @@ func (e *Engine) RestoreFrom(state read.Engine) error {
 }
 
 func (ts *typeState) restore(t read.TypeState) error {
-	if ts.schema.Kind != t.Schema.Kind {
-		return fmt.Errorf("kind %v in the engine, %v in the read state", ts.schema.Kind, t.Schema.Kind)
-	}
 	if ts.numShards == 0 && t.NumShards > 0 {
 		ts.numShards, ts.resetNumShards = t.NumShards, t.NumShards
 	}
@@ -188,16 +206,22 @@ func restoreRecords(ts *typeState, populated []uint64, isPopulated func(int32) b
 }
 
 // restoreObjects copies object records field by field, by name: fields the
-// read state lacks, or holds with a different type, are null.
+// read state lacks are null. RestoreFrom has refused a field the read state
+// holds with another type.
 func (ts *typeState) restoreObjects(state *read.ObjectState) error {
 	fields := ts.layout.schema.Fields
 	source := make([]int, len(fields))
-	var lacking []bool
-	for i, f := range fields {
+	for i := range source {
 		source[i] = -1
-		if j := state.FieldIndex(f.Name); j >= 0 && sameField(state.Schema.Fields[j], f) {
+	}
+	for j, f := range state.Schema.Fields {
+		if i, ok := ts.layout.index[f.Name]; ok {
 			source[i] = j
-		} else {
+		}
+	}
+	var lacking []bool
+	for i, j := range source {
+		if j < 0 {
 			if lacking == nil {
 				lacking = make([]bool, len(fields))
 			}
@@ -257,6 +281,15 @@ func (ts *typeState) restoreObjects(state *read.ObjectState) error {
 
 func sameField(a, b schema.Field) bool {
 	return a.Type == b.Type && a.ReferencedType == b.ReferencedType
+}
+
+// fieldTypeName is a field's type as the schema language spells it: the
+// referenced type's name for a reference.
+func fieldTypeName(f schema.Field) string {
+	if f.Type == schema.Reference {
+		return f.ReferencedType
+	}
+	return strings.ToLower(string(f.Type))
 }
 
 // restoredObjects keeps the ordinals of an object type restored under a

@@ -11,8 +11,9 @@
 //! order and not sorted), smallest first afterwards.
 //!
 //! An object type whose registered schema differs from the read state's is
-//! restored field by field, by name: a field the read state lacks, or holds
-//! with another type, is null. Floats and doubles are copied as their bits,
+//! restored field by field, by name: a field the read state lacks is null
+//! (one it holds with another type was refused by `restore_from`, as Java
+//! refuses it). Floats and doubles are copied as their bits,
 //! never through the null sentinel or NaN canonicalisation, and strings as
 //! their stored code units.
 //!
@@ -157,9 +158,13 @@ pub(super) fn restore_type(ts: &mut TypeState, read: &read::TypeState) {
             let source: Vec<Option<usize>> = schema
                 .fields()
                 .iter()
-                .map(|f| {
-                    let j = state.field_index(f.name())?;
-                    (state.schema().fields()[j].field_type() == f.field_type()).then_some(j)
+                .enumerate()
+                .map(|(i, f)| {
+                    if state.schema().fields().get(i) == Some(f) {
+                        Some(i)
+                    } else {
+                        state.field_index(f.name())
+                    }
                 })
                 .collect();
             let kinds = ts.info.kinds.clone();

@@ -104,8 +104,8 @@ type PerfWorkload struct {
 	What string `json:"what"`
 	// ImplError is set when the implementation could not run the workload.
 	ImplError string `json:"implementationError,omitempty"`
-	// ResultsMatch reports whether both implementations computed the same
-	// digest, i.e. did the same work and saw the same data.
+	// ResultsMatch reports whether every run matched the reference digest,
+	// operation counts and number of timings for each reference phase.
 	ResultsMatch bool `json:"resultsMatch"`
 	// BaselineError is set when the run had a baseline and it could not run
 	// the workload. Otherwise, with a baseline, BaselineResultsMatch reports
@@ -221,6 +221,9 @@ type perfSample struct {
 // deployment pays. In-process timings are reported both for the first
 // iteration and for the steady state.
 func RunPerf(root, implName string, implCommand []string, workDir string, o PerfOptions) (*PerfReport, error) {
+	if o.Runs < 1 || o.Iterations < 1 || o.Records < 1 {
+		return nil, fmt.Errorf("performance runs, iterations and records must all be positive")
+	}
 	started := time.Now().UTC()
 	jar, err := BuildJavaDriver(root)
 	if err != nil {
@@ -313,14 +316,14 @@ func RunPerf(root, implName string, implCommand []string, workDir string, o Perf
 				result.BaselineError = head(baseErr.Error(), 4)
 				base = nil
 			} else {
-				match := ref[0].out.Digest == base[0].out.Digest
+				match := sameWork(ref, base, o.Iterations)
 				result.BaselineResultsMatch = &match
 			}
 		}
 		if implErr != nil {
 			result.ImplError = head(implErr.Error(), 4)
 		} else {
-			result.ResultsMatch = ref[0].out.Digest == impl[0].out.Digest
+			result.ResultsMatch = sameWork(ref, impl, o.Iterations)
 			result.Metrics = compareSamples(w.name, ref, impl, base, o.Tolerance)
 		}
 		report.Workloads = append(report.Workloads, result)
@@ -407,6 +410,28 @@ func perfRun(command, args []string, workDir, tag string) (perfSample, error) {
 		sample.rssBytes = sample.out.PeakRSSBytes
 	}
 	return sample, nil
+}
+
+// sameWork checks every process contributing to the medians. A driver
+// must time the same number of operations in each phase as Java does.
+// Otherwise even matching digests can hide an incorrect per-operation cost.
+func sameWork(ref, samples []perfSample, iterations int) bool {
+	if len(ref) == 0 || len(samples) != len(ref) {
+		return false
+	}
+	for i, r := range ref {
+		got := samples[i].out
+		if r.out.Digest == "" || r.out.Digest != got.Digest || len(r.out.Phases) == 0 {
+			return false
+		}
+		for name, want := range r.out.Phases {
+			p, ok := got.Phases[name]
+			if !ok || want.Ops <= 0 || p.Ops != want.Ops || len(p.Ns) != iterations || len(want.Ns) != iterations {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // compareSamples turns the samples of one workload into metrics; base holds
@@ -577,14 +602,14 @@ func (r *PerfReport) Markdown() string {
 		if w.BaselineError != "" {
 			fmt.Fprintf(&b, "**The baseline, %s, could not run this workload:**\n\n```\n%s\n```\n\n", r.Baseline, w.BaselineError)
 		} else if w.BaselineResultsMatch != nil && !*w.BaselineResultsMatch {
-			fmt.Fprintf(&b, "**Baseline results differ:** %s did not compute Java's digest, so its timings below are indicative only.\n\n", r.Baseline)
+			fmt.Fprintf(&b, "**Baseline results differ:** %s did not match Java's digest or phase counts, so its timings below are indicative only.\n\n", r.Baseline)
 		}
 		if w.ImplError != "" {
 			fmt.Fprintf(&b, "**%s could not run this workload:**\n\n```\n%s\n```\n", r.Impl, w.ImplError)
 			continue
 		}
 		if !w.ResultsMatch {
-			fmt.Fprintf(&b, "**Results differ:** the two implementations did not compute the same digest, so they did not see the same data or do the same work. Treat the timings below as indicative only.\n\n")
+			fmt.Fprintf(&b, "**Results differ:** a digest or phase count differed from Java in at least one run. Treat the timings below as indicative only.\n\n")
 		}
 		if r.Baseline == "" {
 			fmt.Fprintf(&b, "| Metric | Java | %s | Ratio | |\n|---|---:|---:|---:|---|\n", r.Impl)

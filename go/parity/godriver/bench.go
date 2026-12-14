@@ -90,7 +90,7 @@ func bench(a arguments) error {
 	case "hash-index":
 		digest, err = benchHash(a, int(iterations), r)
 	case "produce":
-		err = benchProduce(a, int(iterations), r)
+		digest, err = benchProduce(a, int(iterations), r)
 	case "populate-concurrent":
 		digest, err = benchPopulateConcurrent(a, int(iterations), r)
 	default:
@@ -442,19 +442,19 @@ func benchHash(a arguments, iterations int, r *benchResult) (uint64, error) {
 // benchProduce produces the scenario's first two cycles with the write
 // engine: populate + snapshot, then populate + delta + reverse delta.
 // Parsing the scenario is not timed.
-func benchProduce(a arguments, iterations int, r *benchResult) error {
+func benchProduce(a arguments, iterations int, r *benchResult) (uint64, error) {
 	scenarioPath, err := a.require("scenario")
 	if err != nil {
-		return err
+		return 0, err
 	}
 	// Only the first two cycles are produced, so only they are loaded.
 	scn, err := scenario.LoadScenarioCycles(scenarioPath, 2)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	schemas, err := schema.ParseAll(scn.Schema)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	snapshot := &benchPhase{Ops: int64(len(scn.Cycles[0].Records))}
 	r.Phases["snapshot-cycle"] = snapshot
@@ -467,23 +467,25 @@ func benchProduce(a arguments, iterations int, r *benchResult) error {
 	// growth over it.
 	baseHeap := usedHeap()
 	var retained *write.Engine
+	var digest uint64
 	for i := 0; i < iterations; i++ {
 		retained = nil
 		var out bytes.Buffer
 		engine := write.New()
 		retained = engine
 		if err := registerTypes(engine, scn, schemas); err != nil {
-			return err
+			return 0, err
 		}
 		start := time.Now()
 		if err := populate(engine, schemas, scn.Cycles[0].Records); err != nil {
-			return err
+			return 0, err
 		}
 		if err := engine.WriteSnapshot(&out); err != nil {
-			return err
+			return 0, err
 		}
 		snapshot.Ns = append(snapshot.Ns, time.Since(start).Nanoseconds())
 		r.Counters["snapshotBytes"] = int64(out.Len())
+		digest = digest*31 + uint64(populatedTotal(engine, schemas))
 		if delta == nil {
 			continue
 		}
@@ -491,18 +493,19 @@ func benchProduce(a arguments, iterations int, r *benchResult) error {
 		start = time.Now()
 		engine.PrepareForNextCycle()
 		if err := populate(engine, schemas, scn.Cycles[1].Records); err != nil {
-			return err
+			return 0, err
 		}
 		if err := engine.WriteDelta(&out); err != nil {
-			return err
+			return 0, err
 		}
 		deltaBytes := out.Len()
 		if err := engine.WriteReverseDelta(&out); err != nil {
-			return err
+			return 0, err
 		}
 		delta.Ns = append(delta.Ns, time.Since(start).Nanoseconds())
 		r.Counters["deltaBytes"] = int64(deltaBytes)
 		r.Counters["reverseDeltaBytes"] = int64(out.Len() - deltaBytes)
+		digest = digest*31 + uint64(populatedTotal(engine, schemas))
 	}
 	r.HeapBytes = max(1, usedHeap()-baseHeap)
 	runtime.KeepAlive(retained)
@@ -511,7 +514,7 @@ func benchProduce(a arguments, iterations int, r *benchResult) error {
 	if delta != nil {
 		r.Counters["inputRecords"] += int64(len(scn.Cycles[1].Records))
 	}
-	return nil
+	return digest, nil
 }
 
 // benchPopulateConcurrent populates one write state with the scenario's

@@ -707,6 +707,47 @@ fn restore_from_a_state_with_holes() {
     assert_eq!(add_ints(&restored, &t, &[4, 7, 8]), [4, 0, 1]);
 }
 
+/// A field that keeps its name and changes its type cannot be carried over
+/// by a restore. Java refuses it (`HollowObjectSchema.findCommonSchema`
+/// throws `IncompatibleSchemaException` from
+/// `HollowTypeWriteState.restoreFrom`), and so does Go.
+#[test]
+fn restore_refuses_a_field_of_another_type() {
+    let mut source =
+        state_with("String { string value; } Name { string value; } T { int v; String r; }");
+    let (s, t) = (
+        source.object_type("String").unwrap(),
+        source.object_type("T").unwrap(),
+    );
+    {
+        let mut w = source.writer();
+        let r = w.object(&s).set_str(0, "a").add().unwrap();
+        w.object(&t).set_int(0, 7).set_ref(1, r).add().unwrap();
+    }
+    let read = snapshot(&mut source);
+    for (model, want) in [
+        (
+            "String { string value; } Name { string value; } T { long v; String r; }",
+            "T.v is long in the write state and int in the read state",
+        ),
+        (
+            "String { string value; } Name { string value; } T { int v; Name r; }",
+            "T.r is Name in the write state and String in the read state",
+        ),
+    ] {
+        let mut state = state_with(model);
+        let err = state
+            .restore_from(&read)
+            .expect_err("a field of another type is refused");
+        assert!(matches!(err, Error::PriorState { .. }), "{err}");
+        assert!(err.to_string().contains(want), "{err}");
+    }
+    // A field the read state lacks, and one only it has, are compatible.
+    let mut grown =
+        state_with("String { string value; } Name { string value; } T { int v; long added; }");
+    grown.restore_from(&read).unwrap();
+}
+
 /// A shard count the write state already holds, pinned or chosen when the
 /// type was first written, must equal the read state's: a state that chose
 /// one shard for a type empty at its first write, restored from a state of
@@ -763,8 +804,10 @@ fn restore_refuses_a_chosen_shard_count_that_differs() {
 }
 
 /// Restoring under another data model copies fields by name; fields the
-/// read state lacks or holds with another type are null. Floats and doubles
-/// are copied as bits; a duplicate record is restored under its ordinal.
+/// read state lacks are null, and fields only it has are dropped. Floats
+/// and doubles are copied as bits; a duplicate record is restored under its
+/// ordinal. (A field of another type is refused:
+/// `restore_refuses_a_field_of_another_type`.)
 #[test]
 fn restore_into_another_data_model() {
     let mut old = state_with("T { int a; float f; double d; string s; long gone; }");
@@ -782,7 +825,7 @@ fn restore_into_another_data_model() {
         w.object(&t).set_int(0, 2).add().unwrap();
     }
     let read = snapshot(&mut old);
-    let mut new = state_with("T { int a; float f; double d; long s; int added; }");
+    let mut new = state_with("T { int a; float f; double d; int added; }");
     new.restore_from(&read).unwrap();
     let t2 = new.object_type("T").unwrap();
     {
@@ -804,10 +847,7 @@ fn restore_into_another_data_model() {
         o.read_double(0, 2).map(f64::to_bits),
         Some((-0.0f64).to_bits())
     );
-    assert!(
-        o.is_null(0, 3) && o.is_null(0, 4),
-        "fields of another type, or new, are null"
-    );
+    assert!(o.is_null(0, 3), "a field the read state lacks is null");
 }
 
 /// A state read with a filter that left out a type or a field cannot be

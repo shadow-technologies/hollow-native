@@ -85,18 +85,14 @@ func (d ExecDriver) RunTimeout(timeout time.Duration, args ...string) error {
 		defer cancel()
 	}
 	cmd := exec.CommandContext(ctx, d.Command[0], append(append([]string(nil), d.Command[1:]...), args...)...)
-	killProcessGroup(cmd)
 	// A grandchild that survives the kill and still holds the output pipe
 	// open must not keep Wait from returning.
 	cmd.WaitDelay = killWaitDelay
 	// The driver's output, standard output and error together.
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
-	err := cmd.Start()
+	untrack, err := startDriver(cmd)
 	if err == nil {
-		// In a process group of its own the driver does not receive the
-		// terminal's Ctrl-C: an interrupted run kills it instead.
-		untrack := trackProcessGroup(cmd.Process.Pid)
 		err = cmd.Wait()
 		untrack()
 	}

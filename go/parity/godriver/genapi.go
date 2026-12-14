@@ -374,7 +374,8 @@ func buildProgram(moduleDir string, schemas []schema.Schema, prog string) error 
 		goTool = filepath.Join(runtime.GOROOT(), "bin", "go")
 	}
 	tmp := prog + ".tmp"
-	cmd := exec.Command(goTool, "build", "-mod=mod", "-ldflags=-s -w", "-o", tmp, ".")
+	// The temporary module has no VCS history of its own.
+	cmd := exec.Command(goTool, "build", "-buildvcs=false", "-mod=mod", "-ldflags=-s -w", "-o", tmp, ".")
 	cmd.Dir = work
 	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
 	if out, err := cmd.CombinedOutput(); err != nil {

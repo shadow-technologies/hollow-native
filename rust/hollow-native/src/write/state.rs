@@ -808,7 +808,8 @@ impl WriteState {
     ///
     /// Only registered types are restored; types `state` has and this one
     /// does not are ignored. An object type whose registered schema differs
-    /// from `state`'s is restored field by field, by name. A shard count
+    /// from `state`'s is restored field by field, by name; a field `state`
+    /// holds with another type is refused, as in Java. A shard count
     /// the state already holds (pinned, or chosen when the type was first
     /// written) must equal `state`'s, resharding allowed or not, as in
     /// Java; a type without one takes `state`'s. `state` must hold the whole data set:
@@ -820,7 +821,8 @@ impl WriteState {
     ///
     /// [`Error::FilteredState`] for a filtered `state`;
     /// [`Error::PriorState`] when this state holds records or wrote a blob,
-    /// or when `state` holds a record at an ordinal above 2^29 - 1 in a
+    /// when a field of a registered object type has another type in
+    /// `state`, or when `state` holds a record at an ordinal above 2^29 - 1 in a
     /// registered type (a state produced with Java's partitioned ordinal
     /// map, which this one cannot continue); [`Error::ShardCount`] for a
     /// shard count held that differs from `state`'s. Nothing is restored
@@ -869,6 +871,34 @@ impl WriteState {
                         t.kind()
                     ),
                 });
+            }
+            // A field of the same name and another type cannot be carried
+            // over: Java refuses the restore (IncompatibleSchemaException).
+            if let (crate::read::TypeState::Object(o), Schema::Object(schema)) =
+                (t, &ts.info.schema)
+            {
+                for (i, f) in schema.fields().iter().enumerate() {
+                    // Most restores keep the fields in the same order.
+                    if o.schema().fields().get(i) == Some(f) {
+                        continue;
+                    }
+                    let Some(j) = o.field_index(f.name()) else {
+                        continue;
+                    };
+                    let held = o.schema().fields()[j].field_type();
+                    if held != f.field_type() {
+                        return Err(Error::PriorState {
+                            reason: format!(
+                                "{}.{} is {} in the write state and {} in the read state: \
+                                 give the changed field a new name",
+                                t.name(),
+                                f.name(),
+                                f.field_type(),
+                                held
+                            ),
+                        });
+                    }
+                }
             }
             let (shards, read) = (ts.shards(), t.shard_count());
             // A count already held, pinned or chosen when the type was
