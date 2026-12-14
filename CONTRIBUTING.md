@@ -229,7 +229,9 @@ crate carries copies of the repository's `LICENSE` and `NOTICE`.
   driver, its list of known gaps) does not run the other's jobs. The rules
   are a table of cases in `tools/ci/changed-areas-test.sh`: add a case when
   you add a directory. A change to a workflow file is checked with
-  `actionlint`, and one to a release script with ShellCheck.
+  `actionlint`, and one to a release script with ShellCheck. An action used by a workflow is
+  pinned to a commit, with its version in a comment (`uses: owner/action@<commit> # v1.2.3`),
+  not to a tag, which can be moved.
 - A maintainer reviews and merges. Releases are made by maintainers,
   following [RELEASING.md](RELEASING.md).
 
