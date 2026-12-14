@@ -44,6 +44,8 @@
 //! - [`hollow_native::consumer::RefreshListener`]
 //! - [`hollow_native::consumer::VersionInfo`]
 //! - [`hollow_native::consumer::choose_delta`]
+//! - [`hollow_native::diff`]
+//! - [`hollow_native::history`]
 //! - [`hollow_native::index`]
 //! - [`hollow_native::index::Error`]
 //! - [`hollow_native::index::Error::InvalidFieldPath`]
@@ -143,6 +145,7 @@
 //! - [`hollow_native::schema::Schema`]
 //! - [`hollow_native::schema::Schema::parse`]
 //! - [`hollow_native::schema::parse_all`]
+//! - [`hollow_native::stringifier`]
 //! - [`hollow_native::write`]
 //! - [`hollow_native::write::CompactionConfig`]
 //! - [`hollow_native::write::Error::Value`]
@@ -185,6 +188,8 @@ use hollow_native::consumer::MetricsCollector as _;
 use hollow_native::consumer::RefreshListener as _;
 use hollow_native::consumer::VersionInfo as _;
 use hollow_native::consumer::choose_delta as _;
+use hollow_native::diff as _;
+use hollow_native::history as _;
 use hollow_native::index as _;
 use hollow_native::index::Error as _;
 use hollow_native::index::HashIndex as _;
@@ -252,6 +257,7 @@ use hollow_native::read::TypeFilter as _;
 use hollow_native::schema as _;
 use hollow_native::schema::Schema as _;
 use hollow_native::schema::parse_all as _;
+use hollow_native::stringifier as _;
 use hollow_native::write as _;
 use hollow_native::write::CompactionConfig as _;
 use hollow_native::write::Error as _;

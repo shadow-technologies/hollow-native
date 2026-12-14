@@ -49,6 +49,14 @@ is in
 
 ### Fixed
 
+- `history.DiffObjects` and `diff.Objects` now match duplicate keys in
+  ordinal order and distinguish null key fields from NaN. Reordering
+  fields or adding null fields no longer changes a record's content,
+  including when another record refers to it.
+- `stringifier.ObjectJSON` now preserves the type and ordinal of a
+  filtered-out collection element, map key or map value, as it does for
+  direct references. Previously it silently omitted the element or side
+  of the map entry.
 - The performance comparison now checks the digest and phase counts in
   every process, including the optional baseline. The producer benchmark
   folds the number of distinct records in each cycle into its digest.

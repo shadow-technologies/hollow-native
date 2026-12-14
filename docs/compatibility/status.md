@@ -115,6 +115,7 @@ in the crate's tests rather than in the parity suite.
 
 | Area | Status | Notes |
 | --- | --- | --- |
+| Diff, history and stringification | <span class="hn-status" data-status="not-covered">not covered</span> | Rust tests cover these [inspection tools](../rust/tools.md). The suite does not compare their output with Java. |
 | The struct generator (`codegen`) as a process | <span class="hn-status" data-status="not-covered">not covered</span> | Its output is what `consume/generated-api` reads; the generator itself is tested in Rust only, on the repository's data models and random ones. |
 | Validators, listeners, metrics, compaction, the follower | <span class="hn-status" data-status="not-covered">not covered</span> | Tested in Rust only; the validators against Java's recorded output. |
 | Blob compression | <span class="hn-status" data-status="not-covered">not covered</span> | The crate ships the `Compressor` trait and no codec; tested in Rust only. |

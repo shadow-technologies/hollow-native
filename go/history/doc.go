@@ -10,10 +10,9 @@
 // [DiffObjects] returns a [TypeChange]. Records are matched by primary key,
 // so the two states may come from anywhere: two versions of one delta chain
 // (two version holds of a consumer, say), two different delta chains, or a
-// state written by Go and one written by Java. Ordinals are reported so
-// that the records can be read from their states, but are never compared:
-// a record that moved to another ordinal with the same contents is
-// unchanged.
+// state written by Go and one written by Java. A record that moves to
+// another ordinal with the same contents is unchanged. A key path ending
+// in ! explicitly uses the ordinal of the referenced record as its value.
 //
 // # Hollow concepts
 //
@@ -22,7 +21,8 @@
 //     changed, as the record with that key in another.
 //   - Field values are compared deeply: a reference field is equal when the
 //     records it references are equal, whatever their ordinals, and sets and
-//     maps are compared regardless of order.
+//     maps are compared regardless of order. An absent field and a null
+//     field compare equal.
 //
 // # Concurrency
 //

@@ -227,10 +227,10 @@ The derive generates the typed API from the Rust types, and
 | Java | Rust |
 | --- | --- |
 | `HollowChecksum` | [`ReadState::checksum`][hollow_native::read::ReadState::checksum], `checksum_with_common_schemas` |
-| `HollowRecordStringifier`, `HollowRecordJsonStringifier` | Not ported; [Printing records](tools.md#printing-records) |
+| `HollowRecordStringifier`, `HollowRecordJsonStringifier` | `stringifier::object`, `stringifier::object_json`. See [Printing records](tools.md#printing-records) |
 | `TransitiveSetTraverser` | Not ported |
-| `HollowDiff` | Not ported; [Comparing two states](tools.md#comparing-two-states) |
-| `HollowHistory` | Not ported; `changes_since` covers part of it |
+| `HollowDiff` | `diff::objects`. See [Comparing two states](tools.md#comparing-two-states) |
+| `HollowHistory` | Bounded state retention and per-type comparisons with `history::History`. See [Changes over time](tools.md#changes-over-time) |
 | Command-line tools (Go's `hollow-query`, `hollow-diff`, ...) | Not ported yet ([Command-line tools](tools.md#command-line-tools)) |
 
 </div>

@@ -449,9 +449,9 @@ const (
 // declares the module inline.
 var rustModules = map[string]string{
 	"": "lib.rs", "blob": "blob", "blob::header_tags": "blob/mod.rs", "codegen": "codegen",
-	"consumer": "consumer", "index": "index", "model": "model", "model::mode": "model/mod.rs",
+	"consumer": "consumer", "diff": "diff.rs", "history": "history", "index": "index", "model": "model", "model::mode": "model/mod.rs",
 	"producer": "producer", "producer::validation": "producer/validation", "read": "read",
-	"schema": "schema", "write": "write",
+	"schema": "schema", "stringifier": "stringifier", "write": "write",
 }
 
 // rustModuleSource returns the source text of a module of hollow-native.

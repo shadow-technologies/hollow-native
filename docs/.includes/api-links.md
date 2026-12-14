@@ -149,6 +149,8 @@
 [hollow_native::consumer::RefreshListener]: https://docs.rs/hollow-native/latest/hollow_native/consumer/trait.RefreshListener.html
 [hollow_native::consumer::VersionInfo]: https://docs.rs/hollow-native/latest/hollow_native/consumer/struct.VersionInfo.html
 [hollow_native::consumer::choose_delta]: https://docs.rs/hollow-native/latest/hollow_native/consumer/fn.choose_delta.html
+[hollow_native::diff]: https://docs.rs/hollow-native/latest/hollow_native/diff/index.html
+[hollow_native::history]: https://docs.rs/hollow-native/latest/hollow_native/history/index.html
 [hollow_native::index]: https://docs.rs/hollow-native/latest/hollow_native/index/index.html
 [hollow_native::index::Error]: https://docs.rs/hollow-native/latest/hollow_native/index/enum.Error.html
 [hollow_native::index::Error::InvalidFieldPath]: https://docs.rs/hollow-native/latest/hollow_native/index/enum.Error.html#variant.InvalidFieldPath
@@ -248,6 +250,7 @@
 [hollow_native::schema::Schema]: https://docs.rs/hollow-native/latest/hollow_native/schema/enum.Schema.html
 [hollow_native::schema::Schema::parse]: https://docs.rs/hollow-native/latest/hollow_native/schema/enum.Schema.html#method.parse
 [hollow_native::schema::parse_all]: https://docs.rs/hollow-native/latest/hollow_native/schema/fn.parse_all.html
+[hollow_native::stringifier]: https://docs.rs/hollow-native/latest/hollow_native/stringifier/index.html
 [hollow_native::write]: https://docs.rs/hollow-native/latest/hollow_native/write/index.html
 [hollow_native::write::CompactionConfig]: https://docs.rs/hollow-native/latest/hollow_native/write/struct.CompactionConfig.html
 [hollow_native::write::Error::Value]: https://docs.rs/hollow-native/latest/hollow_native/write/enum.Error.html#variant.Value

@@ -140,9 +140,8 @@ Input that does not parse fails the cycle with
 whose shape is only known at run time, build records with the
 [low-level write API](#the-low-level-write-api) from a schema instead.
 
-The opposite direction, a Hollow record as JSON (Java's
-`HollowRecordJsonStringifier`), has no Rust counterpart yet
-([Tools](tools.md)).
+To inspect a Hollow record as JSON, use `stringifier::object_json`
+([Printing records](tools.md#printing-records)).
 
 ## Memoizing records
 

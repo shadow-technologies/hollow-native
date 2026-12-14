@@ -24,9 +24,10 @@ of this section link to the concepts as they use them.
 The crate covers the core of Java Hollow: the producer and the incremental
 producer, the consumer, the read and write states, indexes, the object
 mapper and a typed read API (derived from Rust types, or generated from
-schema text), the validators Java ships, filters and checksums. It has no
-command-line tools yet, and no diff, history, stringifier or traversal
-tools; Java's web UIs and format adapters are out of scope.
+schema text), the validators Java ships, filters and checksums.
+[Inspection tools](tools.md) compare states, keep recent versions and
+print records. There are no command-line tools or dedicated traversal
+API yet. Java's web UIs and format adapters are out of scope.
 [Not ported](../compatibility/not-ported.md#rust) lists what is missing, and
 each page here says what to use instead where a Java feature has no Rust
 counterpart.
@@ -53,6 +54,9 @@ views), the object mapper and the typed read API come from
 | `HollowReadStateEngine`, `HollowBlobReader`, `HollowChecksum`, `TypeFilter` | [`read`][hollow_native::read] | Loads blobs and reads records generically; filters; checksums; changes between states. |
 | `HollowSchema`, `HollowSchemaParser` | [`schema`][hollow_native::schema] | Schemas and the schema language. |
 | `HollowPrimaryKeyIndex`, `HollowHashIndex` | [`index`][hollow_native::index] | Indexes over any read state. |
+| `HollowDiff` | [`diff`][hollow_native::diff] | Compare objects across independent states. |
+| `HollowHistory` | [`history`][hollow_native::history] | Keep a bounded number of states and compare a type across versions. |
+| `HollowRecordStringifier`, `HollowRecordJsonStringifier` | [`stringifier`][hollow_native::stringifier] | Print a record and its references. |
 | Blob headers, compression, the filesystem layout | [`blob`][hollow_native::blob] | What producers and consumers share about blobs. |
 
 </div>
