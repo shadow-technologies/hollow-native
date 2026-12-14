@@ -110,6 +110,20 @@ func TestParity(t *testing.T) {
 		}
 	})
 
+	// Incompatible changes cannot go through Prepare as ordinary cycles.
+	// Both producers first publish a valid version and then try each change.
+	collection := parity.CollectionEvolutionCase()
+	collectionCheck := parity.CollectionEvolutionCheck()
+	t.Run(collection.Scenario.Name, func(t *testing.T) {
+		env, err := suite.Prepare(collection)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Run(collectionCheck.Name, func(t *testing.T) {
+			runCheck(t, env, collectionCheck, gaps, report)
+		})
+	})
+
 	// The ratchet: an entry is only allowed while something it covers fails.
 	// It only applies to complete runs; a -run filter leaves entries unused.
 	if !t.Failed() && !filtered() {
@@ -118,7 +132,7 @@ func TestParity(t *testing.T) {
 		}
 	}
 	reportDir := filepath.Join(root, "parity", "build", "report")
-	if err := report.Write(reportDir, append(checks, mapperChecks...)); err != nil {
+	if err := report.Write(reportDir, append(append(checks, mapperChecks...), collectionCheck)); err != nil {
 		t.Errorf("write report: %v", err)
 	}
 	t.Logf("parity report: %s", filepath.Join(reportDir, impl.Name()+".md"))

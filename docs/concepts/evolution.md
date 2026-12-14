@@ -36,11 +36,19 @@ These changes are not compatible:
 * changing a type's primary key or hash key;
 * changing the element, key or value type of an existing collection type.
 
-Java's producer refuses to continue a delta chain across a change of a
-collection's element types (its integrity check fails). The Go and Rust producers do
-not refuse it, but the parity suite does not cover the case, so treat it as
-incompatible: let the producer start a new delta chain by not restoring,
-which costs consumers a [double snapshot](memory-and-sharding.md#double-snapshots).
+Java, Go and Rust refuse to restore an object field whose type changed
+under the same name. This includes changing the target of a reference.
+
+A change to an existing list, set or map can pass restore. On the first
+cycle that publishes a new version, the default integrity check compares
+the collection schemas in the previous state and the new snapshot. It
+rejects changes to the element, key or value type, and to a set or map's
+hash key, including the order of its fields. This applies even to empty
+collections. Disabling the check leaves consumers exposed to incompatible
+deltas.
+
+If all consumers can read the new model, start a new delta chain without
+restoring. Consumers then need a [double snapshot](memory-and-sharding.md#double-snapshots).
 
 ## Rolling out an incompatible change
 

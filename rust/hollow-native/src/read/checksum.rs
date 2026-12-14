@@ -44,8 +44,7 @@ impl Checksum {
 /// `other` (Java's `HollowChecksum.forStateEngineWithCommonSchemas`).
 ///
 /// The rule is Java's for what is covered, but what Java refuses to
-/// compare is left out instead (as Go's integrity check leaves out a type
-/// whose schema differs):
+/// compare is left out instead, as in Go's `ForEngineWithCommonSchemas`.
 ///
 /// - a type is covered when both states have it, with the same kind;
 /// - a list, set or map type only when its schema is the same in both

@@ -108,6 +108,7 @@ checks then fall into three groups.
 | `produce/shard-counts` | Each produced snapshot splits every type into as many shards as Java's does (shard size bounds a consumer's delta memory). |
 | `produce/delta-chain`, `produce/reverse-chain` | Produced deltas, applied by Java, land on each produced snapshot (Hollow's integrity invariant) and on the right data. |
 | `produce/incremental` | The incremental producer, fed each cycle as mutations, publishes what Java's incremental producer publishes. |
+| `produce/collection-schema` | After restore, each producer continues a chain across a compatible object change. It rejects changes to a shared collection's element, key or value type or hash key during the integrity check. Runs once under `collection-evolution`. |
 | `mixed/impl-continues-reference` | The implementation restores a Java-produced state and continues the chain; both sides can follow it. |
 | `mixed/reference-continues-impl` | Java restores an implementation-produced state and continues the chain; both sides can follow it. |
 | `produce/object-mapper` | One fixed data model, defined as annotated Java classes and as the implementation's native types, publishes through the two object mappers the same blobs, and Java reads from both stores the same schemas and records at every version (from snapshots and through deltas) and the same shard counts. It runs once per suite run, reported under the scenario `object-mapper`. |

@@ -478,6 +478,23 @@ impl ProducerInner {
         let Some((_, current)) = &self.current else {
             return Ok((pending, false));
         };
+        // The standalone checksum skips incompatible types. Java's producer
+        // rejects unequal collection schemas before applying either delta,
+        // even for an empty collection. Objects can gain or lose fields.
+        for old in current.types() {
+            let Some(new) = pending.type_state(old.name()) else {
+                continue;
+            };
+            if !matches!(
+                (old.schema(), new.schema()),
+                (Schema::Object(_), Schema::Object(_))
+            ) && old.schema() != new.schema()
+            {
+                return Err(Error::IncompatibleCollection {
+                    type_name: old.name().to_owned(),
+                });
+            }
+        }
         let (delta, reverse) = (staged(&art.delta)?, staged(&art.reverse_delta)?);
         // Read states are immutable: the two halves share nothing they
         // change, and run in parallel.

@@ -714,8 +714,8 @@ changed under the same name (`write::Error::PriorState`). This includes changing
 the target of a reference with `type_name`. Give the new field a new name.
 
 Adding `element_type_name`, `key_type_name` or `value_type_name` to an existing
-collection can change its element, key or value type. The producer may
-accept that change even though it is incompatible. Start a new delta
-chain without restoring the previous state.
+collection can change its element, key or value type. If the collection
+keeps its name, the default integrity check rejects that change or a
+change to its hash key on the next cycle that publishes a version.
 [Evolving a data model](../concepts/evolution.md) explains how to roll out
 an incompatible change.

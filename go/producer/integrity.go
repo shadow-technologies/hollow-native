@@ -55,7 +55,10 @@ func (p *Producer) checkIntegrity(ls listeners, version int64, art *artifacts, s
 	// (schemas[1] are pending's, schemas[0] current's), as Java's
 	// forStateEngineWithCommonSchemas(current, pending) and (pending,
 	// current); a delta leaves a state's schemas as they were.
-	common := commonTypes(current, pending)
+	common, err := commonTypes(current, pending)
+	if err != nil {
+		return nil, err
+	}
 	var currentSum, pendingSum int32
 	parallel(
 		func() { currentSum = typesChecksum(current, common, 1) },
@@ -187,9 +190,9 @@ type commonType struct {
 // commonTypes returns the types two states have in common, sorted by name:
 // those HollowChecksum.forStateEngineWithCommonSchemas covers, each
 // compared over what its two schemas have in common (see
-// checksum.ForTypeWithSchema). A type of another kind in each, or a list,
-// set or map type whose schemas differ, is left out, where Java throws.
-func commonTypes(a, b *read.Engine) []commonType {
+// checksum.ForTypeWithSchema). Java fails the check if a shared type
+// changed kind or a collection's schema changed, even for empty types.
+func commonTypes(a, b *read.Engine) ([]commonType, error) {
 	var common []commonType
 	for _, t := range a.Types {
 		o, ok := b.Type(t.Schema.Name)
@@ -198,12 +201,12 @@ func commonTypes(a, b *read.Engine) []commonType {
 		}
 		// Coverage depends on the schemas alone: ask with no records.
 		if _, ok := checksum.ForTypeWithSchema(read.TypeState{Schema: t.Schema}, o.Schema); !ok {
-			continue
+			return nil, fmt.Errorf("%w: incompatible schemas for %s across the delta chain", ErrIntegrityCheck, t.Schema.Name)
 		}
 		common = append(common, commonType{name: t.Schema.Name, schemas: [2]schema.Schema{t.Schema, o.Schema}})
 	}
 	slices.SortFunc(common, func(x, y commonType) int { return strings.Compare(x.name, y.name) })
-	return common
+	return common, nil
 }
 
 // typesChecksum is the checksum of the given types of a state (in the
@@ -231,10 +234,4 @@ func typesChecksum(state *read.Engine, common []commonType, other int) int32 {
 		c.ApplyInt(s)
 	}
 	return c.Value()
-}
-
-// commonChecksum is the checksum of the types a state has in common with
-// another.
-func commonChecksum(state, other *read.Engine) int32 {
-	return typesChecksum(state, commonTypes(state, other), 1)
 }

@@ -133,9 +133,13 @@ is in
   compares an object type whose schema changed over the fields both
   schemas have, as Java's does. Before, it left such a type out of the
   check altogether, so a delta that got its unchanged fields wrong would
-  have passed. A list, set or map type whose schema changed is still left
-  out (Java's check throws for it). A correct cycle passes as before;
-  nothing to change in code.
+  have passed.
+- After restore, the default producer integrity check now rejects a changed
+  list or set element type, map key or value type, or set or map hash key
+  (including its field order), even on empty collections. The first cycle
+  that publishes a change fails with an error wrapping
+  `producer.ErrIntegrityCheck`, as Java's integrity check also fails.
+  Use a new type name for the changed collection.
 
 ## [0.1.0] - 2026-12-10
 

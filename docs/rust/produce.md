@@ -254,6 +254,12 @@ lacks. `restore` always reads without a filter, and `ReadState::is_filtered`
 tells whether a state was filtered. A restore that fails leaves
 the producer unchanged.
 
+A restore can succeed after a list, set or map changes its schema under
+the same name. The default integrity check then fails the first cycle
+that publishes a new version with `producer::Error::IncompatibleCollection`.
+See [Incompatible changes](../concepts/evolution.md#incompatible-changes)
+for how to migrate.
+
 !!! differs "Differs from Java"
     Java's `restore` falls back to the nearest version below the requested
     one when the store does not reach it; `Producer::restore` fails with

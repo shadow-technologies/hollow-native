@@ -40,6 +40,10 @@ code; the optional feature `derive` adds the macro crate, which depends on
   pinned per type, or resharded between cycles. The incremental producer
   (`HollowProducer.Incremental`) is fed changes keyed by primary key, and
   compaction cycles fill the ordinal holes removed records leave.
+- **Collection evolution**. After restore, the default integrity check
+  rejects a changed element, key or value type or hash key (including
+  field order) with `producer::Error::IncompatibleCollection` on the first
+  publishing cycle, even for empty collections.
 - **Validators** (`producer::validation`): the validator trait and the six
   validators Java ships (duplicate data detection, null primary key fields,
   minimum record count, record count variance, record count percent

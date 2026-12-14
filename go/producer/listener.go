@@ -172,8 +172,8 @@ func sameListener(a, b any) bool {
 }
 
 // ErrIntegrityCheck is wrapped by the error of a cycle whose integrity check
-// failed: its delta or reverse delta does not lead to the state its
-// snapshot holds (Java's ChecksumValidationException).
+// failed. For example, a shared collection's schema changed, or a delta
+// led to a different state than its snapshot (Java's ChecksumValidationException).
 var ErrIntegrityCheck = errors.New("integrity check failed")
 
 // IsIntegrityCheckFailure reports whether err is a failed integrity check.

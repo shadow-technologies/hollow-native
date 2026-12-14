@@ -48,6 +48,7 @@ lists none, and the suite fails on any difference that is not listed there.
 | Deltas and reverse deltas that satisfy Hollow's delta/snapshot integrity under Java | <span class="hn-status" data-status="parity">parity</span> | `produce/delta-chain`, `produce/reverse-chain` |
 | Which blobs each cycle publishes (nothing for an unchanged cycle) | <span class="hn-status" data-status="parity">parity</span> | `produce/published-blobs` |
 | Shard counts: pinned, producer-chosen, and resharded between cycles | <span class="hn-status" data-status="parity">parity</span> | `produce/shard-counts` |
+| Restoring and publishing after a compatible change or an incompatible collection change | <span class="hn-status" data-status="parity">parity</span> | `produce/collection-schema` |
 | Incremental producer (mutations by primary key), including after a data model change | <span class="hn-status" data-status="parity">parity</span> | `produce/incremental` |
 | Object mapper: Go structs and the equivalent annotated Java classes publish the same schemas, data and blobs | <span class="hn-status" data-status="parity">parity</span> | `produce/object-mapper` |
 | Restore and continue: Go continues a Java chain, Java continues a Go chain, including across a data model change | <span class="hn-status" data-status="parity">parity</span> | `mixed/impl-continues-reference`, `mixed/reference-continues-impl` |
@@ -103,6 +104,7 @@ released.
 | Deltas and reverse deltas that satisfy Hollow's delta/snapshot integrity under Java | <span class="hn-status" data-status="parity">parity</span> | `produce/delta-chain`, `produce/reverse-chain` |
 | Which blobs each cycle publishes (nothing for an unchanged cycle) | <span class="hn-status" data-status="parity">parity</span> | `produce/published-blobs` |
 | Shard counts: pinned, producer-chosen, and resharded between cycles | <span class="hn-status" data-status="parity">parity</span> | `produce/shard-counts` |
+| Restoring and publishing after a compatible change or an incompatible collection change | <span class="hn-status" data-status="parity">parity</span> | `produce/collection-schema` |
 | Incremental producer (mutations by primary key), including after a data model change | <span class="hn-status" data-status="parity">parity</span> | `produce/incremental` |
 | Object mapper: Rust types with `#[derive(Hollow)]` and the equivalent annotated Java classes publish the same schemas, data and blobs | <span class="hn-status" data-status="parity">parity</span> | `produce/object-mapper` |
 | Restore and continue: Rust continues a Java chain, Java continues a Rust chain, including across a data model change | <span class="hn-status" data-status="parity">parity</span> | `mixed/impl-continues-reference`, `mixed/reference-continues-impl` |
