@@ -25,9 +25,9 @@ published with it.
 
 Security fixes go into the latest minor release of each implementation (for
 Go, the latest `go/v0.Y.Z` while the major version is 0). Older minor
-versions are not patched; upgrade to the latest. The Go module supports the
-two most recent Go releases ([RELEASING.md](RELEASING.md)); a vulnerability in
-Go itself is fixed by upgrading Go.
+versions are not patched; upgrade to the latest. [RELEASING.md](RELEASING.md) describes the supported Go and Rust
+toolchains. For a vulnerability in the toolchain itself, upgrade to a
+patched release of Go or Rust.
 
 ## Scope
 

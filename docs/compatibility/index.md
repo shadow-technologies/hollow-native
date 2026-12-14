@@ -2,7 +2,7 @@
 
 Every implementation in this repository reads and writes the same blobs as
 Java Hollow. That is not a claim made by reading code; it is what a test
-suite, the *parity suite*, measures on every change. This page explains what
+suite, the *parity suite*, measures when the relevant code changes. This page explains what
 the suite runs, what it compares, how a difference is handled, and what it
 does not cover. After it you know what "parity" means on the other pages of
 this section, and how much weight to give it.
@@ -12,8 +12,8 @@ this section, and how much weight to give it.
 
 | Implementation | Functional parity | Performance against Java | Details |
 | --- | --- | --- | --- |
-| Go | <span class="hn-status" data-status="parity">parity</span> no open difference | at or below Java on every measured metric | [Status by area](status.md), [Measured performance](performance.md) |
-| Rust | <span class="hn-status" data-status="parity">parity</span> no open difference (not yet released) | at or below Java on every metric of the provisional recorded run | [Status by area](status.md#rust), [Measured performance](performance.md#rust) |
+| Go | <span class="hn-status" data-status="parity">parity</span> no open difference | [Go results](performance.md#go) | [Status by area](status.md#go) |
+| Rust | <span class="hn-status" data-status="parity">parity</span> no open difference (not yet released) | [Rust results](performance.md#rust) | [Status by area](status.md#rust) |
 
 ## The reference
 
@@ -53,7 +53,7 @@ For every scenario and every version of every chain, the suite checks that:
   and reverse deltas, and sees the same records;
 * Java loads everything the implementation produces and sees what the
   implementation sees;
-* both publish the same blobs for the same cycles, with the same shard counts;
+* both publish the same kinds of blobs for the same versions, with the same shard counts;
 * each can restore a state the other produced and continue its delta chain;
 * indexes, hash key lookups, checksums, filters, consumer refresh plans and
   the generated API give the same answers;
@@ -117,7 +117,7 @@ go test ./parity -run TestParity -parity.impl "rust=$PWD/../rust/target/release/
 ```
 
 Without a JDK or the submodule, the suite skips. Continuous integration runs
-it on every change with `HOLLOW_PARITY_REQUIRE_JAVA=1`, which turns a skip
+it for affected implementations with `HOLLOW_PARITY_REQUIRE_JAVA=1`, which turns a skip
 into a failure. The live matrix is written to `parity/build/report/go.md`
 (`rust.md` for Rust).
 Netflix's public fake data set, a chain Java published with snapshots of

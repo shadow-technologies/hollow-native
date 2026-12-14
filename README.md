@@ -1,39 +1,25 @@
 # hollow-native
 
-Native implementations of [Hollow](https://hollow.how), Netflix's format for
-disseminating in-memory data sets from a single producer to many consumers:
-Go, released, and Rust, complete and not yet released. Both read and write
-the same blobs as Java Hollow, so that producers and consumers written in
-either language can be mixed with Java ones; the parity suite establishes
-that each one does.
+[Hollow](https://hollow.how) distributes an in-memory data set from one
+producer to many consumers. These native Go and Rust libraries read and
+write Java Hollow snapshots, deltas and reverse deltas. A Java producer can
+serve Go and Rust consumers, and a Go or Rust producer can serve Java ones.
 
-Current status:
+- [Go](go/README.md) is released as a module. It requires Go 1.23 or later.
+- [Rust](rust/hollow-native/README.md) requires Rust 1.85 or later. The
+  library and its optional derive macro are available from this repository
+  ahead of their first crates.io release.
 
-- The Go implementation under [`go/`](go/README.md) matches Java Hollow on
-  every check of the parity suite (consuming Java's data, producing data Java
-  consumes, and handing a delta chain back and forth), and is at or below
-  Java on every memory, CPU, disk and latency metric the suite measures. See
-  [Status by area](docs/compatibility/status.md),
-  [Deliberate differences](docs/compatibility/differences.md) and
-  [Not ported](docs/compatibility/not-ported.md).
-- The Rust implementation under [`rust/`](rust/hollow-native/README.md) is
-  complete and not yet released: the crates `hollow-native` and
-  `hollow-native-derive`, which will be published on crates.io from tags
-  `rust/vX.Y.Z`. It runs through the same parity suite as Go, with its own
-  driver, and matches Java Hollow on every check: its known-gaps file,
-  [`parity/known-gaps/rust.txt`](parity/known-gaps/rust.txt), lists none.
-  [`rust/CHANGELOG.md`](rust/CHANGELOG.md) describes what its first release
-  contains.
-- The upstream Java implementation is included as the reference under
-  `third_party/hollow-java`.
+This is new, version 0 software. It was written with AI assistance, has not
+yet had a human code review and has not run in production. Before relying
+on it, run a consumer alongside Java Hollow and compare checksums at the
+same versions of your data.
 
-How far to trust it: this is new code at version 0. It has not yet run in a
-production service. It was written with AI assistance (Anthropic's Claude),
-and no person has reviewed it line by line. What stands behind it is the
-parity suite, which compares each implementation with Java Hollow on every
-change, and code reviews by separate AI agents whose findings were fixed
-with tests. Try it against your own data before you depend on it: a consumer
-running next to a Java one, compared by checksum, is a cheap way to do that.
+Both implementations pass the [parity suite](parity/README.md) against
+Java Hollow 7.17.0. See [coverage by area](docs/compatibility/status.md),
+[deliberate differences](docs/compatibility/differences.md),
+[features outside the port](docs/compatibility/not-ported.md) and
+[performance measurements](docs/compatibility/performance.md).
 
 The Go module is `github.com/shadow-technologies/hollow-native/go`, released
 with tags `go/vX.Y.Z`; it is at version 0, where the API may still change in
@@ -47,10 +33,6 @@ go get github.com/shadow-technologies/hollow-native/go@latest
 [`go/CHANGELOG.md`](go/CHANGELOG.md) what each release contains.
 [RELEASING.md](RELEASING.md) describes versioning, the supported Go and Rust
 versions and how releases are made.
-
-Compatibility is defined by the parity suite in [`parity/`](parity/README.md),
-which runs an implementation and Java Hollow over the same scenarios and
-compares what each produces and reads.
 
 The documentation is a [Zensical](https://zensical.org) site in [`docs/`](docs/index.md), shared by all
 implementations: language-neutral [concepts](docs/concepts/index.md) and

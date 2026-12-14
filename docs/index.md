@@ -31,8 +31,7 @@ so producers and consumers written in different languages share one data set.
   later, no dependencies outside the standard library.
 * <span class="hn-status" data-status="parity">parity</span> with Java Hollow
   7.17.0: the parity suite finds no difference.
-* At or below Java on every memory, CPU, disk and latency metric the suite
-  measures.
+* [Go benchmarks](compatibility/performance.md#go) compare memory, CPU, disk and latency with Java.
 
 [Go documentation](go/index.md)
 
@@ -46,7 +45,7 @@ so producers and consumers written in different languages share one data set.
   dependencies, no `unsafe` code, `#[derive(Hollow)]` for typed data.
 * <span class="hn-status" data-status="parity">parity</span> with Java Hollow
   7.17.0: the parity suite finds no difference.
-* At or below Java on every metric of the provisional recorded run.
+* [Rust benchmarks](compatibility/performance.md#rust) compare the same workloads with Java and Go.
 
 [Rust documentation](rust/index.md)
 
@@ -54,30 +53,26 @@ so producers and consumers written in different languages share one data set.
 
 </div>
 
-!!! note "How far to trust it"
+!!! note "Project status"
 
-    This is new code at version 0. It has not yet run in a production
-    service. It was written with AI assistance (Anthropic's Claude), and no
-    person has reviewed it line by line. What stands behind it is the parity
-    suite described below, which compares each implementation with Java
-    Hollow on every change, and code reviews by separate AI agents whose
-    findings were fixed with tests. Try it against your own data before you
-    depend on it: a consumer running next to a Java one, compared by
-    checksum, is a cheap way to do that.
+    This is new, version 0 software. It was written with AI assistance,
+    has not yet had a human code review and has not run in production.
+    Before relying on it, run a consumer alongside Java Hollow and compare
+    checksums at the same versions of your data.
 
-## How compatibility is proven
+## How we check compatibility
 
 <div class="hn-steps" markdown>
 
 1. **Same scenarios.** A test suite runs each implementation and Java Hollow
    over the same scenarios: every field type, collections, sharding, data
    model changes, incremental cycles and random data models.
-2. **Everything compared.** It checks that each side reads what the other
-   writes, record for record at every version; that both publish the same
-   blobs; that each continues a delta chain the other started; and that
+2. **Cross-language checks.** It checks that each side reads what the other
+   writes, record for record at every version; that both publish the same kinds of
+   blobs for each version; that each continues a delta chain the other started; and that
    indexes, checksums, filters and refresh plans agree.
 3. **Differences are a ratchet.** Any difference fails the suite unless it is
-   listed with its root cause. For Go, the list is empty.
+   listed with its root cause. The Go and Rust lists are both empty.
 4. **Performance measured the same way.** Each workload runs in fresh
    processes of both implementations on identical inputs.
 
@@ -92,8 +87,8 @@ so producers and consumers written in different languages share one data set.
 | If you | Start with |
 | --- | --- |
 | are new to Hollow | [What Hollow is](concepts/index.md), then the other concept pages in order |
-| want to see it run | [Install and first run](go/get-started.md) (Go) |
-| know Java Hollow | [Migrate from Java](go/from-java.md) and [Deliberate differences](compatibility/differences.md) |
+| want to see it run | Install and first run in [Go](go/get-started.md) or [Rust](rust/get-started.md) |
+| know Java Hollow | Migrate from Java to [Go](go/from-java.md) or [Rust](rust/from-java.md) and [Deliberate differences](compatibility/differences.md) |
 | are deciding whether to rely on it | [Status by area](compatibility/status.md), [Not ported](compatibility/not-ported.md) |
-| run it in production | [Run in production](go/production.md) and [Blob store and announcements](concepts/blob-store.md) |
+| run it in production | Run [Go](go/production.md) or [Rust](rust/production.md) in production and [Blob store and announcements](concepts/blob-store.md) |
 | are documenting a new implementation | [Documentation blueprint](project/blueprint.md) |

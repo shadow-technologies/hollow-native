@@ -13,6 +13,7 @@ body:
       label: Implementation
       options:
         - Go
+        - Rust
         - Documentation
         - Parity suite or tooling
     validations:
@@ -21,7 +22,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: The release (for example go/v0.1.0) or commit, and the Go version (`go version`).
+      description: The release (for example go/v0.1.0) or commit, and the toolchain (`go version` or `rustc --version`).
     validations:
       required: true
   - type: textarea
@@ -37,7 +38,6 @@ body:
       label: How to reproduce
       description: |
         The smallest program, schema or blob that shows the problem. If the problem involves data produced or consumed by Java Hollow, say which Java Hollow version.
-      render: go
     validations:
       required: true
   - type: dropdown

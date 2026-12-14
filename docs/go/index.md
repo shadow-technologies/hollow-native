@@ -18,7 +18,7 @@ of this section link to the concepts as they use them.
 | Requires | Go 1.23 or later; no other dependencies |
 | Maturity | <span class="hn-status" data-status="alpha">alpha</span> Version 0: the API may change in a minor release, never in a patch release. |
 | Compatibility with Java Hollow 7.17.0 | <span class="hn-status" data-status="parity">parity</span> The parity suite finds no difference; see [Status by area](../compatibility/status.md). |
-| Performance against Java | At or below Java on every metric the suite measures; see [Measured performance](../compatibility/performance.md). |
+| Performance against Java | [Measured performance](../compatibility/performance.md). |
 
 The module covers the core of Java Hollow: the producer and the incremental
 producer, the consumer, the read and write state engines, indexes, the
