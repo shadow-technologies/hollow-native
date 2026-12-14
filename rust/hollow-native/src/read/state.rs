@@ -334,9 +334,9 @@ impl ReadState {
     /// type, key and value types, hash key), an object type over the fields
     /// both have with the same type (a reference, to the same type). Java
     /// throws for the rest: a type of another kind in each state, a list,
-    /// set or map whose schema differs, a field of another type in each;
-    /// here such a type, or field, is left out of the checksum, as Go's
-    /// integrity check leaves out a type whose schema differs.
+    /// set or map whose schema differs, a field of another type in each.
+    /// This method omits those types or fields. The producer's integrity
+    /// check separately rejects changes to a shared collection's schema.
     pub fn checksum_with_common_schemas(&self, other: &ReadState) -> i32 {
         super::checksum::checksum(self, other)
     }

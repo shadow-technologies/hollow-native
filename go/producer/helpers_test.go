@@ -207,6 +207,15 @@ func render(e *read.Engine, typeName string, o int32) string {
 	}
 }
 
+func commonChecksum(t *testing.T, state, other *read.Engine) int32 {
+	t.Helper()
+	common, err := commonTypes(state, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return typesChecksum(state, common, 1)
+}
+
 // requireChain checks Hollow's integrity invariant over a published chain:
 // the snapshot of the first version, with each delta applied, has the
 // checksum and the records of each version's snapshot; and the reverse
@@ -220,7 +229,7 @@ func requireChain(t *testing.T, pub *InMemoryPublisher, versions ...int64) {
 		applyDelta(t, state, data, ok, fmt.Sprintf("delta %d-%d", from, to))
 		if want, ok := pub.Snapshot(to); ok {
 			snap := readSnapshot(t, want)
-			if got, want := commonChecksum(state, snap), commonChecksum(snap, state); got != want {
+			if got, want := commonChecksum(t, state, snap), commonChecksum(t, snap, state); got != want {
 				t.Fatalf("version %d: delta-applied checksum %d, snapshot checksum %d", to, got, want)
 			}
 			// A delta cannot add a type to a state (as in Java), so compare
@@ -236,8 +245,8 @@ func requireChain(t *testing.T, pub *InMemoryPublisher, versions ...int64) {
 		data, ok := pub.ReverseDelta(from, to)
 		applyDelta(t, state, data, ok, fmt.Sprintf("reverse delta %d-%d", from, to))
 		if want, ok := pub.Snapshot(to); ok {
-			if snap := readSnapshot(t, want); commonChecksum(state, snap) != commonChecksum(snap, state) {
-				got, want := commonChecksum(state, snap), commonChecksum(snap, state)
+			snap := readSnapshot(t, want)
+			if got, want := commonChecksum(t, state, snap), commonChecksum(t, snap, state); got != want {
 				t.Fatalf("version %d: reverse-delta checksum %d, snapshot checksum %d", to, got, want)
 			}
 		}
