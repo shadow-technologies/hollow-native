@@ -49,6 +49,9 @@ is in
 
 ### Fixed
 
+- On Unix, interrupting a parity run now stops the driver group and
+  terminates the caller even when the driver exits immediately. Previously
+  the caller could return success before the interrupt was delivered.
 - Restoring a write engine or a producer from a state in which a field has
   the same name as in the data model and another type (an `int` that became
   a `long`, a reference to another type) is refused, with an error wrapping

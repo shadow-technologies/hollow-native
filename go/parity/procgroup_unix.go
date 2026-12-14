@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // killProcessGroup starts cmd in a process group of its own and makes its
@@ -41,21 +42,26 @@ var running struct {
 	watch  sync.Once
 }
 
-// trackProcessGroup records the process group led by pid as running, and
-// returns the function that forgets it once the process has ended.
-func trackProcessGroup(pid int) (untrack func()) {
+// startDriver holds the lock from before Start until the driver is
+// registered. An interrupt cannot miss a child that has just started.
+func startDriver(cmd *exec.Cmd) (untrack func(), err error) {
+	killProcessGroup(cmd)
 	running.watch.Do(killGroupsOnInterrupt)
 	running.Lock()
+	defer running.Unlock()
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	pid := cmd.Process.Pid
 	if running.groups == nil {
 		running.groups = map[int]struct{}{}
 	}
 	running.groups[pid] = struct{}{}
-	running.Unlock()
 	return func() {
 		running.Lock()
 		delete(running.groups, pid)
 		running.Unlock()
-	}
+	}, nil
 }
 
 // killGroupsOnInterrupt makes an interrupt or a termination of this
@@ -65,15 +71,20 @@ func killGroupsOnInterrupt() {
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	go func() {
-		sig := <-signals
+		sig := (<-signals).(syscall.Signal)
+		// Hold the lock through termination. Otherwise Wait can return as
+		// soon as the driver dies, and the caller can exit successfully
+		// before this goroutine re-delivers the interrupt.
 		running.Lock()
 		for pid := range running.groups {
 			_ = syscall.Kill(-pid, syscall.SIGKILL)
 		}
-		running.Unlock()
 		signal.Reset(sig)
-		if s, ok := sig.(syscall.Signal); ok {
-			_ = syscall.Kill(os.Getpid(), s)
+		if syscall.Kill(os.Getpid(), sig) == nil {
+			// Delivery is asynchronous. If the inherited disposition
+			// ignores the signal, still exit with a failing status.
+			time.Sleep(time.Second)
 		}
+		os.Exit(128 + int(sig))
 	}()
 }
