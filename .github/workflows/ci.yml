@@ -214,10 +214,8 @@ jobs:
 
   public-fakedata:
     runs-on: ubuntu-latest
-    needs:
-      - changes
-      - go
-    if: needs.changes.outputs.code == 'true'
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.rust == 'true'
     env:
       GOTOOLCHAIN: local
     steps:
@@ -234,14 +232,28 @@ jobs:
           java-version: "17"
       - run: tools/java-fixtures/download-fakedata.sh "$RUNNER_TEMP/hollow-fakedata"
       # A chain Netflix's producer published (170 MB snapshots, ~100 deltas):
-      # Go alone, then Go against Java by digest.
-      - run: go test ./read -run TestApplyPublicS3FakeDataChainRoundTrip -count=1
+      # Replay in each affected implementation against the same JVM.
+      - if: needs.changes.outputs.rust == 'true'
+        run: rustup toolchain install stable --profile minimal && cargo +stable build --release --locked -p hollow-parity
+        working-directory: rust
+      - if: needs.changes.outputs.code == 'true'
+        run: go test ./read -run TestApplyPublicS3FakeDataChainRoundTrip -count=1
         working-directory: go
         env:
           HOLLOW_FAKEDATA_DIR: ${{ runner.temp }}/hollow-fakedata
-      - run: go test ./parity -run TestPublicFakeData -count=1 -v -timeout 30m
+      - name: Compare snapshot and delta digests with Java
+        run: |
+          args=()
+          if [[ "$RUST_CHANGED" == true ]]; then
+            flag=-parity.impl
+            if [[ "$GO_CHANGED" == true ]]; then flag=-parity.fakedata.also; fi
+            args=("$flag" "rust=$GITHUB_WORKSPACE/rust/target/release/hollow-parity")
+          fi
+          go test ./parity -run TestPublicFakeData -count=1 -v -timeout 30m "${args[@]}"
         working-directory: go
         env:
+          GO_CHANGED: ${{ needs.changes.outputs.code }}
+          RUST_CHANGED: ${{ needs.changes.outputs.rust }}
           HOLLOW_FAKEDATA_DIR: ${{ runner.temp }}/hollow-fakedata
           HOLLOW_PARITY_REQUIRE_JAVA: "1"
 
@@ -359,6 +371,16 @@ jobs:
         working-directory: go
         env:
           HOLLOW_PARITY_REQUIRE_JAVA: "1"
+      # Exercise all three real consumers. Only validity and matching data
+      # are enforced on shared runners. Timings are diagnostic.
+      - name: Check sustained consumer refreshes
+        working-directory: go
+        run: |
+          go test ./parity -run '^TestRefresh' -count=1 -v -parity.refresh \
+            -parity.refresh.steps=12 -parity.refresh.warmup=2 \
+            -parity.perf.runs=1 -parity.perf.records=500 -parity.perf.java=-Xmx512m \
+            -parity.impl "rust=$GITHUB_WORKSPACE/rust/target/release/hollow-parity" \
+            -parity.impl.toolchain "$(rustc --version)" -parity.perf.baseline=go
       # The driver's own tests against Java (a chain with compaction cycles,
       # and one populated from four threads, consumed by Java). They need the
       # JDK and the submodule, which the rust job does not have: there they

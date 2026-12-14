@@ -4,15 +4,19 @@ package parity_test
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shadow-technologies/hollow-native/go/parity"
 )
+
+var flagFakeAlso = flag.String("parity.fakedata.also", "", "second implementation to replay alongside Java and -parity.impl (go or name=command ...)")
 
 // TestPublicFakeData checks the implementation against Java on the public
 // Hollow fake-data corpus (tools/java-fixtures/download-fakedata.sh): a chain
@@ -27,7 +31,8 @@ import (
 //
 // It runs when HOLLOW_FAKEDATA_DIR names a directory holding the corpus. The
 // implementation is -parity.impl: the Go driver by default, or an external
-// driver binary ("name=command ...").
+// driver binary ("name=command ..."). Add -parity.fakedata.also to check
+// two implementations against the very same Java runs.
 func TestPublicFakeData(t *testing.T) {
 	dir := os.Getenv("HOLLOW_FAKEDATA_DIR")
 	if dir == "" {
@@ -42,12 +47,16 @@ func TestPublicFakeData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	drivers := []struct {
-		name    string
-		command []string
-	}{
-		{"java", []string{"java", "-Xmx3g", "-jar", jar}},
-		{impl.name, impl.command},
+	if impl.name == "java" {
+		t.Fatal("java is reserved for the reference driver")
+	}
+	drivers := []processImpl{{name: "java", command: []string{"java", "-Xmx3g", "-jar", jar}}, impl}
+	if *flagFakeAlso != "" {
+		extra := processDriver(t, root, "-parity.fakedata.also", *flagFakeAlso, "")
+		if extra.name == impl.name || extra.name == "java" {
+			t.Fatal("all drivers including Java must have distinct names")
+		}
+		drivers = append(drivers, extra)
 	}
 	store, err := parity.ListStore(dir)
 	if err != nil {
@@ -57,17 +66,34 @@ func TestPublicFakeData(t *testing.T) {
 		t.Fatalf("no snapshots in %s", dir)
 	}
 	chain := store.Chain()
+	if len(chain) < 2 || len(chain) != len(store.Deltas)+1 {
+		t.Fatalf("expected a single chain from the first snapshot, reached %d of %d deltas", len(chain)-1, len(store.Deltas))
+	}
+	var deltas []string
+	for i := 1; i < len(chain); i++ {
+		if chain[i] <= chain[i-1] {
+			t.Fatalf("non-increasing delta %d to %d", chain[i-1], chain[i])
+		}
+		deltas = append(deltas, fmt.Sprintf("%d-%d", chain[i-1], chain[i]))
+	}
 	t.Logf("%d snapshots, a chain of %d versions", len(store.Snapshots), len(chain))
 
 	// digest runs one bench workload in a fresh process and returns the
 	// digest it reports.
 	work := t.TempDir()
-	digest := func(command []string, tag string, args ...string) string {
+	digest := func(d processImpl, tag string, args ...string) string {
 		t.Helper()
 		out := filepath.Join(work, tag+".json")
-		full := append(append(append([]string(nil), command[1:]...), "bench", "--iterations", "1", "--blobs", dir, "--out", out), args...)
-		if output, err := exec.Command(command[0], full...).CombinedOutput(); err != nil {
-			t.Fatalf("%s: %v\n%s", tag, err, output)
+		driver := parity.ExecDriver{ImplName: d.name, Command: d.command}
+		if deadline, ok := t.Deadline(); ok {
+			driver.Timeout = time.Until(deadline) - time.Second
+			if driver.Timeout <= 0 {
+				t.Fatal("no time left for public chain replay, increase -timeout")
+			}
+		}
+		full := append([]string{"bench", "--iterations", "1", "--blobs", dir, "--out", out}, args...)
+		if err := driver.Run(full...); err != nil {
+			t.Fatalf("%s: %v", tag, err)
 		}
 		data, err := os.ReadFile(out)
 		if err != nil {
@@ -79,50 +105,47 @@ func TestPublicFakeData(t *testing.T) {
 		if err := json.Unmarshal(data, &result); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := strconv.ParseUint(result.Digest, 10, 64); err != nil {
+			t.Fatalf("%s: invalid digest: %v", tag, err)
+		}
+		t.Logf("%s: %s", tag, result.Digest)
 		return result.Digest
 	}
 
-	first := store.Snapshots[0]
-	for _, version := range store.Snapshots {
-		// The deltas that lead from the first snapshot to this version.
-		var deltas []string
-		reached := false
-		for i := 1; i < len(chain) && !reached; i++ {
-			deltas = append(deltas, fmt.Sprintf("%d-%d", chain[i-1], chain[i]))
-			reached = chain[i] == version
+	// At every checkpoint compare all implementations with a fresh Java
+	// load, including the result of replaying the deltas from the beginning.
+	checkpoints := make(map[int64]bool)
+	for _, v := range store.Snapshots {
+		checkpoints[v] = true
+	}
+	for i, v := range chain {
+		if !checkpoints[v] && i != len(deltas) {
+			continue
 		}
-		var loaded []string
+		var want string
 		for _, d := range drivers {
-			tag := fmt.Sprintf("%s-load-%d", d.name, version)
-			loaded = append(loaded, digest(d.command, tag, "--workload", "read-all", "--snapshot", fmt.Sprint(version)))
-		}
-		if loaded[0] != loaded[1] {
-			t.Errorf("snapshot %d: java reads digest %s, %s reads %s", version, loaded[0], impl.name, loaded[1])
-		}
-		if !reached {
-			continue // the first snapshot itself, or one the chain does not pass through
-		}
-		for i, d := range drivers {
-			tag := fmt.Sprintf("%s-apply-%d", d.name, version)
-			got := digest(d.command, tag, "--workload", "apply-deltas", "--snapshot", fmt.Sprint(first), "--deltas", strings.Join(deltas, ","))
-			if got != loaded[i] {
-				t.Errorf("version %d: %s reaches digest %s through %d deltas, but loads digest %s from the snapshot", version, d.name, got, len(deltas), loaded[i])
+			if checkpoints[v] {
+				got := digest(d, fmt.Sprintf("%s-load-%d", d.name, v), "--workload", "read-all", "--snapshot", fmt.Sprint(v))
+				if want == "" {
+					want = got
+				}
+				if got != want {
+					t.Errorf("snapshot %d: java reads digest %s, %s reads %s", v, want, d.name, got)
+				}
+			}
+			if i > 0 {
+				got := digest(d, fmt.Sprintf("%s-apply-%d", d.name, v), "--workload", "apply-deltas", "--snapshot", fmt.Sprint(chain[0]), "--deltas", strings.Join(deltas[:i], ","))
+				if want == "" {
+					want = got
+				}
+				if got != want {
+					t.Errorf("version %d after %d deltas: %s reaches digest %s, want Java's %s", v, i, d.name, got, want)
+				}
 			}
 		}
+		delete(checkpoints, v)
 	}
-
-	// The whole chain, past the last snapshot: both must end in the same state.
-	var all []string
-	for i := 1; i < len(chain); i++ {
-		all = append(all, fmt.Sprintf("%d-%d", chain[i-1], chain[i]))
-	}
-	if len(all) > 0 {
-		var ends []string
-		for _, d := range drivers {
-			ends = append(ends, digest(d.command, d.name+"-apply-all", "--workload", "apply-deltas", "--snapshot", fmt.Sprint(first), "--deltas", strings.Join(all, ",")))
-		}
-		if ends[0] != ends[1] {
-			t.Errorf("after all %d deltas: java reaches digest %s, %s reaches %s", len(all), ends[0], impl.name, ends[1])
-		}
+	if len(checkpoints) > 0 {
+		t.Fatalf("unreachable snapshots: %v", checkpoints)
 	}
 }
