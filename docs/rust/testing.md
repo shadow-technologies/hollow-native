@@ -181,12 +181,14 @@ with about a hundred deltas and snapshots of about 170 MB, in the S3 bucket
 directory in the filesystem layout, without AWS credentials. With
 `HOLLOW_FAKEDATA_DIR` set to that directory, the parity suite's
 `TestPublicFakeData`, run with the Rust driver, replays the whole chain with
-the Rust consumer and compares it with Java at every version, from the `go`
-directory:
+the Rust read engine. It compares all record values by digest at each
+snapshot and at the end of the chain, including the states reached by
+applying deltas. To run Go in the same comparison, use this command from
+the `go` directory.
 
 ```bash
 HOLLOW_FAKEDATA_DIR=DIR go test ./parity -run TestPublicFakeData \
-    -parity.impl "rust=$PWD/../rust/target/release/hollow-parity"
+    -parity.fakedata.also "rust=$PWD/../rust/target/release/hollow-parity" -count=1 -timeout 30m
 ```
 
 The driver is built with `cargo build --release -p hollow-parity` from

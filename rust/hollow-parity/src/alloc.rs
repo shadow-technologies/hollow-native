@@ -2,7 +2,7 @@
 
 //! A global allocator that counts the bytes it has live, for the `heapBytes`
 //! the bench workloads report: the system allocator, plus one atomic
-//! counter, and a per-thread count of allocations for tests.
+//! counter, and a per-thread count of allocations for tests and refresh measurements.
 
 #![allow(unsafe_code)]
 
@@ -22,7 +22,6 @@ thread_local! {
 }
 
 /// The number of allocations (and reallocations) this thread has made.
-#[cfg(test)]
 pub(crate) fn thread_allocations() -> u64 {
     THREAD_ALLOCATIONS.with(Cell::get)
 }

@@ -27,6 +27,7 @@ mod mapped;
 mod produce;
 mod queries;
 mod query;
+mod refresh;
 mod scenario;
 
 use std::process::ExitCode;
@@ -48,13 +49,14 @@ pub fn main() -> ExitCode {
         }
     };
     let result = match command.as_deref() {
+        Some("refresh") => refresh::run(&args),
         Some("bench") => bench::run(&args),
         Some("dump") => dump::run(&args),
         Some("query") => query::run(&args),
         Some("produce") => produce::run(&args),
         Some("produce-mapped") => mapped::run(&args),
         _ => {
-            eprintln!("usage: hollow-parity <produce|produce-mapped|dump|query|bench> ...");
+            eprintln!("usage: hollow-parity <produce|produce-mapped|dump|query|bench|refresh> ...");
             return ExitCode::from(2);
         }
     };

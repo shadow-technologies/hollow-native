@@ -21,7 +21,7 @@ func Run(args []string) (err error) {
 		}
 	}()
 	if len(args) == 0 {
-		return fmt.Errorf("usage: <produce|produce-mapped|dump|query|bench> ...")
+		return fmt.Errorf("usage: <produce|produce-mapped|dump|query|bench|refresh> ...")
 	}
 	a, err := parseArgs(args[1:])
 	if err != nil {
@@ -36,6 +36,8 @@ func Run(args []string) (err error) {
 		return dump(a)
 	case "query":
 		return query(a)
+	case "refresh":
+		return refresh(a)
 	case "bench":
 		return bench(a)
 	default:

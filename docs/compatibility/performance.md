@@ -294,6 +294,38 @@ into failures unless they are listed in the known-gaps file. Continuous
 integration runs the comparison at 20,000 records for information only,
 since shared runners are too noisy to gate on.
 
+## Sustained consumer refreshes
+
+To check a long-lived consumer on your workload, copy a representative
+snapshot and its forward deltas into a local directory in Hollow's
+filesystem layout. Keep that copy unchanged during the run. Use the same
+Rust build as above and run from `go/` on a quiet machine. Choose the heap
+size for your dataset. This example needs at least eleven deltas.
+
+```bash
+go test ./parity -run '^TestRefreshPerformance$' -count=1 -timeout 30m -v \
+  -parity.refresh -parity.refresh.blobs=/absolute/path/to/store \
+  -parity.refresh.warmup=10 -parity.refresh.steps=0 \
+  -parity.impl "rust=$PWD/../rust/target/release/hollow-parity" \
+  -parity.impl.toolchain "$(rustc --version)" -parity.perf.baseline go \
+  -parity.perf.java=-Xmx1500m -parity.perf.runs=3
+```
+
+All three consumers load the earliest snapshot, warm up on ten deltas and
+time every remaining forward refresh. The harness checks every transition
+and compares the final digest. For a public example, use the
+[Netflix book catalog](../rust/testing.md#the-public-fake-data-set).
+Also compare application reads, indexes and failure recovery before
+deploying. A matching final digest alone cannot verify those paths.
+
+The report at `parity/build/report/refresh-rust.md` lists p50, p95 and
+p99 per process. Its JSON companion keeps each sample. With fewer than
+100 samples p99 is the slowest refresh. Use a longer chain to estimate
+tail latency. Compare allocation counts within a runtime across revisions.
+Go measures the whole process, Java measures calling-thread bytes when
+available and Rust counts allocations on the calling thread. Reports can
+contain private versions, digests and machine details. Keep them local.
+
 ## Recording a run
 
 The numbers on this page are refreshed at each release, on the release
