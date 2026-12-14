@@ -176,3 +176,45 @@ func TestFilesystemRetrieverMaxBlobAge(t *testing.T) {
 		t.Fatalf("expired snapshot-2 not deleted: %v", err)
 	}
 }
+
+func TestExactFilesystemDeltas(t *testing.T) {
+	dir := t.TempDir()
+	touch(t, dir, "delta-1-2", "delta-1-4", "reversedelta-4-3", "reversedelta-4-1")
+	r := FilesystemRetriever{Root: dir}
+	if b, ok, err := r.DeltaBlob(bg, 1, 4); err != nil || !ok || b != DeltaOf(1, 4) {
+		t.Fatalf("direct delta: %v, %v, %v", b, ok, err)
+	}
+	if b, ok, err := r.ReverseDeltaBlob(bg, 4, 1); err != nil || !ok || b != DeltaOf(4, 1) {
+		t.Fatalf("direct reverse: %v, %v, %v", b, ok, err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "delta-1-3"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if b, ok, err := r.DeltaBlob(bg, 1, 3); err != nil || !ok || b != DeltaOf(1, 2) {
+		t.Fatalf("directory: %v, %v, %v", b, ok, err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "reversedelta-4-1"), filepath.Join(dir, "reversedelta-4-2")); err != nil {
+		t.Skip(err)
+	}
+	if b, ok, err := r.ReverseDeltaBlob(bg, 4, 2); err != nil || !ok || b != DeltaOf(4, 3) {
+		t.Fatalf("symlink: %v, %v, %v", b, ok, err)
+	}
+}
+
+func BenchmarkFilesystemDelta(b *testing.B) {
+	dir := b.TempDir()
+	for i := int64(0); i < 1000; i++ {
+		if err := os.WriteFile(filepath.Join(dir, DeltaOf(i, i+1).String()), nil, 0o644); err != nil {
+			b.Fatal(err)
+		}
+	}
+	r := FilesystemRetriever{Root: dir}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		from := int64(i % 1000)
+		if got, ok, err := r.DeltaBlob(bg, from, from+1); err != nil || !ok || got != DeltaOf(from, from+1) {
+			b.Fatalf("lookup: %v, %v, %v", got, ok, err)
+		}
+	}
+}
