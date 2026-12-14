@@ -16,6 +16,12 @@
   "releases": [
     {
       "implementation": "go",
+      "version": "0.1.1",
+      "date": "2026-12-14",
+      "java": "7.17.0"
+    },
+    {
+      "implementation": "go",
       "version": "0.1.0",
       "date": "2026-12-10",
       "java": "7.17.0"

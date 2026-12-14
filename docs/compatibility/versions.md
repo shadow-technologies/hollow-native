@@ -13,7 +13,7 @@ what the pairing does and does not promise.
 
 | Java Hollow | Go | Rust |
 | --- | --- | --- |
-| 7.17.0 | v0.1.0 | not released yet |
+| 7.17.0 | v0.1.0 to v0.1.1 | not released yet |
 
 <!-- versions:matrix:end -->
 
@@ -49,6 +49,7 @@ the value that differs.
 
 | Release | Date | Verified against |
 | --- | --- | --- |
+| [Go v0.1.1](https://github.com/shadow-technologies/hollow-native/releases/tag/go/v0.1.1) | 2026-12-14 | Java Hollow 7.17.0 |
 | [Go v0.1.0](https://github.com/shadow-technologies/hollow-native/releases/tag/go/v0.1.0) | 2026-12-10 | Java Hollow 7.17.0 |
 
 <!-- versions:releases:end -->

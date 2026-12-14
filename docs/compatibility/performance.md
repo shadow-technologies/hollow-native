@@ -51,7 +51,7 @@ generated from the file it wrote; nobody types them in.
 <!-- perf:go:begin -->
 <!-- Generated from docs/compatibility/performance/go.json by go test ./internal/docsite -run TestDocsPerformancePage -update; edit that file's run, not this section. -->
 
-The recorded run ([`go.json`](https://github.com/shadow-technologies/hollow-native/blob/main/docs/compatibility/performance/go.json)) was measured on 9 December 2026, at commit `308bbc8d2b40` of this repository, with go1.25.4, OpenJDK 11.0.31 and Java Hollow 7.17.0, on linux/amd64 with 4 CPUs (AMD EPYC) and 7.75 GiB of memory.
+The recorded run ([`go.json`](https://github.com/shadow-technologies/hollow-native/blob/main/docs/compatibility/performance/go.json)) was measured on 14 December 2026, at commit `532cb19dd480` of this repository, with go1.23.4, OpenJDK 11.0.31 and Java Hollow 7.17.0, on linux/amd64 with 4 CPUs (AMD EPYC) and 7.75 GiB of memory.
 Its data set is small: 40,000 top-level records in 4 versions (a 6.89 MiB snapshot, 30.7 MiB of blobs in all). Each workload ran in 3 fresh processes per implementation, with 5 iterations in each; figures are medians, and latencies are steady state unless noted. The ratio is Go divided by Java; lower is better.
 
 All 48 metrics the comparison reports were at or below Java's; these are the main ones:
@@ -60,30 +60,30 @@ All 48 metrics the comparison reports were at or below Java's; these are the mai
 
 | Workload | Metric | Java | Go | Go/Java |
 | --- | --- | ---: | ---: | ---: |
-| Load a snapshot | latency | 24.6 ms | 6.79 ms | 0.28 |
-|  | retained heap | 8.54 MiB | 7.07 MiB | 0.83 |
-|  | process peak RSS | 82.5 MiB | 21.4 MiB | 0.26 |
-| Apply a delta | latency per delta | 18.5 ms | 5.28 ms | 0.29 |
+| Load a snapshot | latency | 12.7 ms | 2.42 ms | 0.19 |
+|  | retained heap | 8.55 MiB | 7.07 MiB | 0.83 |
+|  | process peak RSS | 82.2 MiB | 21.3 MiB | 0.26 |
+| Apply a delta | latency per delta | 12.3 ms | 2.70 ms | 0.22 |
 |  | retained heap | 11.6 MiB | 6.95 MiB | 0.60 |
-| Read every field of every record | latency per value | 61.6 ns | 23.1 ns | 0.38 |
-| Primary key index | build | 2.42 ms | 1.38 ms | 0.57 |
-|  | lookup | 134 ns | 52.4 ns | 0.39 |
+| Read every field of every record | latency per value | 25.2 ns | 11.3 ns | 0.45 |
+| Primary key index | build | 1.91 ms | 758 µs | 0.40 |
+|  | lookup | 93.4 ns | 29.0 ns | 0.31 |
 |  | index memory | 130 KiB | 120 KiB | 0.93 |
-| Hash index | build | 17.0 ms | 2.50 ms | 0.15 |
-|  | lookup | 2.45 µs | 898 ns | 0.37 |
-|  | index memory | 130 KiB | 81.5 KiB | 0.63 |
-| Produce a snapshot cycle | latency per record | 27.6 µs | 20.3 µs | 0.73 |
-| Produce a delta cycle | latency per record | 26.5 µs | 22.6 µs | 0.85 |
+| Hash index | build | 11.3 ms | 1.35 ms | 0.12 |
+|  | lookup | 1.59 µs | 964 ns | 0.60 |
+|  | index memory | 130 KiB | 81.4 KiB | 0.63 |
+| Produce a snapshot cycle | latency per record | 14.5 µs | 10.9 µs | 0.75 |
+| Produce a delta cycle | latency per record | 14.2 µs | 12.0 µs | 0.84 |
 |  | write state retained heap | 27.9 MiB | 22.5 MiB | 0.81 |
 | Blobs produced | snapshot size | 6.48 MiB | 6.47 MiB | 1.00 |
 |  | delta size | 598 KiB | 598 KiB | 1.00 |
 |  | reverse delta size | 606 KiB | 606 KiB | 1.00 |
-| Populate from one thread | latency per record | 22.0 µs | 16.0 µs | 0.72 |
-| Populate from four threads | latency per record | 13.9 µs | 10.2 µs | 0.73 |
+| Populate from one thread | latency per record | 12.9 µs | 9.62 µs | 0.75 |
+| Populate from four threads | latency per record | 6.87 µs | 6.31 µs | 0.92 |
 
 </div>
 
-The ratios within 0.15 of 1 (primary key index, index memory; produce a delta cycle, latency per record) may not hold at production scale: re-measure them there before relying on them.
+The ratios within 0.15 of 1 (primary key index, index memory; populate from four threads, latency per record) may not hold at production scale: re-measure them there before relying on them.
 
 ??? note "All 48 metrics of the run"
 
@@ -91,54 +91,54 @@ The ratios within 0.15 of 1 (primary key index, index memory; produce a delta cy
 
     | Workload | Metric | Java | Go | Go/Java |
     | --- | --- | ---: | ---: | ---: |
-    | Load a snapshot | load latency, steady | 24.6 ms | 6.79 ms | 0.28 |
-    |  | load latency, first | 137 ms | 7.04 ms | 0.05 |
-    |  | retained heap | 8.54 MiB | 7.07 MiB | 0.83 |
-    |  | process peak RSS | 82.5 MiB | 21.4 MiB | 0.26 |
-    |  | process CPU time | 1.27 s | 80.4 ms | 0.06 |
-    |  | process wall time | 616 ms | 66.7 ms | 0.11 |
-    | Apply deltas | apply latency, steady | 18.5 ms | 5.28 ms | 0.29 |
-    |  | apply latency, first | 58.2 ms | 7.27 ms | 0.13 |
+    | Load a snapshot | load latency, steady | 12.7 ms | 2.42 ms | 0.19 |
+    |  | load latency, first | 70.0 ms | 3.93 ms | 0.06 |
+    |  | retained heap | 8.55 MiB | 7.07 MiB | 0.83 |
+    |  | process peak RSS | 82.2 MiB | 21.3 MiB | 0.26 |
+    |  | process CPU time | 643 ms | 40.6 ms | 0.06 |
+    |  | process wall time | 299 ms | 38.0 ms | 0.13 |
+    | Apply deltas | apply latency, steady | 12.3 ms | 2.70 ms | 0.22 |
+    |  | apply latency, first | 32.5 ms | 3.86 ms | 0.12 |
     |  | retained heap | 11.6 MiB | 6.95 MiB | 0.60 |
-    |  | process peak RSS | 105 MiB | 32.6 MiB | 0.31 |
-    |  | process CPU time | 2.58 s | 244 ms | 0.09 |
-    |  | process wall time | 1.01 s | 142 ms | 0.14 |
-    | Read every field | scan latency, steady | 61.6 ns | 23.1 ns | 0.38 |
-    |  | scan latency, first | 105 ns | 29.1 ns | 0.28 |
-    |  | retained heap | 8.54 MiB | 7.06 MiB | 0.83 |
-    |  | process peak RSS | 100 MiB | 20.9 MiB | 0.21 |
-    |  | process CPU time | 1.70 s | 228 ms | 0.13 |
-    |  | process wall time | 805 ms | 218 ms | 0.27 |
-    | Primary key index | build latency, steady | 2.42 ms | 1.38 ms | 0.57 |
-    |  | build latency, first | 20.0 ms | 2.21 ms | 0.11 |
-    |  | lookup latency, steady | 134 ns | 52.4 ns | 0.39 |
-    |  | lookup latency, first | 397 ns | 73.7 ns | 0.19 |
-    |  | retained heap | 8.70 MiB | 7.18 MiB | 0.83 |
+    |  | process peak RSS | 106 MiB | 33.3 MiB | 0.31 |
+    |  | process CPU time | 1.31 s | 148 ms | 0.11 |
+    |  | process wall time | 548 ms | 80.3 ms | 0.15 |
+    | Read every field | scan latency, steady | 25.2 ns | 11.3 ns | 0.45 |
+    |  | scan latency, first | 51.1 ns | 11.8 ns | 0.23 |
+    |  | retained heap | 8.54 MiB | 7.07 MiB | 0.83 |
+    |  | process peak RSS | 99.4 MiB | 20.6 MiB | 0.21 |
+    |  | process CPU time | 1.00 s | 109 ms | 0.11 |
+    |  | process wall time | 426 ms | 104 ms | 0.24 |
+    | Primary key index | build latency, steady | 1.91 ms | 758 µs | 0.40 |
+    |  | build latency, first | 11.0 ms | 807 µs | 0.07 |
+    |  | lookup latency, steady | 93.4 ns | 29.0 ns | 0.31 |
+    |  | lookup latency, first | 201 ns | 30.2 ns | 0.15 |
+    |  | retained heap | 8.70 MiB | 7.19 MiB | 0.83 |
     |  | index heap | 130 KiB | 120 KiB | 0.93 |
-    |  | process peak RSS | 104 MiB | 22.4 MiB | 0.21 |
-    |  | process CPU time | 1.12 s | 93.7 ms | 0.08 |
-    |  | process wall time | 515 ms | 84.3 ms | 0.16 |
-    | Hash index | build latency, steady | 17.0 ms | 2.50 ms | 0.15 |
-    |  | build latency, first | 64.5 ms | 2.31 ms | 0.04 |
-    |  | lookup latency, steady | 2.45 µs | 898 ns | 0.37 |
-    |  | lookup latency, first | 3.88 µs | 781 ns | 0.20 |
+    |  | process peak RSS | 99.9 MiB | 21.3 MiB | 0.21 |
+    |  | process CPU time | 613 ms | 49.5 ms | 0.08 |
+    |  | process wall time | 290 ms | 42.1 ms | 0.15 |
+    | Hash index | build latency, steady | 11.3 ms | 1.35 ms | 0.12 |
+    |  | build latency, first | 29.2 ms | 1.44 ms | 0.05 |
+    |  | lookup latency, steady | 1.59 µs | 964 ns | 0.60 |
+    |  | lookup latency, first | 2.16 µs | 966 ns | 0.45 |
     |  | retained heap | 8.71 MiB | 7.15 MiB | 0.82 |
-    |  | index heap | 130 KiB | 81.5 KiB | 0.63 |
-    |  | process peak RSS | 131 MiB | 21.6 MiB | 0.16 |
-    |  | process CPU time | 2.60 s | 236 ms | 0.09 |
-    |  | process wall time | 1.16 s | 224 ms | 0.19 |
-    | Produce | delta-cycle latency, steady | 26.5 µs | 22.6 µs | 0.85 |
-    |  | delta-cycle latency, first | 39.3 µs | 20.5 µs | 0.52 |
-    |  | snapshot-cycle latency, steady | 27.6 µs | 20.3 µs | 0.73 |
-    |  | snapshot-cycle latency, first | 57.2 µs | 20.3 µs | 0.35 |
+    |  | index heap | 130 KiB | 81.4 KiB | 0.63 |
+    |  | process peak RSS | 134 MiB | 21.2 MiB | 0.16 |
+    |  | process CPU time | 1.49 s | 236 ms | 0.16 |
+    |  | process wall time | 677 ms | 226 ms | 0.33 |
+    | Produce | delta-cycle latency, steady | 14.2 µs | 12.0 µs | 0.84 |
+    |  | delta-cycle latency, first | 18.3 µs | 11.6 µs | 0.64 |
+    |  | snapshot-cycle latency, steady | 14.5 µs | 10.9 µs | 0.75 |
+    |  | snapshot-cycle latency, first | 24.8 µs | 10.8 µs | 0.43 |
     |  | retained heap | 27.9 MiB | 22.5 MiB | 0.81 |
     |  | delta size on disk | 598 KiB | 598 KiB | 1.00 |
     |  | reverse delta size on disk | 606 KiB | 606 KiB | 1.00 |
     |  | snapshot size on disk | 6.48 MiB | 6.47 MiB | 1.00 |
-    | Populate concurrently | populate, 1 worker latency, steady | 22.0 µs | 16.0 µs | 0.72 |
-    |  | populate, 1 worker latency, first | 39.2 µs | 16.8 µs | 0.43 |
-    |  | populate, 4 workers latency, steady | 13.9 µs | 10.2 µs | 0.73 |
-    |  | populate, 4 workers latency, first | 25.3 µs | 10.8 µs | 0.43 |
+    | Populate concurrently | populate, 1 worker latency, steady | 12.9 µs | 9.62 µs | 0.75 |
+    |  | populate, 1 worker latency, first | 17.2 µs | 9.90 µs | 0.58 |
+    |  | populate, 4 workers latency, steady | 6.87 µs | 6.31 µs | 0.92 |
+    |  | populate, 4 workers latency, first | 12.6 µs | 5.88 µs | 0.47 |
 
     </div>
 
@@ -154,10 +154,10 @@ recorded again on the release machine before the first release.
 <!-- perf:rust:begin -->
 <!-- Generated from docs/compatibility/performance/rust.json by go test ./internal/docsite -run TestDocsPerformancePage -update; edit that file's run, not this section. -->
 
-The recorded run ([`rust.json`](https://github.com/shadow-technologies/hollow-native/blob/main/docs/compatibility/performance/rust.json)) was measured on 11 December 2026, at commit `ae561c98ce7f` of this repository, with rustc 1.100.1 (20ddd0171 2026-11-25), OpenJDK 11.0.31 and Java Hollow 7.17.0, on linux/amd64 with 4 CPUs (AMD EPYC) and 7.75 GiB of memory.
+The recorded run ([`rust.json`](https://github.com/shadow-technologies/hollow-native/blob/main/docs/compatibility/performance/rust.json)) was measured on 14 December 2026, at commit `532cb19dd480` of this repository, with rustc 1.100.1 (20ddd0171 2026-11-25), OpenJDK 11.0.31 and Java Hollow 7.17.0, on linux/amd64 with 4 CPUs (AMD EPYC) and 7.75 GiB of memory.
 Its data set is small: 40,000 top-level records in 4 versions (a 6.89 MiB snapshot, 30.7 MiB of blobs in all). Each workload ran in 3 fresh processes per implementation, with 5 iterations in each; figures are medians, and latencies are steady state unless noted. The ratio is Rust divided by Java; lower is better.
 
-Go ran every workload in the same run, on the same inputs, as an informational baseline (built with go1.23.4); the tables show its figures and Rust divided by Go. None of the 48 metrics compared with Go was above Go's by more than the 10% tolerance.
+Go ran every workload in the same run, on the same inputs, as an informational baseline (built with go1.23.4); the tables show its figures and Rust divided by Go. Of the 48 metrics compared with Go, 1 was above Go's by more than the 10% tolerance (apply deltas, apply latency, first, 1.17).
 
 All 48 metrics the comparison reports were at or below Java's; these are the main ones:
 
@@ -165,26 +165,26 @@ All 48 metrics the comparison reports were at or below Java's; these are the mai
 
 | Workload | Metric | Java | Go | Rust | Rust/Go | Rust/Java |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Load a snapshot | latency | 23.2 ms | 6.76 ms | 5.73 ms | 0.85 | 0.25 |
-|  | retained heap | 8.54 MiB | 7.07 MiB | 6.88 MiB | 0.97 | 0.81 |
-|  | process peak RSS | 82.2 MiB | 21.2 MiB | 10.8 MiB | 0.51 | 0.13 |
-| Apply a delta | latency per delta | 20.3 ms | 6.57 ms | 6.30 ms | 0.96 | 0.31 |
+| Load a snapshot | latency | 14.0 ms | 2.54 ms | 2.25 ms | 0.88 | 0.16 |
+|  | retained heap | 8.55 MiB | 7.07 MiB | 6.88 MiB | 0.97 | 0.81 |
+|  | process peak RSS | 81.9 MiB | 20.2 MiB | 10.5 MiB | 0.52 | 0.13 |
+| Apply a delta | latency per delta | 12.7 ms | 2.86 ms | 3.11 ms | 1.09 | 0.24 |
 |  | retained heap | 11.6 MiB | 6.95 MiB | 6.76 MiB | 0.97 | 0.58 |
-| Read every field of every record | latency per value | 38.8 ns | 23.9 ns | 7.53 ns | 0.32 | 0.19 |
-| Primary key index | build | 3.48 ms | 1.42 ms | 887 µs | 0.63 | 0.25 |
-|  | lookup | 124 ns | 68.9 ns | 32.7 ns | 0.47 | 0.26 |
+| Read every field of every record | latency per value | 30.7 ns | 10.8 ns | 4.82 ns | 0.45 | 0.16 |
+| Primary key index | build | 1.96 ms | 754 µs | 516 µs | 0.68 | 0.26 |
+|  | lookup | 101 ns | 27.8 ns | 19.1 ns | 0.69 | 0.19 |
 |  | index memory | 130 KiB | 120 KiB | 120 KiB | 1.00 | 0.93 |
-| Hash index | build | 18.5 ms | 3.01 ms | 1.48 ms | 0.49 | 0.08 |
-|  | lookup | 2.53 µs | 1.82 µs | 309 ns | 0.17 | 0.12 |
+| Hash index | build | 6.97 ms | 1.50 ms | 808 µs | 0.54 | 0.12 |
+|  | lookup | 1.41 µs | 915 ns | 184 ns | 0.20 | 0.13 |
 |  | index memory | 130 KiB | 81.4 KiB | 79.6 KiB | 0.98 | 0.61 |
-| Produce a snapshot cycle | latency per record | 28.5 µs | 19.3 µs | 9.55 µs | 0.49 | 0.33 |
-| Produce a delta cycle | latency per record | 24.5 µs | 20.4 µs | 11.0 µs | 0.54 | 0.45 |
+| Produce a snapshot cycle | latency per record | 14.5 µs | 10.9 µs | 6.67 µs | 0.61 | 0.46 |
+| Produce a delta cycle | latency per record | 13.9 µs | 12.3 µs | 8.36 µs | 0.68 | 0.60 |
 |  | write state retained heap | 27.9 MiB | 22.5 MiB | 12.9 MiB | 0.57 | 0.46 |
 | Blobs produced | snapshot size | 6.48 MiB | 6.47 MiB | 6.47 MiB | 1.00 | 1.00 |
 |  | delta size | 598 KiB | 598 KiB | 598 KiB | 1.00 | 1.00 |
 |  | reverse delta size | 606 KiB | 606 KiB | 606 KiB | 1.00 | 1.00 |
-| Populate from one thread | latency per record | 21.9 µs | 18.1 µs | 10.2 µs | 0.56 | 0.47 |
-| Populate from four threads | latency per record | 11.3 µs | 10.1 µs | 7.38 µs | 0.73 | 0.65 |
+| Populate from one thread | latency per record | 12.9 µs | 9.89 µs | 6.05 µs | 0.61 | 0.47 |
+| Populate from four threads | latency per record | 6.67 µs | 5.29 µs | 3.33 µs | 0.63 | 0.50 |
 
 </div>
 
@@ -196,54 +196,54 @@ The ratios within 0.15 of 1 (primary key index, index memory) may not hold at pr
 
     | Workload | Metric | Java | Go | Rust | Rust/Go | Rust/Java |
     | --- | --- | ---: | ---: | ---: | ---: | ---: |
-    | Load a snapshot | load latency, steady | 23.2 ms | 6.76 ms | 5.73 ms | 0.85 | 0.25 |
-    |  | load latency, first | 132 ms | 13.7 ms | 7.21 ms | 0.53 | 0.05 |
-    |  | retained heap | 8.54 MiB | 7.07 MiB | 6.88 MiB | 0.97 | 0.81 |
-    |  | process peak RSS | 82.2 MiB | 21.2 MiB | 10.8 MiB | 0.51 | 0.13 |
-    |  | process CPU time | 1.08 s | 99.8 ms | 47.2 ms | 0.47 | 0.04 |
-    |  | process wall time | 556 ms | 106 ms | 47.9 ms | 0.45 | 0.09 |
-    | Apply deltas | apply latency, steady | 20.3 ms | 6.57 ms | 6.30 ms | 0.96 | 0.31 |
-    |  | apply latency, first | 54.1 ms | 11.5 ms | 8.74 ms | 0.76 | 0.16 |
+    | Load a snapshot | load latency, steady | 14.0 ms | 2.54 ms | 2.25 ms | 0.88 | 0.16 |
+    |  | load latency, first | 76.4 ms | 3.88 ms | 3.51 ms | 0.91 | 0.05 |
+    |  | retained heap | 8.55 MiB | 7.07 MiB | 6.88 MiB | 0.97 | 0.81 |
+    |  | process peak RSS | 81.9 MiB | 20.2 MiB | 10.5 MiB | 0.52 | 0.13 |
+    |  | process CPU time | 724 ms | 43.1 ms | 23.6 ms | 0.55 | 0.03 |
+    |  | process wall time | 325 ms | 41.4 ms | 26.1 ms | 0.63 | 0.08 |
+    | Apply deltas | apply latency, steady | 12.7 ms | 2.86 ms | 3.11 ms | 1.09 | 0.24 |
+    |  | apply latency, first | 34.2 ms | 4.10 ms | 4.79 ms | 1.17 | 0.14 |
     |  | retained heap | 11.6 MiB | 6.95 MiB | 6.76 MiB | 0.97 | 0.58 |
-    |  | process peak RSS | 101 MiB | 33.2 MiB | 23.0 MiB | 0.69 | 0.23 |
-    |  | process CPU time | 2.45 s | 306 ms | 232 ms | 0.76 | 0.09 |
-    |  | process wall time | 1.04 s | 186 ms | 140 ms | 0.75 | 0.13 |
-    | Read every field | scan latency, steady | 38.8 ns | 23.9 ns | 7.53 ns | 0.32 | 0.19 |
-    |  | scan latency, first | 138 ns | 23.2 ns | 7.82 ns | 0.34 | 0.06 |
-    |  | retained heap | 8.54 MiB | 7.06 MiB | 6.88 MiB | 0.97 | 0.81 |
-    |  | process peak RSS | 105 MiB | 20.8 MiB | 10.8 MiB | 0.52 | 0.10 |
-    |  | process CPU time | 1.78 s | 200 ms | 70.5 ms | 0.35 | 0.04 |
-    |  | process wall time | 874 ms | 201 ms | 71.0 ms | 0.35 | 0.08 |
-    | Primary key index | build latency, steady | 3.48 ms | 1.42 ms | 887 µs | 0.63 | 0.25 |
-    |  | build latency, first | 22.0 ms | 1.90 ms | 957 µs | 0.50 | 0.04 |
-    |  | lookup latency, steady | 124 ns | 68.9 ns | 32.7 ns | 0.47 | 0.26 |
-    |  | lookup latency, first | 419 ns | 56.6 ns | 41.8 ns | 0.74 | 0.10 |
-    |  | retained heap | 8.70 MiB | 7.18 MiB | 7.00 MiB | 0.97 | 0.81 |
+    |  | process peak RSS | 105 MiB | 34.6 MiB | 22.7 MiB | 0.66 | 0.22 |
+    |  | process CPU time | 1.45 s | 157 ms | 124 ms | 0.79 | 0.09 |
+    |  | process wall time | 589 ms | 86.6 ms | 75.9 ms | 0.88 | 0.13 |
+    | Read every field | scan latency, steady | 30.7 ns | 10.8 ns | 4.82 ns | 0.45 | 0.16 |
+    |  | scan latency, first | 63.9 ns | 11.5 ns | 4.86 ns | 0.42 | 0.08 |
+    |  | retained heap | 8.54 MiB | 7.07 MiB | 6.88 MiB | 0.97 | 0.81 |
+    |  | process peak RSS | 100 MiB | 20.9 MiB | 10.8 MiB | 0.52 | 0.11 |
+    |  | process CPU time | 1.04 s | 104 ms | 44.3 ms | 0.43 | 0.04 |
+    |  | process wall time | 452 ms | 99.2 ms | 44.5 ms | 0.45 | 0.10 |
+    | Primary key index | build latency, steady | 1.96 ms | 754 µs | 516 µs | 0.68 | 0.26 |
+    |  | build latency, first | 10.6 ms | 799 µs | 525 µs | 0.66 | 0.05 |
+    |  | lookup latency, steady | 101 ns | 27.8 ns | 19.1 ns | 0.69 | 0.19 |
+    |  | lookup latency, first | 189 ns | 28.2 ns | 19.3 ns | 0.69 | 0.10 |
+    |  | retained heap | 8.70 MiB | 7.19 MiB | 7.00 MiB | 0.97 | 0.81 |
     |  | index heap | 130 KiB | 120 KiB | 120 KiB | 1.00 | 0.93 |
-    |  | process peak RSS | 105 MiB | 22.4 MiB | 11.5 MiB | 0.51 | 0.11 |
-    |  | process CPU time | 1.07 s | 91.5 ms | 64.3 ms | 0.70 | 0.06 |
-    |  | process wall time | 544 ms | 84.7 ms | 65.5 ms | 0.77 | 0.12 |
-    | Hash index | build latency, steady | 18.5 ms | 3.01 ms | 1.48 ms | 0.49 | 0.08 |
-    |  | build latency, first | 59.8 ms | 2.55 ms | 1.59 ms | 0.62 | 0.03 |
-    |  | lookup latency, steady | 2.53 µs | 1.82 µs | 309 ns | 0.17 | 0.12 |
-    |  | lookup latency, first | 3.79 µs | 1.80 µs | 335 ns | 0.19 | 0.09 |
+    |  | process peak RSS | 98.8 MiB | 21.3 MiB | 11.5 MiB | 0.54 | 0.12 |
+    |  | process CPU time | 578 ms | 44.1 ms | 27.9 ms | 0.63 | 0.05 |
+    |  | process wall time | 279 ms | 37.5 ms | 28.0 ms | 0.75 | 0.10 |
+    | Hash index | build latency, steady | 6.97 ms | 1.50 ms | 808 µs | 0.54 | 0.12 |
+    |  | build latency, first | 26.2 ms | 1.36 ms | 887 µs | 0.65 | 0.03 |
+    |  | lookup latency, steady | 1.41 µs | 915 ns | 184 ns | 0.20 | 0.13 |
+    |  | lookup latency, first | 1.81 µs | 911 ns | 183 ns | 0.20 | 0.10 |
     |  | retained heap | 8.71 MiB | 7.15 MiB | 6.96 MiB | 0.97 | 0.80 |
     |  | index heap | 130 KiB | 81.4 KiB | 79.6 KiB | 0.98 | 0.61 |
-    |  | process peak RSS | 133 MiB | 21.5 MiB | 11.6 MiB | 0.54 | 0.09 |
-    |  | process CPU time | 2.46 s | 444 ms | 118 ms | 0.27 | 0.05 |
-    |  | process wall time | 1.16 s | 440 ms | 119 ms | 0.27 | 0.10 |
-    | Produce | delta-cycle latency, steady | 24.5 µs | 20.4 µs | 11.0 µs | 0.54 | 0.45 |
-    |  | delta-cycle latency, first | 33.6 µs | 19.4 µs | 12.5 µs | 0.64 | 0.37 |
-    |  | snapshot-cycle latency, steady | 28.5 µs | 19.3 µs | 9.55 µs | 0.49 | 0.33 |
-    |  | snapshot-cycle latency, first | 48.4 µs | 19.5 µs | 15.8 µs | 0.81 | 0.33 |
+    |  | process peak RSS | 136 MiB | 21.4 MiB | 11.5 MiB | 0.54 | 0.08 |
+    |  | process CPU time | 1.30 s | 230 ms | 60.4 ms | 0.26 | 0.05 |
+    |  | process wall time | 617 ms | 223 ms | 60.5 ms | 0.27 | 0.10 |
+    | Produce | delta-cycle latency, steady | 13.9 µs | 12.3 µs | 8.36 µs | 0.68 | 0.60 |
+    |  | delta-cycle latency, first | 16.8 µs | 11.9 µs | 8.68 µs | 0.73 | 0.52 |
+    |  | snapshot-cycle latency, steady | 14.5 µs | 10.9 µs | 6.67 µs | 0.61 | 0.46 |
+    |  | snapshot-cycle latency, first | 26.1 µs | 11.8 µs | 6.70 µs | 0.57 | 0.26 |
     |  | retained heap | 27.9 MiB | 22.5 MiB | 12.9 MiB | 0.57 | 0.46 |
     |  | delta size on disk | 598 KiB | 598 KiB | 598 KiB | 1.00 | 1.00 |
     |  | reverse delta size on disk | 606 KiB | 606 KiB | 606 KiB | 1.00 | 1.00 |
     |  | snapshot size on disk | 6.48 MiB | 6.47 MiB | 6.47 MiB | 1.00 | 1.00 |
-    | Populate concurrently | populate, 1 worker latency, steady | 21.9 µs | 18.1 µs | 10.2 µs | 0.56 | 0.47 |
-    |  | populate, 1 worker latency, first | 41.9 µs | 20.0 µs | 14.3 µs | 0.71 | 0.34 |
-    |  | populate, 4 workers latency, steady | 11.3 µs | 10.1 µs | 7.38 µs | 0.73 | 0.65 |
-    |  | populate, 4 workers latency, first | 25.3 µs | 12.2 µs | 7.22 µs | 0.59 | 0.29 |
+    | Populate concurrently | populate, 1 worker latency, steady | 12.9 µs | 9.89 µs | 6.05 µs | 0.61 | 0.47 |
+    |  | populate, 1 worker latency, first | 19.2 µs | 10.7 µs | 6.08 µs | 0.57 | 0.32 |
+    |  | populate, 4 workers latency, steady | 6.67 µs | 5.29 µs | 3.33 µs | 0.63 | 0.50 |
+    |  | populate, 4 workers latency, first | 11.2 µs | 4.65 µs | 2.49 µs | 0.53 | 0.22 |
 
     </div>
 

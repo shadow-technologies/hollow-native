@@ -11,6 +11,15 @@ is in
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-14
+
+This patch fixes producer restores, incremental updates, validation and
+integrity checks. If you restore a producer from a consumer, load the
+whole state without filtering. Give a field a new name if its type changes.
+
+Verified against **Java Hollow 7.17.0** with the strict parity suite.
+Requires Go 1.23 or later and only the standard library.
+
 ### Added
 
 - **Parity suite** (`parity`), ready for a second implementation; all
@@ -265,5 +274,6 @@ matter only to code written against an untagged commit.
   and `Engine.SetTypeResharding` (Java's `setTargetMaxTypeShardSize` and
   `allowTypeResharding`).
 
-[Unreleased]: https://github.com/shadow-technologies/hollow-native/compare/go/v0.1.0...HEAD
+[Unreleased]: https://github.com/shadow-technologies/hollow-native/compare/go/v0.1.1...HEAD
+[0.1.1]: https://github.com/shadow-technologies/hollow-native/compare/go/v0.1.0...go/v0.1.1
 [0.1.0]: https://github.com/shadow-technologies/hollow-native/releases/tag/go/v0.1.0
