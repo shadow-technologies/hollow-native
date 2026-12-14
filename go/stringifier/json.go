@@ -15,7 +15,8 @@ import (
 // the records it references, as a JSON object. Each object carries its type
 // and ordinal in the members "_type" and "_ordinal" and a member per field;
 // a list or set is an array, a map an array of {"key": ..., "value": ...}
-// objects, and null is null. It returns an error if engine has no object
+// objects, and null is null. References to filtered-out types retain their
+// "_type" and "_ordinal". It returns an error if engine has no object
 // type typeName, and json.Marshal's error for a value JSON cannot hold (a
 // NaN or infinite FLOAT or DOUBLE).
 func ObjectJSON(engine read.Engine, typeName string, ordinal int32) (string, error) {
@@ -46,11 +47,7 @@ func fieldJSON(engine read.Engine, obj *read.ObjectState, ordinal int32, field s
 		if !ok {
 			return nil
 		}
-		refType, ok := engine.Type(field.ReferencedType)
-		if !ok {
-			return map[string]any{"_type": field.ReferencedType, "_ordinal": ref}
-		}
-		return refJSON(engine, refType, ref)
+		return refJSON(engine, field.ReferencedType, ref)
 	case schema.Int:
 		v, ok := obj.ReadInt(ordinal, field.Name)
 		if !ok {
@@ -105,38 +102,34 @@ func fieldJSON(engine read.Engine, obj *read.ObjectState, ordinal int32, field s
 	}
 }
 
-func refJSON(engine read.Engine, typ read.TypeState, ordinal int32) any {
+func refJSON(engine read.Engine, name string, ordinal int32) any {
+	typ, ok := engine.Type(name)
+	if !ok {
+		return map[string]any{"_type": name, "_ordinal": ordinal}
+	}
 	switch {
 	case typ.Object != nil:
 		return objectJSON(engine, typ, ordinal)
 	case typ.List != nil:
 		values := []any{}
 		for _, element := range typ.List.Elements(ordinal) {
-			if child, ok := engine.Type(typ.Schema.Element); ok {
-				values = append(values, refJSON(engine, child, element))
-			}
+			values = append(values, refJSON(engine, typ.Schema.Element, element))
 		}
 		return values
 	case typ.Set != nil:
 		values := []any{}
 		for _, element := range typ.Set.Elements(ordinal) {
-			if child, ok := engine.Type(typ.Schema.Element); ok {
-				values = append(values, refJSON(engine, child, element))
-			}
+			values = append(values, refJSON(engine, typ.Schema.Element, element))
 		}
 		sort.Slice(values, func(i, j int) bool { return fmt.Sprint(values[i]) < fmt.Sprint(values[j]) })
 		return values
 	case typ.Map != nil:
 		values := []any{}
 		for _, entry := range typ.Map.Entries(ordinal) {
-			item := map[string]any{}
-			if keyType, ok := engine.Type(typ.Schema.Key); ok {
-				item["key"] = refJSON(engine, keyType, entry.KeyOrdinal)
-			}
-			if valueType, ok := engine.Type(typ.Schema.Value); ok {
-				item["value"] = refJSON(engine, valueType, entry.ValueOrdinal)
-			}
-			values = append(values, item)
+			values = append(values, map[string]any{
+				"key":   refJSON(engine, typ.Schema.Key, entry.KeyOrdinal),
+				"value": refJSON(engine, typ.Schema.Value, entry.ValueOrdinal),
+			})
 		}
 		sort.Slice(values, func(i, j int) bool { return fmt.Sprint(values[i]) < fmt.Sprint(values[j]) })
 		return values

@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/shadow-technologies/hollow-native/go/index"
 	"github.com/shadow-technologies/hollow-native/go/read"
 	"github.com/shadow-technologies/hollow-native/go/schema"
 )
@@ -20,26 +19,23 @@ import (
 // TypeChange is how the records of one object type differ between two
 // states.
 //
-// Records are matched by primary key, as Java's HollowDiff matches them:
-// the record of each key in the before state is paired with the record of
-// the same key in the after state. That works for any two states, of one
-// delta chain or of two different ones, because ordinals are not compared.
-// A type without a primary key (in either state's schema) is matched by
-// content instead: a record with an identical record (compared deeply,
-// following references) on the other side is unchanged, and any other
-// record is Removed or Added; such a type has no Modified records, since
-// nothing identifies a changed record across the two states.
+// The after state's primary key identifies records across states, or the
+// before state's key if only it has one. Duplicate keys pair in ascending
+// ordinal order. A null final field matches another null in that position.
+//
+// When neither state declares a key, a path cannot bind, or a path crosses
+// a null reference, records match by their full contents instead. In that
+// case there are only additions and removals. Fields compare by name, with
+// missing equivalent to null, including in referenced records.
 type TypeChange struct {
 	// Type is the object type compared.
 	Type string
 	// MatchedBy is the primary key the records were matched by, nil when
 	// they were matched by content.
 	MatchedBy []string `json:",omitempty"`
-	// Added lists the ordinals, in the after state, of records whose key
-	// the before state does not have, in ascending order.
+	// Added lists unmatched ordinals in the after state in ascending order.
 	Added []int32
-	// Removed lists the ordinals, in the before state, of records whose key
-	// the after state does not have, in ascending order.
+	// Removed lists unmatched ordinals in the before state in ascending order.
 	Removed []int32
 	// Modified lists the matched records that differ, by before ordinal.
 	Modified []ModifiedRecord
@@ -108,42 +104,6 @@ func primaryKey(after, before schema.Schema) []string {
 type differ struct {
 	before, after *renderer
 	typeName      string
-}
-
-// byKey matches records by primary key. It reports false, leaving change
-// to be recomputed, when the key cannot be indexed in both states.
-func (d *differ) byKey(change *TypeChange, b, a read.TypeState, key []string) bool {
-	bIdx, err := index.NewUniqueKey(d.before.engine, d.typeName, key...)
-	if err != nil {
-		return false
-	}
-	aIdx, err := index.NewUniqueKey(d.after.engine, d.typeName, key...)
-	if err != nil {
-		return false
-	}
-	matched := make(map[int32]bool)
-	for ob := range b.Object.Ordinals() {
-		k, ok := bIdx.RecordKey(ob)
-		if !ok {
-			change.Removed = append(change.Removed, ob)
-			continue
-		}
-		oa, found := aIdx.Find(k...)
-		if !found || matched[oa] {
-			change.Removed = append(change.Removed, ob)
-			continue
-		}
-		matched[oa] = true
-		if fields := d.changedFields(b, ob, a, oa); len(fields) > 0 {
-			change.Modified = append(change.Modified, ModifiedRecord{Before: ob, After: oa, Fields: fields})
-		}
-	}
-	for oa := range a.Object.Ordinals() {
-		if !matched[oa] {
-			change.Added = append(change.Added, oa)
-		}
-	}
-	return true
 }
 
 // byContent matches records with identical contents.
@@ -223,8 +183,11 @@ func (r *renderer) render(typeName string, ordinal int32) string {
 	switch {
 	case t.Object != nil:
 		for _, f := range t.Schema.Fields {
-			parts = append(parts, f.Name+"="+r.field(t, ordinal, f.Name))
+			if value := r.field(t, ordinal, f.Name); value != nullValue {
+				parts = append(parts, strconv.Quote(f.Name)+"="+value)
+			}
 		}
+		slices.Sort(parts)
 		return "(" + strings.Join(parts, ",") + ")"
 	case t.List != nil:
 		for e := range t.List.Values(ordinal) {
@@ -255,19 +218,26 @@ func (r *renderer) field(t read.TypeState, ordinal int32, name string) string {
 	if i < 0 {
 		return nullValue
 	}
-	f := t.Schema.Fields[i]
-	switch f.Type {
-	case schema.Reference:
+	if f := t.Schema.Fields[i]; f.Type == schema.Reference {
 		if o, ok := obj.ReadOrdinalByIndex(ordinal, i); ok {
 			return "@" + r.digest(f.ReferencedType, o)
 		}
+		return nullValue
+	}
+	return scalar(obj, ordinal, i)
+}
+
+// scalar renders a non-reference value for both key and content matching.
+// The type is significant. NaNs compare equal, signed zeroes differ.
+func scalar(obj *read.ObjectState, ordinal int32, i int) string {
+	switch obj.Schema.Fields[i].Type {
 	case schema.Int:
 		if v, ok := obj.ReadIntByIndex(ordinal, i); ok {
-			return strconv.FormatInt(int64(v), 10)
+			return "i" + strconv.FormatInt(int64(v), 10)
 		}
 	case schema.Long:
 		if v, ok := obj.ReadLongByIndex(ordinal, i); ok {
-			return strconv.FormatInt(v, 10)
+			return "l" + strconv.FormatInt(v, 10)
 		}
 	case schema.Boolean:
 		if v, ok := obj.ReadBoolByIndex(ordinal, i); ok {
@@ -275,18 +245,26 @@ func (r *renderer) field(t read.TypeState, ordinal int32, name string) string {
 		}
 	case schema.Float:
 		if v, ok := obj.ReadFloatByIndex(ordinal, i); ok {
+			if math.IsNaN(float64(v)) {
+				return "fNaN"
+			}
 			return "f" + strconv.FormatUint(uint64(math.Float32bits(v)), 16)
 		}
 	case schema.Double:
 		if v, ok := obj.ReadDoubleByIndex(ordinal, i); ok {
+			if math.IsNaN(v) {
+				return "dNaN"
+			}
 			return "d" + strconv.FormatUint(math.Float64bits(v), 16)
 		}
 	case schema.String:
-		if v, ok := obj.ReadStringByIndex(ordinal, i); ok {
-			return strconv.Quote(v)
+		// Compare stored UTF-16 units. Decoding as Go strings would
+		// collapse distinct unpaired surrogates to the replacement rune.
+		if v, ok := obj.VarBytes(ordinal, i); ok {
+			return strconv.Quote(string(v))
 		}
 	case schema.Bytes:
-		if v, ok := obj.ReadBytesByIndex(ordinal, i); ok {
+		if v, ok := obj.VarBytes(ordinal, i); ok {
 			return "x" + hex.EncodeToString(v)
 		}
 	}

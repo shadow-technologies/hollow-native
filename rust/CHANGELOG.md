@@ -88,6 +88,10 @@ code; the optional feature `derive` adds the macro crate, which depends on
 - **Indexes** (`index`): unique key (Java's `HollowPrimaryKeyIndex`) and
   hash indexes (`HollowHashIndex`) over any read state; a unique key index
   follows deltas incrementally, as Java's does.
+- **Inspection**. Compare independent states by primary key or content
+  with `diff::objects` and `history::diff_objects`, retain a bounded set
+  of versions with `history::History` and print records as text or JSON
+  with `stringifier::object` and `stringifier::object_json`.
 - **Schemas** (`schema`): schemas valid by construction, the schema
   language parser and printer, and the binary schema encoding.
 - **Blobs** (`blob`): blob identities and headers, header tags, decoding

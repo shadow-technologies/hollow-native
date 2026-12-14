@@ -23,6 +23,8 @@
 //! | [`write`](mod@write) | `HollowWriteStateEngine`, `HollowBlobWriter` | The write state: records added from any number of threads; snapshots, deltas and reverse deltas; mutations; compaction. |
 //! | [`read`] | `HollowReadStateEngine`, `HollowBlobReader`, `HollowChecksum` | Immutable read states loaded from snapshots and moved by deltas; records read in place; filters, hash-key lookups, checksums. |
 //! | [`index`] | `HollowPrimaryKeyIndex`, `HollowHashIndex` | Unique key and hash indexes over any read state. |
+//! | [`diff`], [`history`] | `HollowDiff`, `HollowHistory` | Compare states by key or content and retain a bounded set of versions. |
+//! | [`stringifier`] | `HollowRecordStringifier`, `HollowRecordJsonStringifier` | Print an object and its references as text or JSON. |
 //! | [`schema`] | `HollowSchema`, `HollowSchemaParser` | The data model's types, the schema language, and their binary form. |
 //! | [`blob`] | `HollowBlobHeader`, `BlobCompressor` | Blob identities and headers, decoding errors, compression hooks, the filesystem layout's announcement file. |
 //!
@@ -147,11 +149,14 @@
 pub mod blob;
 pub mod codegen;
 pub mod consumer;
+pub mod diff;
+pub mod history;
 pub mod index;
 pub mod model;
 pub mod producer;
 pub mod read;
 pub mod schema;
+pub mod stringifier;
 pub mod write;
 
 /// `#[derive(Hollow)]`: maps a struct with named fields or a fieldless enum
