@@ -27,6 +27,14 @@ Current status:
 - The upstream Java implementation is included as the reference under
   `third_party/hollow-java`.
 
+How far to trust it: this is new code at version 0. It has not yet run in a
+production service. It was written with AI assistance (Anthropic's Claude),
+and no person has reviewed it line by line. What stands behind it is the
+parity suite, which compares each implementation with Java Hollow on every
+change, and code reviews by separate AI agents whose findings were fixed
+with tests. Try it against your own data before you depend on it: a consumer
+running next to a Java one, compared by checksum, is a cheap way to do that.
+
 The Go module is `github.com/shadow-technologies/hollow-native/go`, released
 with tags `go/vX.Y.Z`; it is at version 0, where the API may still change in
 a minor release. Install it with:
