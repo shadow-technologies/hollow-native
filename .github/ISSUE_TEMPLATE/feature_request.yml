@@ -13,6 +13,7 @@ body:
       label: Implementation
       options:
         - Go
+        - Rust
         - Documentation
         - Parity suite or tooling
     validations:
@@ -28,7 +29,7 @@ body:
     id: proposal
     attributes:
       label: Proposal
-      description: The API or behaviour you propose. If Java Hollow has the feature, name the Java classes and say whether the Go version should follow them.
+      description: The API or behaviour you propose. If Java Hollow has the feature, name the Java classes and say whether the native implementation should follow them.
     validations:
       required: true
   - type: textarea

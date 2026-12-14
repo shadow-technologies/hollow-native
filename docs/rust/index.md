@@ -19,7 +19,7 @@ of this section link to the concepts as they use them.
 | Release | <span class="hn-status" data-status="alpha">alpha</span> Not yet released: nothing is on crates.io yet. The first release will be version 0.1.0, and while the major version is 0, a minor release may change the API, never a patch release. |
 | Requires | Rust 1.85 or later (edition 2024); no dependencies (the `derive` feature adds the macro crate, which uses `syn`, `quote` and `proc-macro2` at compile time) |
 | Compatibility with Java Hollow 7.17.0 | <span class="hn-status" data-status="parity">parity</span> The parity suite finds no difference; see [Status by area](../compatibility/status.md). |
-| Performance against Java | At or below Java on every metric of the provisional recorded run; see [Measured performance](../compatibility/performance.md#rust). |
+| Performance against Java | [Measured performance](../compatibility/performance.md#rust). |
 
 The crate covers the core of Java Hollow: the producer and the incremental
 producer, the consumer, the read and write states, indexes, the object

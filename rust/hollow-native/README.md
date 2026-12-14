@@ -22,12 +22,10 @@ establishes, by running this crate and Java Hollow over the same scenarios
 and comparing what each produces and reads. It finds no difference from
 Java Hollow 7.17.0.
 
-How far to trust it: this is new code. It has not yet run in a production
-service. It was written with AI assistance (Anthropic's Claude), and no
-person has reviewed it line by line. What stands behind it is the parity
-suite, and code reviews by separate AI agents whose findings were fixed with
-tests. Try it against your own data before you depend on it: a consumer
-running next to a Java one, compared by checksum, is a cheap way to do that.
+This is new, version 0 software. It was written with AI assistance, has not
+yet had a human code review and has not run in production. Before relying
+on it, run a consumer alongside Java Hollow and compare checksums at the
+same versions of your data.
 
 Releases will follow [semantic versioning](https://semver.org). While the
 major version is 0, a minor release may change the API, and a patch
