@@ -49,6 +49,12 @@ is in
 
 ### Fixed
 
+- The performance comparison now checks the digest and phase counts in
+  every process, including the optional baseline. The producer benchmark
+  folds the number of distinct records in each cycle into its digest.
+  Previously all drivers reported zero for that workload, and only the
+  first process of each workload was checked. External drivers should
+  follow the updated `bench` protocol in `parity/README.md`.
 - On Unix, interrupting a parity run now stops the driver group and
   terminates the caller even when the driver exits immediately. Previously
   the caller could return success before the interrupt was delivered.

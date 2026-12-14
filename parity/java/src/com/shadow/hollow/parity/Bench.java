@@ -446,6 +446,7 @@ final class Bench {
             writer.writeSnapshot(out);
             snapshotNs[i] = System.nanoTime() - start;
             r.counters.put("snapshotBytes", (long) out.size());
+            r.digest = r.digest * 31 + populatedTotal(engine);
 
             if (second != null) {
                 out.reset();
@@ -458,6 +459,7 @@ final class Bench {
                 deltaNs[i] = System.nanoTime() - start;
                 r.counters.put("deltaBytes", (long) deltaBytes);
                 r.counters.put("reverseDeltaBytes", (long) (out.size() - deltaBytes));
+                r.digest = r.digest * 31 + populatedTotal(engine);
             }
         }
         r.phaseNanos.put("snapshot-cycle", snapshotNs);

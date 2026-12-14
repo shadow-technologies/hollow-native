@@ -68,6 +68,13 @@ fn populate(
     Ok(())
 }
 
+fn populated_total(state: &WriteState, schemas: &[Schema]) -> u64 {
+    schemas
+        .iter()
+        .map(|s| state.populated_count(s.name()).unwrap_or(0) as u64)
+        .sum()
+}
+
 /// Populates a write state and writes a snapshot, then populates the next
 /// cycle and writes the delta and reverse delta.
 pub(super) fn produce(
@@ -106,6 +113,10 @@ pub(super) fn produce(
         snapshot.ns.push(start.elapsed().as_nanos());
         r.counters.retain(|(n, _)| *n != "snapshotBytes");
         r.counters.push(("snapshotBytes", out.len() as i64));
+        r.digest = r
+            .digest
+            .wrapping_mul(31)
+            .wrapping_add(populated_total(&state, &schemas));
         if let Some(delta) = &mut delta {
             out.clear();
             let start = Instant::now();
@@ -120,6 +131,10 @@ pub(super) fn produce(
             r.counters.push(("deltaBytes", delta_bytes as i64));
             r.counters
                 .push(("reverseDeltaBytes", (out.len() - delta_bytes) as i64));
+            r.digest = r
+                .digest
+                .wrapping_mul(31)
+                .wrapping_add(populated_total(&state, &schemas));
         }
         retained = Some(state);
     }
@@ -171,10 +186,7 @@ pub(super) fn populate_concurrent(
         for result in results {
             result?;
         }
-        let total = schemas
-            .iter()
-            .map(|s| state.populated_count(s.name()).unwrap_or(0) as u64)
-            .sum();
+        let total = populated_total(&state, &schemas);
         Ok((elapsed, total))
     };
     // Phase names are static in the result; the worker count is known only

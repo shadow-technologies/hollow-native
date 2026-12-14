@@ -99,7 +99,7 @@ func TestPerfReportMarkdownWithBaseline(t *testing.T) {
 		"| Metric | Java | rust | go | Ratio | vs go | |",
 		"| retained heap | 100 B | 50 B | 40 B | 0.50 | 1.25 | ok, **worse than go** |",
 		"| process CPU time | 100.0 ns | 50.0 ns | – | 0.50 | – | ok |",
-		"**Baseline results differ:** go did not compute Java's digest",
+		"**Baseline results differ:** go did not match Java's digest or phase counts",
 		"**rust could not run this workload:**",
 		"**The baseline, go, could not run this workload:**",
 		"1 of 1 metrics compared with go are worse than go's (informational).",
@@ -122,5 +122,55 @@ func TestPerfReportMarkdownWithBaseline(t *testing.T) {
 	r.Baseline = ""
 	if md := r.Markdown(); !strings.Contains(md, "| Metric | Java | rust | Ratio | |") || strings.Contains(md, "vs go") {
 		t.Errorf("markdown without a baseline:\n%s", md)
+	}
+}
+
+func TestSameWorkChecksEveryProcess(t *testing.T) {
+	samples := func() []perfSample {
+		s := perfSamples("123", 1, 2, 3)
+		for i := range s {
+			if err := json.Unmarshal([]byte(`{"phases":{"scan":{"ops":5,"ns":[10,20]}}}`), &s[i].out); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return s
+	}
+	ref := samples()
+	if !sameWork(ref, samples(), 2) {
+		t.Fatal("matching results rejected")
+	}
+	for _, change := range []string{"digest", "phase", "operations", "timings"} {
+		t.Run(change, func(t *testing.T) {
+			got := samples()
+			last := &got[2].out
+			p := last.Phases["scan"]
+			switch change {
+			case "digest":
+				last.Digest = "456"
+			case "phase":
+				delete(last.Phases, "scan")
+			case "operations":
+				p.Ops++
+				last.Phases["scan"] = p
+			case "timings":
+				p.Ns = p.Ns[:1]
+				last.Phases["scan"] = p
+			}
+			if sameWork(ref, got, 2) {
+				t.Fatal("mismatch in last process went undetected")
+			}
+		})
+	}
+}
+
+func TestRunPerfRejectsEmptyRuns(t *testing.T) {
+	for _, o := range []PerfOptions{
+		{Records: 1, Iterations: 1},
+		{Records: 1, Runs: 1},
+		{Iterations: 1, Runs: 1},
+	} {
+		if _, err := RunPerf("", "test", nil, "", o); err == nil || !strings.Contains(err.Error(), "positive") {
+			t.Errorf("RunPerf(%+v) returned %v", o, err)
+		}
 	}
 }

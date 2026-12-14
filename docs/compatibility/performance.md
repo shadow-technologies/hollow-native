@@ -30,8 +30,9 @@ The comparison is kept honest by construction:
 
 * **Same inputs.** Read workloads consume blobs Java produced, so a producer
   defect in the implementation cannot skew them.
-* **Same work.** Every workload folds what it read into a digest; if the two
-  digests differ, the report says so.
+* **Same work.** Every process must match Java's digest and phase counts.
+  The write benchmarks check distinct record counts. The functional suite
+  checks the contents of the records.
 * **Fresh processes.** Process metrics include runtime start-up and JIT
   warm-up, which is what a deployment pays.
 

@@ -187,7 +187,7 @@ func TestPerformance(t *testing.T) {
 		if w.ImplError != "" {
 			continue
 		}
-		require(w.Name, "results-match", !w.ResultsMatch, "implementations computed different results")
+		require(w.Name, "results-match", !w.ResultsMatch, "a digest or phase count differed from Java")
 		for _, m := range w.Metrics {
 			slug := strings.NewReplacer(" ", "-", ",", "").Replace(m.Metric)
 			require(w.Name, slug, m.Worse, "worse than the reference")
