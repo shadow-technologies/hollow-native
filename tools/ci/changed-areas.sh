@@ -59,18 +59,19 @@ docs=false
 fixtures=false
 workflows=false
 
-# changed prints the changed files, each followed by a NUL.
-changed() {
-  if $from_stdin; then
-    tr '\n' '\0'
-  else
-    git diff --name-only -z "$base" "$head"
-  fi
-}
-
-if ! $from_stdin && { [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; }; then
+if ! $from_stdin && { [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{tree}" 2>/dev/null; }; then
   code=true rust=true docs=true fixtures=true workflows=true
 else
+  # Finish the comparison before reporting any areas. A failed command in
+  # process substitution would otherwise look like an empty diff.
+  paths="$(mktemp)"
+  trap 'rm -f "$paths"' EXIT
+  if $from_stdin; then
+    tr '\n' '\0' > "$paths"
+  else
+    # A move affects both the deleted path and the added path.
+    git diff --no-renames --name-only -z "$base" "$head" -- > "$paths"
+  fi
   while IFS= read -r -d '' file; do
     case "$file" in
       .github/workflows/ci.yml | tools/ci/*)
@@ -120,7 +121,7 @@ else
         rust=true
         ;;
     esac
-  done < <(changed)
+  done < "$paths"
 fi
 
 echo "code=$code"
