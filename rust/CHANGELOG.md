@@ -10,6 +10,8 @@ the API; a patch release never does. The release policy is in
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-15
+
 The first release of the Rust implementation of Hollow, a native port of
 Netflix's Java Hollow: the crates `hollow-native` (the library) and
 `hollow-native-derive` (`#[derive(Hollow)]`, released with it as a pair).
@@ -130,9 +132,13 @@ ones a migration meets first:
 
 ### Not ported
 
-Listed, with what to use instead, on
-[Not ported](https://github.com/shadow-technologies/hollow-native/blob/main/docs/compatibility/not-ported.md#rust): the command-line
-tools (Go's work on any blob store), the diff, history, stringifier,
-traversal and field-match query tools, the partitioned ordinal map, the single producer
-enforcer, vetoable listeners, an async API and a compression codec; Java's
-web UIs and format adapters are out of scope.
+See [Not ported](https://github.com/shadow-technologies/hollow-native/blob/main/docs/compatibility/not-ported.md#rust)
+for alternatives to the command-line tools, traversal and field-match
+queries, the partitioned ordinal map, the single producer enforcer,
+vetoable listeners, an async API and a compression codec. Rust's inspection
+APIs omit Java's custom match paths, diff statistics, compact historical
+storage and Java-specific formatting options. Java's web UIs and format
+adapters are out of scope.
+
+[Unreleased]: https://github.com/shadow-technologies/hollow-native/compare/rust/v0.1.0...HEAD
+[0.1.0]: https://github.com/shadow-technologies/hollow-native/releases/tag/rust/v0.1.0

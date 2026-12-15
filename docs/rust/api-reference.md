@@ -8,11 +8,10 @@ it. After it you can find the documentation of any item these pages mention.
 
 ## Reading the crate documentation
 
-From the crate's first release on, its documentation is on docs.rs, at
-`https://docs.rs/hollow-native`; API links on this site, such as
-[`ReadState`][hollow_native::read::ReadState], point there. Until then, and
-for any version you have checked out, build it from the `rust` directory of
-a clone, with the derive macro included, and open it in a browser:
+API links on this site, such as [`ReadState`][hollow_native::read::ReadState],
+point to [docs.rs](https://docs.rs/hollow-native). To build the documentation
+for a local checkout with the derive macro included and open it in a
+browser, run this command from the `rust` directory.
 
 ```bash
 cargo doc -p hollow-native --features derive --no-deps --open

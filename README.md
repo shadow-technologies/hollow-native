@@ -6,9 +6,8 @@ write Java Hollow snapshots, deltas and reverse deltas. A Java producer can
 serve Go and Rust consumers, and a Go or Rust producer can serve Java ones.
 
 - [Go](go/README.md) is released as a module. It requires Go 1.23 or later.
-- [Rust](rust/hollow-native/README.md) requires Rust 1.85 or later. The
-  library and its optional derive macro are available from this repository
-  ahead of their first crates.io release.
+- [Rust](rust/hollow-native/README.md) requires Rust 1.85 or later. Enable
+  the optional `derive` feature for a typed API generated from your structs.
 
 This is new, version 0 software. It was written with AI assistance, has not
 yet had a human code review and has not run in production. Before relying
@@ -31,6 +30,18 @@ go get github.com/shadow-technologies/hollow-native/go@latest
 
 [`go/README.md`](go/README.md) has an example and the package list, and
 [`go/CHANGELOG.md`](go/CHANGELOG.md) what each release contains.
+
+To install the Rust crate with `#[derive(Hollow)]`, run
+
+```bash
+cargo add hollow-native@0.1 --features derive
+```
+
+See the [Rust example](rust/hollow-native/README.md#example),
+[API documentation](https://docs.rs/hollow-native) and
+[Rust changelog](rust/CHANGELOG.md). The library and its derive macro
+share a single version and tag (`rust/vX.Y.Z`).
+
 [RELEASING.md](RELEASING.md) describes versioning, the supported Go and Rust
 versions and how releases are made.
 
@@ -53,7 +64,7 @@ structure a new language section follows.
 
 | Java Hollow | Go | Rust |
 | --- | --- | --- |
-| 7.17.0 | v0.1.0 to v0.1.1 | not released yet |
+| 7.17.0 | v0.1.0 to v0.1.1 | v0.1.0 |
 
 <!-- versions:matrix:end -->
 

@@ -131,7 +131,7 @@
 //!
 //! Compatibility with Java Hollow 7.17.0 is what the repository's parity
 //! suite establishes, by running this crate and Java over the same
-//! scenarios; it finds no difference. The crate is not yet released.
+//! scenarios. All applicable checks pass.
 //!
 //! # Documentation
 //!

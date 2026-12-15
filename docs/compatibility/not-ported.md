@@ -39,8 +39,6 @@ are not.
 
 ## Rust
 
-The Rust crate is not yet released; this is what it does not have today.
-
 ### Producer and consumer
 
 | Java feature | Why | Instead |
@@ -65,7 +63,7 @@ The Rust crate is not yet released; this is what it does not have today.
 
 | Java feature | Why | Instead |
 | --- | --- | --- |
-| Command-line tools (Go has `hollow-query`, `hollow-checksum`, `hollow-diff`, `hollow-history`) | Not ported yet; planned after the first release. | The library calls on [Tools](../rust/tools.md#command-line-tools), or Go's tools, which read any blob store. |
+| Command-line tools (Go has `hollow-query`, `hollow-checksum`, `hollow-diff`, `hollow-history`) | Not ported. | The library calls on [Tools](../rust/tools.md#command-line-tools), or Go's tools, which read any blob store. |
 | Explorer, history and diff UIs (`hollow-explorer-ui`, `hollow-diff-ui`, `hollow-ui-tools`) | Out of scope for the core library. | [Tools](../rust/tools.md). |
 | Java-specific record formatting options | The Rust inspection formats follow the Go tools. | `stringifier::object` and `stringifier::object_json` ([Printing records](../rust/tools.md#printing-records)). |
 | `HollowDiff` field statistics and custom match paths | The Rust comparison reports changed fields and matches by schema key or content. | `diff::objects` ([Comparing two states](../rust/tools.md#comparing-two-states)). |

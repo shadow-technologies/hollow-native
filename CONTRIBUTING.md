@@ -1,8 +1,7 @@
 # Contributing to hollow-native
 
-Thank you for helping. hollow-native holds native implementations of
-Netflix's [Hollow](https://hollow.how) data format: Go (released) and Rust
-(available from source).
+Thank you for helping. hollow-native holds native Go and Rust
+implementations of Netflix's [Hollow](https://hollow.how) data format.
 Its purpose is to be compatible with Java Hollow, so most of what follows is
 about keeping that true.
 

@@ -295,9 +295,8 @@ checksum over the common schemas: 910f8339
 ## Command-line tools
 
 The Go implementation ships `hollow-codegen`, `hollow-query`,
-`hollow-checksum`, `hollow-diff` and `hollow-history`; the Rust crate ships
-no command-line tool yet, and they are planned after its first release. Until
-then:
+`hollow-checksum`, `hollow-diff` and `hollow-history`. The Rust crate provides
+library APIs for these tasks.
 
 | Go tool | In Rust |
 | --- | --- |

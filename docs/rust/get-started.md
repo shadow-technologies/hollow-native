@@ -20,23 +20,22 @@ dependencies outside the standard library. Its crate is `hollow-native`;
 the feature `derive` adds `#[derive(Hollow)]`, which maps Rust types to
 Hollow types and which every page of this section uses.
 
-The crate is **not yet released**. From its first release on, add it with:
+In your project directory, run
 
 ```bash
-cargo add hollow-native --features derive
+cargo add hollow-native@0.1 --features derive
 ```
 
-Until then, depend on the repository, where the crate is
-`rust/hollow-native` (Cargo finds it by name):
+This adds the following dependency to `Cargo.toml`.
 
 ```toml
 [dependencies]
-hollow-native = { git = "https://github.com/shadow-technologies/hollow-native", features = ["derive"] }
+hollow-native = { version = "0.1", features = ["derive"] }
 ```
 
-Releases will be tagged `rust/vX.Y.Z` and follow semantic versioning: while
-the major version is 0, a minor release (0.1 to 0.2) may change the API, a
-patch release never does, and the data format never changes. The changelog
+Releases use tags of the form `rust/vX.Y.Z` and follow semantic versioning.
+While the major version is 0, a minor release (0.1 to 0.2) may change the API.
+Patch releases preserve the API. The changelog
 (`rust/CHANGELOG.md`) says what changed and what to do, and the release
 policy is in `RELEASING.md` at the repository root.
 

@@ -41,8 +41,9 @@ so producers and consumers written in different languages share one data set.
 
 ### Rust <span class="hn-status" data-status="alpha">alpha</span>
 
-* Crate `hollow-native`, not yet released; Rust 1.85 or later, no
-  dependencies, no `unsafe` code, `#[derive(Hollow)]` for typed data.
+* Crate [`hollow-native`](https://crates.io/crates/hollow-native), Rust 1.85
+  or later, no default dependencies, no `unsafe` code. Enable the `derive`
+  feature for `#[derive(Hollow)]`.
 * <span class="hn-status" data-status="parity">parity</span> with Java Hollow
   7.17.0: the parity suite finds no difference.
 * [Rust benchmarks](compatibility/performance.md#rust) compare the same workloads with Java and Go.
