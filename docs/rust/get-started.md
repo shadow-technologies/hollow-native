@@ -20,7 +20,8 @@ dependencies outside the standard library. Its crate is `hollow-native`;
 the feature `derive` adds `#[derive(Hollow)]`, which maps Rust types to
 Hollow types and which every page of this section uses.
 
-In your project directory, run
+To install a [published version](https://crates.io/crates/hollow-native),
+run this command in your project directory.
 
 ```bash
 cargo add hollow-native@0.1 --features derive
@@ -32,6 +33,16 @@ This adds the following dependency to `Cargo.toml`.
 [dependencies]
 hollow-native = { version = "0.1", features = ["derive"] }
 ```
+
+To try a version before publication or test a local change, use a path
+dependency instead. For example, if your project and the `hollow-native`
+checkout share a parent directory, run this from your project.
+
+```bash
+cargo add --path ../hollow-native/rust/hollow-native --features derive
+```
+
+Cargo also uses the derive crate from that checkout.
 
 Releases use tags of the form `rust/vX.Y.Z` and follow semantic versioning.
 While the major version is 0, a minor release (0.1 to 0.2) may change the API.

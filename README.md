@@ -31,12 +31,15 @@ go get github.com/shadow-technologies/hollow-native/go@latest
 [`go/README.md`](go/README.md) has an example and the package list, and
 [`go/CHANGELOG.md`](go/CHANGELOG.md) what each release contains.
 
-To install the Rust crate with `#[derive(Hollow)]`, run
+For a version published on [crates.io](https://crates.io/crates/hollow-native),
+install the Rust crate with `#[derive(Hollow)]` by running
 
 ```bash
 cargo add hollow-native@0.1 --features derive
 ```
 
+To try a version before publication, follow the
+[local checkout instructions](docs/rust/get-started.md#add-the-crate).
 See the [Rust example](rust/hollow-native/README.md#example),
 [API documentation](https://docs.rs/hollow-native) and
 [Rust changelog](rust/CHANGELOG.md). The library and its derive macro
@@ -68,10 +71,11 @@ structure a new language section follows.
 
 <!-- versions:matrix:end -->
 
-Each cell lists the releases of an implementation that passed the parity
-suite in strict mode against that release of Java Hollow. Other Java Hollow
-releases are untested. [Version compatibility](docs/compatibility/versions.md)
-lists every release and says what the pairing promises.
+Each cell lists versions that passed strict parity against that Java Hollow
+release. Other Java Hollow releases are untested. The matrix updates during
+release preparation, so a version can appear here before publication.
+See [published releases](https://github.com/shadow-technologies/hollow-native/releases)
+and [what compatibility covers](docs/compatibility/versions.md).
 
 ## Contributing
 

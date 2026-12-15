@@ -6,7 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thank you for reporting a bug. Do not report security vulnerabilities here: see SECURITY.md.
+        For security vulnerabilities, use [private reporting](https://github.com/shadow-technologies/hollow-native/security/advisories/new).
+        Use synthetic data for public reports. Remove credentials, private URLs and personal data from logs and examples.
   - type: dropdown
     id: implementation
     attributes:
@@ -37,7 +38,7 @@ body:
     attributes:
       label: How to reproduce
       description: |
-        The smallest program, schema or blob that shows the problem. If the problem involves data produced or consumed by Java Hollow, say which Java Hollow version.
+        Share the smallest program, schema or synthetic blob that shows the problem. Never attach production snapshots or deltas. If Java Hollow is involved, include its version.
     validations:
       required: true
   - type: dropdown

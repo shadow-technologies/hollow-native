@@ -79,8 +79,7 @@ The Rust implementation runs the same checks as Go through its driver,
 `rust/hollow-parity`, which uses the crate's public API only, as an
 application would; the suite passes in strict mode, randomly generated data
 models included, and on Netflix's public fake-data chain
-([Test](../rust/testing.md#the-public-fake-data-set)). The crate is not yet
-released.
+([Test](../rust/testing.md#the-public-fake-data-set)).
 
 ### Consuming Java-produced data
 

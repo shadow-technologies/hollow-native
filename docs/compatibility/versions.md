@@ -44,6 +44,10 @@ the value that differs.
 
 ## Releases
 
+The dates below come from the changelogs. A version enters the matrix
+when its release PR lands. Check [GitHub Releases](https://github.com/shadow-technologies/hollow-native/releases)
+for publication status. A link below may be pending while publication runs.
+
 <!-- versions:releases:begin -->
 <!-- Generated from docs/compatibility/versions.json by go test ./internal/docsite -run TestDocsVersionMatrix -update; edit that file, not this section. -->
 
