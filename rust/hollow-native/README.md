@@ -8,7 +8,7 @@ consumers can be mixed with Java and Go ones.
 
 ## Status
 
-**Not yet released.** The crate is built in the
+The crate is built in the
 [hollow-native repository](https://github.com/shadow-technologies/hollow-native),
 alongside a Go implementation. It covers the core of Java Hollow: the
 producer and the incremental producer, the consumer, the read and write
@@ -16,18 +16,17 @@ states, indexes, the object mapper and a typed read API
 (`#[derive(Hollow)]`, or structs generated from schema text), the
 validators Java ships, filters and checksums.
 
-Compatibility with Java Hollow is not claimed by reading code: it is what
-the repository's [parity suite](https://github.com/shadow-technologies/hollow-native/blob/main/parity/README.md)
-establishes, by running this crate and Java Hollow over the same scenarios
-and comparing what each produces and reads. It finds no difference from
-Java Hollow 7.17.0.
+The [parity suite](https://github.com/shadow-technologies/hollow-native/blob/main/parity/README.md)
+checks that this crate and Java Hollow 7.17.0 can read each other's data
+and continue each other's delta chains. See the [coverage by area](https://github.com/shadow-technologies/hollow-native/blob/main/docs/compatibility/status.md#rust)
+and [deliberate differences](https://github.com/shadow-technologies/hollow-native/blob/main/docs/compatibility/differences.md#rust).
 
 This is new, version 0 software. It was written with AI assistance, has not
 yet had a human code review and has not run in production. Before relying
 on it, run a consumer alongside Java Hollow and compare checksums at the
 same versions of your data.
 
-Releases will follow [semantic versioning](https://semver.org). While the
+Releases follow [semantic versioning](https://semver.org). While the
 major version is 0, a minor release may change the API, and a patch
 release never does; the data format never changes. Each release's changes
 are in the [changelog](https://github.com/shadow-technologies/hollow-native/blob/main/rust/CHANGELOG.md),
@@ -39,7 +38,7 @@ and the policy is in
 Rust 1.85 or later (edition 2024). At run time the library uses nothing but
 the standard library, and it contains no `unsafe` code. The `derive`
 feature, off by default, adds `#[derive(Hollow)]` from the crate
-`hollow-native-derive`. From the first release on:
+`hollow-native-derive`. Add this dependency to your `Cargo.toml`.
 
 ```toml
 [dependencies]
@@ -48,12 +47,19 @@ hollow-native = { version = "0.1", features = ["derive"] }
 
 ## Example
 
-A data model as a Rust struct, a producer that publishes it to a directory,
-and a consumer that loads it with a typed primary key index (the imports
-are `hollow_native::Hollow` and items of the modules `consumer`, `model`,
-`producer` and `write`):
+Call `publish_and_read` with an empty directory to publish two movies and
+look one up by its primary key. The consumer prints `Inception (2010)`.
 
 ```rust
+use std::error::Error;
+use std::path::Path;
+
+use hollow_native::Hollow;
+use hollow_native::consumer::{Consumer, FilesystemAnnouncementWatcher, FilesystemRetriever};
+use hollow_native::model::Model;
+use hollow_native::producer::{FilesystemAnnouncer, FilesystemPublisher, Producer};
+use hollow_native::write;
+
 #[derive(Hollow)]
 struct Movie {
     #[hollow(key)]

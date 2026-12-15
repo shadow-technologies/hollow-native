@@ -243,9 +243,8 @@ was written; they are not re-run automatically.
 
 !!! rust "API links in Rust pages"
     A link such as [`ReadState`][hollow_native::read::ReadState] points at
-    the item's page on docs.rs, which serves the crate's documentation from
-    its first release on. Until then, build the same documentation from the
-    `rust` directory:
+    the item's page on docs.rs. You can also build the documentation
+    locally from the `rust` directory.
 
     ```bash
     cargo doc -p hollow-native --features derive --no-deps --open

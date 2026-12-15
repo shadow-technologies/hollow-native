@@ -13,7 +13,7 @@ this section, and how much weight to give it.
 | Implementation | Functional parity | Performance against Java | Details |
 | --- | --- | --- | --- |
 | Go | <span class="hn-status" data-status="parity">parity</span> no open difference | [Go results](performance.md#go) | [Status by area](status.md#go) |
-| Rust | <span class="hn-status" data-status="parity">parity</span> no open difference (not yet released) | [Rust results](performance.md#rust) | [Status by area](status.md#rust) |
+| Rust | <span class="hn-status" data-status="parity">parity</span> no open difference | [Rust results](performance.md#rust) | [Status by area](status.md#rust) |
 
 ## The reference
 

@@ -5,7 +5,7 @@ a native Rust implementation of [Netflix Hollow](https://github.com/Netflix/holl
 
 ## Status
 
-**In development, not yet released.** It is built in the
+The macro is built in the
 [hollow-native repository](https://github.com/shadow-technologies/hollow-native)
 and released with `hollow-native` as a pair, with the same version: the
 code the macro generates calls the library's runtime, and the library
@@ -21,9 +21,7 @@ Do not depend on this crate directly: enable the `derive` feature of
 hollow-native = { version = "0.1", features = ["derive"] }
 ```
 
-(from the first release on).
-
-With `use hollow_native::Hollow;`:
+Import the macro with `use hollow_native::Hollow;` and derive it on your struct.
 
 ```rust
 #[derive(Hollow)]
