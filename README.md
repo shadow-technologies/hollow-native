@@ -53,7 +53,7 @@ structure a new language section follows.
 
 | Java Hollow | Go | Rust |
 | --- | --- | --- |
-| 7.17.0 | v0.1.0 | not released yet |
+| 7.17.0 | v0.1.0 to v0.1.1 | not released yet |
 
 <!-- versions:matrix:end -->
 

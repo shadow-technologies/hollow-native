@@ -11,10 +11,21 @@ is in
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-14
+
+This patch fixes producer restores, incremental updates, integrity checks
+and record comparisons. Filesystem consumers can now find a requested
+delta directly. When restoring a producer, load the whole state without
+filtering. Give a field a new name if its type changes, and use a new
+collection type name if its element, key, value or hash key changes.
+
+Verified against **Java Hollow 7.17.0** with the strict parity suite.
+Requires Go 1.23 or later and only the standard library.
+
 ### Added
 
-- **Parity suite** (`parity`), ready for a second implementation; all
-  changes are additions, so code using the package still compiles:
+- **Parity suite** (`parity`) now supports comparisons between Java, Go
+  and Rust.
   - `ExecDriver.Timeout` and the `TimeoutDriver` interface
     (`RunTimeout`), which `ExecDriver` implements. `Suite` now kills an
     external driver's command, with every process it started (its process
@@ -34,11 +45,14 @@ is in
   - `PerfOptions.SourceDirs` and `PerfEnvironment.BaselineToolchain`. The
     new JSON fields are omitted when empty, so a report without a baseline
     is serialized exactly as before.
-  - `TestPerformance` and `TestPublicFakeData` take the implementation
-    from `-parity.impl` (`go`, or `name=command ...` for an external
-    driver), as `TestParity` already did. They also take the flags
-    `-parity.impl.toolchain`, `-parity.perf.baseline` and
-    `-parity.perf.baseline.toolchain`.
+  - `TestPerformance` and `TestPublicFakeData` select the implementation
+    with `-parity.impl`, as `TestParity` already did. Use
+    `-parity.fakedata.also` to check two native implementations against
+    the same Java digests on Netflix's public catalog.
+  - `TestRefreshPerformance` measures sustained consumer refreshes on a
+    generated catalog or an existing store. It checks every transition
+    and the final digest, and reports p50, p95 and p99 latency and
+    allocation counters with their runtime-specific scope.
 - `read.Engine.Filtered` reports whether an engine was read with a filter
   that left out a type or a field.
 - `checksum.ForEngineWithCommonSchemas` and `checksum.ForTypeWithSchema`:
@@ -46,6 +60,12 @@ is in
   whose data model differs (Java's
   `HollowChecksum.forStateEngineWithCommonSchemas` and
   `HollowTypeReadState.getChecksum(withSchema)`).
+
+### Changed
+
+- `consumer.FilesystemRetriever` checks for the exact forward or reverse
+  delta before listing the store. Requests for the latest version and
+  refreshes without a direct delta still use the usual selection rules.
 
 ### Fixed
 
@@ -277,5 +297,6 @@ matter only to code written against an untagged commit.
   and `Engine.SetTypeResharding` (Java's `setTargetMaxTypeShardSize` and
   `allowTypeResharding`).
 
-[Unreleased]: https://github.com/shadow-technologies/hollow-native/compare/go/v0.1.0...HEAD
+[Unreleased]: https://github.com/shadow-technologies/hollow-native/compare/go/v0.1.1...HEAD
+[0.1.1]: https://github.com/shadow-technologies/hollow-native/compare/go/v0.1.0...go/v0.1.1
 [0.1.0]: https://github.com/shadow-technologies/hollow-native/releases/tag/go/v0.1.0
