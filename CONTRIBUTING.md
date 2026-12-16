@@ -12,10 +12,16 @@ describes, not in issues.
 ## Before you start
 
 For a bug, open an issue with what you did, what you expected and what
-happened; a blob, or a program that writes one, that shows the problem is the
-best reproduction. For a new feature or a change of behaviour or API, open an
-issue to discuss it before writing much code: the design follows Java Hollow
-unless there is a reason not to, and the reason belongs in the issue.
+happened. A small program that writes a synthetic blob makes a useful
+reproduction. Keep production snapshots, deltas, credentials and personal
+data out of issues, pull requests and test fixtures.
+
+For a new feature or a change of behaviour or API, open an issue to discuss
+it before writing much code. Explain any departure from Java Hollow's design.
+
+If you don't have write access, fork the repository and open a pull request
+from a branch in your fork against `main`. A maintainer may need to approve
+the workflow run before you see test results.
 
 ## Building and testing
 

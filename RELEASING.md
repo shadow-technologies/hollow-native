@@ -233,6 +233,24 @@ which a procedural macro needs, and on nothing else. Neither has dev-dependencie
 (`cargo-semver-checks`) are installed binaries at a pinned version, never
 dependencies.
 
+## Before making the repository public
+
+- [ ] Review the history reachable from branches, tags and pull requests,
+      including commit email addresses. Check issue and review text,
+      release assets, Actions artifacts and [workflow logs](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility).
+      Resolve any exposure before changing visibility.
+- [ ] Check repository access, branch and tag rules, and the runners
+      available to pull requests. Use GitHub-hosted runners for public
+      contributions. Review workflow changes and the code they run before
+      [approving a fork run](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks).
+- [ ] As soon as the repository is public, enable private vulnerability
+      reporting and verify the link in [SECURITY.md](SECURITY.md). Check
+      fork approval settings, secret scanning and push protection. Confirm
+      that branch and tag protections still apply.
+- [ ] Verify a public Go install from a clean module without private
+      credentials. Complete the [Rust setup](#before-the-first-rust-release-only)
+      before pushing a Rust release tag.
+
 ## Release procedure (Go)
 
 A maintainer with write access to the repository follows these steps. The
@@ -404,6 +422,10 @@ branch) apply here too.
 
 - [ ] Each maintainer who will own the crates has a crates.io account
       (crates.io signs in with GitHub) with a verified email address.
+- [ ] Check both crate names again before tagging. If a name has been
+      claimed, verify ownership before continuing. The workflow skips
+      versions already in the registry during recovery, so a version
+      lookup alone cannot establish that the package is ours.
 - [ ] Tags matching `rust/v*` are protected (a tag ruleset), as `go/v*`
       tags are, so that only maintainers can create them and nobody can
       move or delete one.
@@ -422,19 +444,29 @@ branch) apply here too.
   2. Create a crates.io API token (Account Settings, API Tokens) with the
      scope `publish-new`, limited to the crates `hollow-native` and
      `hollow-native-derive`, expiring the next day.
-  3. Publish from the tag, in dependency order (the derive crate first,
-     because the library requires it from crates.io), without saving the
-     token anywhere:
+  3. The crate owner runs the following in Bash from a clean clone. Check
+     that the printed commit matches the waiting workflow run before
+     entering the token. The subshell stops on the first failure and
+     discards its token on exit. The library needs the derive crate first.
 
-         git fetch origin --tags
-         git switch --detach rust/v0.1.0
-         cd rust
-         read -rs CARGO_REGISTRY_TOKEN && export CARGO_REGISTRY_TOKEN
-         cargo publish --locked -p hollow-native-derive
-         cargo publish --locked -p hollow-native
-         unset CARGO_REGISTRY_TOKEN
+         (
+           set +x
+           set -e
+           git fetch origin --tags
+           git switch --detach rust/v0.1.0
+           git rev-parse HEAD
+           cd rust
+           read -rsp 'crates.io token: ' token
+           echo
+           test -n "$token"
+           CARGO_REGISTRY_TOKEN="$token" cargo publish --locked -p hollow-native-derive
+           CARGO_REGISTRY_TOKEN="$token" cargo publish --locked -p hollow-native
+         )
 
-  4. Revoke the token on crates.io.
+  4. Revoke the token on crates.io even if either command failed. If only
+     the derive crate was uploaded, resolve the failure and repeat the
+     process for the library alone. Confirm both versions are present
+     before proceeding.
   5. Configure Trusted Publishing for each crate (the crate's Settings on
      crates.io, Trusted Publishing, add a GitHub publisher): repository
      owner `shadow-technologies`, repository `hollow-native`, workflow
@@ -443,10 +475,10 @@ branch) apply here too.
      finds both versions on crates.io and skips them, and the workflow
      creates the GitHub release.
 
-  Without a required review on the environment, the publish job fails
-  instead, because no Trusted Publishing is configured yet: do steps 2 to
-  5, then re-run the failed jobs. A crate published for the first time in a
-  later release (a new published crate) needs the same steps.
+  If the publish job starts without waiting for review, check the
+  environment rules and publication status before proceeding. Fix the
+  approval rule and re-run the failed job so it pauses for review.
+  A new crate added in a later release needs the same initial setup.
 - [ ] Add a second owner to each crate, so that losing one account does not
       orphan them: `cargo owner --add <github-login> hollow-native` (and
       `hollow-native-derive`), which the invitee accepts on crates.io; or a
