@@ -9,7 +9,7 @@
 # Usage: tools/ci/changed-areas-test.sh
 set -euo pipefail
 
-script="$(dirname "$0")/changed-areas.sh"
+script="$(cd "$(dirname "$0")" && pwd)/changed-areas.sh"
 failures=0
 
 # check PATHS EXPECTED: PATHS are space separated; EXPECTED lists the areas
@@ -76,6 +76,32 @@ check ".github/ISSUE_TEMPLATE/bug_report.yml"     "none"
 check "rust/hollow-native/src/lib.rs docs/rust/index.md" "rust docs"
 check "go/read/object.go rust/hollow-native/src/lib.rs"   "code rust"
 check "parity/known-gaps/go.txt parity/known-gaps/rust.txt" "code rust"
+
+# Exercise the Git path too. The same bytes moving between areas must
+# trigger both sets of checks, regardless of Git's rename detection.
+repo="$(mktemp -d)"
+trap 'rm -rf "$repo"' EXIT
+(
+  cd "$repo"
+  git init -q
+  git config diff.renames true
+  mkdir go rust
+  echo example > go/example.go
+  git add go
+  before="$(git write-tree)"
+  git mv go/example.go rust/example.rs
+  after="$(git write-tree)"
+  got="$("$script" "$before" "$after")"
+  expected="$(printf '%s\n' go/example.go rust/example.rs | "$script" --files)"
+  if [[ "$got" != "$expected" ]]; then
+    echo "FAIL: a cross-area move produced [$got], want [$expected]" >&2
+    exit 1
+  fi
+  if "$script" "$before" missing-revision >/dev/null 2>&1; then
+    echo "FAIL: accepted an invalid diff as a successful comparison" >&2
+    exit 1
+  fi
+)
 
 if ((failures > 0)); then
   echo "$failures case(s) failed" >&2
