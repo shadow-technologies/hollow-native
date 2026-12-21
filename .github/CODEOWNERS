@@ -1,0 +1,8 @@
+# Changes to workflows, release tooling and security policy need maintainer review.
+/.github/              @RaymondWilkinson
+/tools/ci/             @RaymondWilkinson
+/tools/release/        @RaymondWilkinson
+/tools/java-fixtures/  @RaymondWilkinson
+/.gitmodules           @RaymondWilkinson
+/RELEASING.md          @RaymondWilkinson
+/SECURITY.md           @RaymondWilkinson
