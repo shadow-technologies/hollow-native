@@ -91,3 +91,5 @@ if [[ -n "$base" ]]; then
 fi
 echo "error: incompatible API changes from $base_ref (no BASE_VERSION given to apply the version policy to)" >&2
 exit 1
+
+# Temporary branch protection check.
