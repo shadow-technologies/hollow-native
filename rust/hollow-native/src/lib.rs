@@ -129,9 +129,9 @@
 //! and states are immutable values shared through `Arc`. Corrupt or
 //! truncated blobs are errors, never panics.
 //!
-//! Compatibility with Java Hollow 7.17.0 is what the repository's parity
-//! suite establishes, by running this crate and Java over the same
-//! scenarios. All applicable checks pass.
+//! The repository's parity suite runs this crate and the
+//! [pinned Java Hollow reference](https://github.com/Netflix/hollow/commit/b1410e64a0ff30031b4aa4961e31931cb852531e)
+//! over the same scenarios to check compatibility in both directions.
 //!
 //! # Documentation
 //!

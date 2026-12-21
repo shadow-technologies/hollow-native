@@ -621,12 +621,12 @@ func (c *Consumer) applySnapshotPlan(ctx context.Context, plan UpdatePlan, ls *l
 	h := &holder{version: snap.ToVersion, engine: engine, lineage: c.lineages}
 	ls.blobLoaded(snap)
 	c.publish(h)
-	c.holds.snapshotLoaded(old, h)
+	oldLineage := c.holds.swapLineage(nil)
 	ls.snapshotApplied(h.version, h.engine)
 	for _, d := range plan[1:] {
 		if h, err = c.applyDelta(ctx, h, d, ls, true); err != nil {
 			c.publish(old)
-			c.holds.snapshotReverted(old)
+			c.holds.swapLineage(oldLineage)
 			return err
 		}
 	}

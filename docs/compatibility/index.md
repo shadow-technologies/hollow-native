@@ -17,11 +17,9 @@ this section, and how much weight to give it.
 
 ## The reference
 
-The reference is Java Hollow 7.17.0, included in this repository as the git
-submodule `third_party/hollow-java` at a pinned commit
-([Reference baseline](reference-baseline.md)). Every fixture and comparison
-uses that version; upgrading it means regenerating the fixtures and updating
-these pages in the same change. [Version compatibility](versions.md) shows
+The parity suite runs against the [pinned Java Hollow commit](reference-baseline.md)
+in the `third_party/hollow-java` submodule. This commit can be newer than the
+latest tagged Java release. [Version compatibility](versions.md) shows
 which Java Hollow release each release of an implementation was verified
 against.
 

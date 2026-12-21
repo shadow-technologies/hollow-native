@@ -15,7 +15,7 @@ on it, run a consumer alongside Java Hollow and compare checksums at the
 same versions of your data.
 
 Both implementations pass the [parity suite](parity/README.md) against
-Java Hollow 7.17.0. See [coverage by area](docs/compatibility/status.md),
+the [pinned Java Hollow commit](docs/compatibility/reference-baseline.md). See [coverage by area](docs/compatibility/status.md),
 [deliberate differences](docs/compatibility/differences.md),
 [features outside the port](docs/compatibility/not-ported.md) and
 [performance measurements](docs/compatibility/performance.md).

@@ -20,10 +20,9 @@ use crate::read::ReadState;
 /// work and reads everything through it: the state and its attachments
 /// always belong to the same version, however the consumer has moved on.
 ///
-/// A bundle held keeps its version in memory (and, through its state, the
-/// record of the deltas applied since, so that two bundles can be compared
-/// with [`ReadState::changes_since`]). This is how a version is *held*
-/// (Java's `holdVersion`): keep the `Arc` as long as the version is needed.
+/// Keep the `Arc` for as long as you need this version. It retains the
+/// state and the record of subsequent deltas, so you can compare two
+/// bundles on the same delta chain with [`ReadState::changes_since`].
 pub struct Bundle {
     version: Option<i64>,
     state: ReadState,

@@ -10,6 +10,14 @@ the API; a patch release never does. The release policy is in
 
 ## [Unreleased]
 
+### Changed
+
+Java Hollow removed version holds in 7.17.1. Rust readers can still
+retain a bundle and compare versions with `ReadState::changes_since`.
+
+The Java reference advanced to [`b1410e64a`](https://github.com/Netflix/hollow/commit/b1410e64a0ff30031b4aa4961e31931cb852531e),
+two commits after 7.17.1. The blob format is unchanged.
+
 ## [0.1.0] - 2026-12-15
 
 The first release of the Rust implementation of Hollow, a native port of

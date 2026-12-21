@@ -1,6 +1,6 @@
 # Reference baseline
 
-The implementations in this repository take one release of Java Hollow as
+The implementations in this repository use a specific Java Hollow commit as
 their behavioural reference. This page records which one, where it lives in
 the repository, and what changing it involves. After it you know which Java
 version "parity" refers to.
@@ -10,10 +10,20 @@ version "parity" refers to.
 
 | | |
 | --- | --- |
-| Release | Java Hollow 7.17.0 |
+| Release | Java Hollow 7.17.1 |
 | Submodule path | `third_party/hollow-java` |
 | Remote | `https://github.com/Netflix/hollow.git` |
-| Commit | `8cb5086a8cd41d0469a4d2ee475972749b725a17` (tag `v7.17.0`) |
+| Commit | [`b1410e64a0ff30031b4aa4961e31931cb852531e`](https://github.com/Netflix/hollow/commit/b1410e64a0ff30031b4aa4961e31931cb852531e) |
+
+The release row identifies the most recent tag on the pinned commit's history.
+Tests run against the exact commit, two commits after `v7.17.1`.
+
+[Changes since 7.17.0](https://github.com/Netflix/hollow/compare/v7.17.0...b1410e64a0ff30031b4aa4961e31931cb852531e)
+include the removal of Java version holds in 7.17.1. Go still supports
+[`HoldVersion`](../go/consume.md#version-holds) and Rust callers can keep
+[a bundle](../rust/consume.md#version-holds). The two later commits optimize
+array copies and Java object hash codes. The schema digest written to blobs
+is unchanged.
 
 Initialize it with `git submodule update --init --recursive` before running
 the parity suite or reading the Java sources the [Blob format](../reference/blob-format.md)

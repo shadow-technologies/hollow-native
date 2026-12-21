@@ -27,7 +27,7 @@ Releases in the same row were each checked against the same Java release.
 They are not checked against each other directly: they exchange data because
 they read and write the same blobs as Java.
 
-Between releases, the `main` branch is verified against the release named on
+Between releases, the `main` branch is verified against the exact commit on
 [Reference baseline](reference-baseline.md).
 
 ## Other versions of Java Hollow

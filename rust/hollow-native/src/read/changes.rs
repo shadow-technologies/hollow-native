@@ -5,8 +5,7 @@
 //! applied to it, and the composition of those records over several
 //! deltas. Java has no counterpart in its read engine, which changes in
 //! place; its consumers learn of changes through populated-ordinal
-//! listeners and `getPreviousOrdinals`, and its version diffs
-//! (`HollowVersionDiff`) compare two whole states.
+//! listeners and `getPreviousOrdinals`.
 //!
 //! # What is kept, by whom, and for how long
 //!
@@ -217,8 +216,7 @@ pub(super) fn changes_since(
 }
 
 /// The records removed and added between two states of one delta chain
-/// ([`ReadState::changes_since`]): what Java's `HollowVersionDiff` reports,
-/// computed from the deltas rather than from the two states.
+/// ([`ReadState::changes_since`]), computed from the intervening deltas.
 ///
 /// Only types with changes are listed. A type the two states share
 /// ([`TypeState::ptr_eq`](super::TypeState::ptr_eq)) has none.

@@ -29,8 +29,8 @@ so producers and consumers written in different languages share one data set.
 
 * Module `github.com/shadow-technologies/hollow-native/go`, Go 1.23 or
   later, no dependencies outside the standard library.
-* <span class="hn-status" data-status="parity">parity</span> with Java Hollow
-  7.17.0: the parity suite finds no difference.
+* <span class="hn-status" data-status="parity">parity</span> with the
+  [pinned Java Hollow reference](compatibility/reference-baseline.md).
 * [Go benchmarks](compatibility/performance.md#go) compare memory, CPU, disk and latency with Java.
 
 [Go documentation](go/index.md)
@@ -44,8 +44,8 @@ so producers and consumers written in different languages share one data set.
 * Crate [`hollow-native`](https://crates.io/crates/hollow-native), Rust 1.85
   or later, no default dependencies, no `unsafe` code. Enable the `derive`
   feature for `#[derive(Hollow)]`.
-* <span class="hn-status" data-status="parity">parity</span> with Java Hollow
-  7.17.0: the parity suite finds no difference.
+* <span class="hn-status" data-status="parity">parity</span> with the
+  [pinned Java Hollow reference](compatibility/reference-baseline.md).
 * [Rust benchmarks](compatibility/performance.md#rust) compare the same workloads with Java and Go.
 
 [Rust documentation](rust/index.md)

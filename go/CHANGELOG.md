@@ -11,6 +11,15 @@ is in
 
 ## [Unreleased]
 
+### Changed
+
+Consumers now allocate version-hold tracking only on the first hold for
+a snapshot. Ordinary refreshes skip the associated locks until then.
+Go retains `HoldVersion` after Java Hollow removed version holds in 7.17.1.
+
+The Java reference advanced to [`b1410e64a`](https://github.com/Netflix/hollow/commit/b1410e64a0ff30031b4aa4961e31931cb852531e),
+two commits after 7.17.1. The blob format is unchanged.
+
 ## [0.1.1] - 2026-12-14
 
 This patch fixes producer restores, incremental updates, integrity checks

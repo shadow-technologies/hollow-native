@@ -17,7 +17,7 @@ of this section link to the concepts as they use them.
 | Module | `github.com/shadow-technologies/hollow-native/go` |
 | Requires | Go 1.23 or later; no other dependencies |
 | Maturity | <span class="hn-status" data-status="alpha">alpha</span> Version 0: the API may change in a minor release, never in a patch release. |
-| Compatibility with Java Hollow 7.17.0 | <span class="hn-status" data-status="parity">parity</span> The parity suite finds no difference; see [Status by area](../compatibility/status.md). |
+| Compatibility with the [Java reference](../compatibility/reference-baseline.md) | <span class="hn-status" data-status="parity">parity</span> The parity suite finds no difference; see [Status by area](../compatibility/status.md). |
 | Performance against Java | [Measured performance](../compatibility/performance.md). |
 
 The module covers the core of Java Hollow: the producer and the incremental

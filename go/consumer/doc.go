@@ -77,14 +77,15 @@
 //	HollowFilesystemAnnouncementWatcher      FilesystemAnnouncementWatcher
 //	RefreshListener, AbstractRefreshListener RefreshListener, BaseRefreshListener
 //	DoubleSnapshotConfig                     DoubleSnapshotConfig
-//	HollowVersionHold, HeldVersionsConfig    VersionHold, HeldVersionsConfig
 //	withGeneratedAPIClass, getAPI            api.Bind and a generated Bind function
 //
 // Java's object longevity keeps the records of old versions readable
 // through stale references; in Go every engine a consumer hands out stays
-// readable on its own, and [Consumer.HoldVersion] adds what Java's version
-// holds add on top of that. The delta lookups of [BlobRetriever] also
-// receive the version a refresh is heading for, so that a store holding
-// deltas of a cycle that failed validation is still navigated correctly (see
-// [ChooseDelta]).
+// readable on its own. Java Hollow 7.17.1 removed the version holds
+// introduced in 7.17.0. Go retains [Consumer.HoldVersion] as an optional
+// extension for callers that need diffs or refresh back-pressure.
+//
+// The delta lookups of [BlobRetriever] also receive the version a refresh
+// is heading for, so that a store holding deltas of a cycle that failed
+// validation is still navigated correctly (see [ChooseDelta]).
 package consumer

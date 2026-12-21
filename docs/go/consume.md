@@ -47,7 +47,7 @@ func newConfiguredConsumer(publishDir string, watcher consumer.AnnouncementWatch
 | `withDoubleSnapshotConfig` | `WithDoubleSnapshotConfig` | See [Double snapshots](#double-snapshots). |
 | `withMetricsCollector` | `WithMetricsCollector` | See [Metrics](#metrics). |
 | (a retriever that decompresses) | `WithBlobCompressor` | Decompresses blobs a producer compressed with `producer.WithBlobCompressor`. |
-| `HeldVersionsConfig` (object longevity in held mode) | `WithHeldVersionsConfig` | See [Version holds](#version-holds). |
+| `HeldVersionsConfig` (Java 7.17.0 only) | `WithHeldVersionsConfig` | See [Version holds](#version-holds). |
 | `withObjectLongevityConfig`, `withObjectLongevityDetector` | none | Not needed: see [Consistent reads](#consistent-reads). |
 | `withRefreshExecutor` | none | `TriggerAsyncRefresh` refreshes on a goroutine of its own. |
 | `withMemoryRecyclingMode`, `withExperimentalFeatures` | none | JVM memory management; not applicable. |
@@ -189,9 +189,9 @@ handles across requests.
 
 ## Version holds
 
-A *version hold* ([`consumer.VersionHold`][consumer.VersionHold], Java's
-`HollowVersionHold`) keeps a version readable by number when a task needs it
-longer than a request. `HoldVersion` holds the current version at once, or
+Java Hollow removed version holds in 7.17.1. Go retains
+[`consumer.VersionHold`][consumer.VersionHold] for tasks that need a version
+to stay readable by number across requests. `HoldVersion` holds the current version at once, or
 refreshes to the version first. Holds also compute what changed between two
 held versions:
 
@@ -235,7 +235,7 @@ While a hold is open, refreshes other than `HoldVersion`'s stop once the
 consumer is `HeldVersionsConfig.MaxDeltasPastOldestHold` deltas (120 by
 default) past the oldest hold, so close holds when you are done.
 
-!!! differs "Differs from Java"
+!!! note "Which versions can be held"
     `HoldVersion` can hold only the current version, a version an open hold
     already holds, or one it refreshes to. Versions the consumer passed
     through are not kept unless they are held, because keeping them would

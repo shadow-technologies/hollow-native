@@ -18,22 +18,20 @@ import (
 // lands on the version.
 var ErrVersionNotReachable = errors.New("version not reachable")
 
-// HeldVersionsConfig configures version holds: Java's HeldVersionsConfig.
+// HeldVersionsConfig configures version holds.
 type HeldVersionsConfig struct {
 	// MaxDeltasPastOldestHold stops refreshes other than HoldVersion's once
 	// the consumer is this many deltas past its oldest open hold.
 	MaxDeltasPastOldestHold int
 }
 
-// DefaultHeldVersionsConfig is Java's default.
+// DefaultHeldVersionsConfig uses the default from Java Hollow 7.17.0.
 var DefaultHeldVersionsConfig = HeldVersionsConfig{MaxDeltasPastOldestHold: 120}
 
-// VersionHold keeps one version readable, however far the consumer moves
-// on: Java's HollowVersionHold. In Go every engine a consumer hands out
-// stays valid, so a hold adds what that alone does not give: holding a
-// version by number (refreshing to it if need be), the populated ordinals
-// of the held version, diffs between holds, and back-pressure on
-// background refreshes while it is open.
+// VersionHold keeps one version readable, however far the consumer
+// moves on. It provides populated ordinals, diffs between holds
+// and back-pressure on background refreshes. To keep a version readable
+// without affecting refreshes, keep the engine from [Consumer.Engine].
 type VersionHold struct {
 	version            int64
 	state              *holder
@@ -43,8 +41,7 @@ type VersionHold struct {
 	closed             bool // guarded by lineage.hv.mu
 }
 
-// VersionDiff is the change between two held versions: Java's
-// HollowVersionDiff.
+// VersionDiff is the change between two held versions.
 type VersionDiff struct {
 	FromVersion, ToVersion int64 // the held versions compared
 	// Incremental is false when the holds read states of different
@@ -90,8 +87,7 @@ func clearOrdinal(s read.OrdinalSet, ordinal int32) {
 	}
 }
 
-// LongevityStats describes the consumer's version holds: Java's
-// LongevityStats, without its JVM-specific copy and lookup figures.
+// LongevityStats describes the consumer's version holds.
 type LongevityStats struct {
 	// OpenHolds counts the holds not yet released.
 	OpenHolds int
@@ -105,20 +101,19 @@ type LongevityStats struct {
 	RetainedDeltas int
 }
 
-// heldVersions is the consumer's hold bookkeeping. Holds and deltas change
-// under the refresh lock, and under mu, which Close and the accessors take
-// too.
+// heldVersions tracks holds only once a snapshot has had its first hold.
+// Changing current requires both the refresh lock and mu. A refresh can
+// therefore skip mu when current is nil. Close and the accessors use mu
+// alone and never change which lineage is current.
 type heldVersions struct {
 	c       *Consumer
 	mu      sync.Mutex
-	current *lineage // the lineage of the published state
-	prev    *lineage // the lineage a snapshot plan in progress replaced
+	current *lineage
 }
 
 // lineage is the bookkeeping of one snapshot and the deltas applied to it.
 type lineage struct {
 	hv       *heldVersions
-	id       uint64
 	position int64          // deltas applied, which stops when replaced
 	holds    []*VersionHold // open holds
 	deltas   []deltaRecord  // every delta after the oldest open hold's position
@@ -134,9 +129,12 @@ type deltaRecord struct {
 func (hv *heldVersions) init(c *Consumer) { hv.c = c }
 
 func (hv *heldVersions) hasOpenHolds() bool {
+	if hv.current == nil {
+		return false
+	}
 	hv.mu.Lock()
 	defer hv.mu.Unlock()
-	return hv.current != nil && len(hv.current.holds) > 0
+	return len(hv.current.holds) > 0
 }
 
 func (hv *heldVersions) atLeadLimit() bool {
@@ -149,31 +147,27 @@ func (hv *heldVersions) atLeadLimit() bool {
 	return l.position-l.oldestPosition() >= int64(hv.c.heldConfig.MaxDeltasPastOldestHold)
 }
 
-// snapshotLoaded starts the bookkeeping of a new snapshot's state; holds of
-// the replaced state keep theirs.
-func (hv *heldVersions) snapshotLoaded(_, h *holder) {
+// swapLineage detaches the old snapshot's holds for a new snapshot plan,
+// or restores them if the plan fails.
+func (hv *heldVersions) swapLineage(next *lineage) *lineage {
+	if hv.current == next {
+		return next
+	}
 	hv.mu.Lock()
 	defer hv.mu.Unlock()
-	hv.prev = hv.current
-	hv.current = &lineage{hv: hv, id: h.lineage}
-}
-
-// snapshotReverted restores the bookkeeping after a snapshot plan failed.
-func (hv *heldVersions) snapshotReverted(*holder) {
-	hv.mu.Lock()
-	defer hv.mu.Unlock()
-	hv.current, hv.prev = hv.prev, nil
+	old := hv.current
+	hv.current = next
+	return old
 }
 
 // deltaApplied records the delta from prev to next while a hold is open.
 func (hv *heldVersions) deltaApplied(prev, next *holder) {
+	l := hv.current
+	if l == nil {
+		return
+	}
 	hv.mu.Lock()
 	defer hv.mu.Unlock()
-	l := hv.current
-	if l == nil || l.id != next.lineage {
-		l = &lineage{hv: hv, id: next.lineage, position: prev.position}
-		hv.current = l
-	}
 	l.position = next.position
 	if len(l.holds) > 0 {
 		l.deltas = append(l.deltas, recordDelta(next.position, prev.engine, next.engine))
@@ -246,9 +240,7 @@ func sameTypeState(a, b *read.TypeState) bool {
 // refreshed to first, under the normal update plan; if no transition lands
 // on it, the error wraps ErrVersionNotReachable.
 //
-// Unlike Java, versions the consumer passed through since the oldest open
-// hold are not kept unless held: keeping them would cost a copy of every
-// type each delta changed, where Java keeps only the removed records.
+// The consumer keeps intermediate versions only if explicitly held.
 func (c *Consumer) HoldVersion(ctx context.Context, version int64) (*VersionHold, error) {
 	if version == VersionNone || version == VersionLatest {
 		return nil, fmt.Errorf("consumer: hold version: %d is not a version", version)
@@ -289,8 +281,11 @@ func (hv *heldVersions) tryHold(version int64, transitionsApplied int) *VersionH
 	hv.mu.Lock()
 	defer hv.mu.Unlock()
 	l := hv.current
-	if l == nil || l.id != cur.lineage {
-		l = &lineage{hv: hv, id: cur.lineage, position: cur.position}
+	if l == nil {
+		if cur.version != version {
+			return nil
+		}
+		l = &lineage{hv: hv, position: cur.position}
 		hv.current = l
 	}
 	state := cur

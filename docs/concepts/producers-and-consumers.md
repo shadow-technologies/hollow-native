@@ -141,18 +141,15 @@ in the middle. The implementations guarantee this differently:
 
 ### Version holds
 
-A *version hold* keeps a version readable by number, for a task that needs
-it longer than a request, and lets you compute what changed between two held
-versions. While a hold is open, a consumer limits how far it moves past the
-oldest hold.
+Java Hollow introduced version holds in 7.17.0 and removed them in 7.17.1.
+Both native implementations still let you keep an older version readable
+and compare it with a newer version.
 
-!!! differs "Differs from Java"
-    A Go version hold can hold only the current version, a version an open
-    hold already holds, or one it refreshes to. Versions the consumer passed
-    through are not kept unless they are held, because keeping them would
-    cost a copy of every type each delta changed. In Rust a hold is a bundle
-    the task keeps: it never limits how far the consumer moves, and costs
-    the memory of the version it keeps.
+* In Go, `HoldVersion` can hold the current version, one already held or one
+  the consumer can refresh to. The oldest open hold limits how far normal
+  refreshes can advance.
+* In Rust, keep the bundle returned by `consumer.current()`. This keeps its
+  state in memory without limiting refreshes.
 
 !!! go "In Go"
     [Produce](../go/produce.md) configures a producer, its listeners,
