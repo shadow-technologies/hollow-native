@@ -11,14 +11,18 @@ is in
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-21
+
+This patch reduces consumer overhead without changing the public API.
+Verified in strict mode against **Java Hollow 7.17.1** and the
+[pinned commit](https://github.com/Netflix/hollow/commit/b1410e64a0ff30031b4aa4961e31931cb852531e)
+two commits later. Requires Go 1.23 or later.
+
 ### Changed
 
 Consumers now allocate version-hold tracking only on the first hold for
 a snapshot. Ordinary refreshes skip the associated locks until then.
 Go retains `HoldVersion` after Java Hollow removed version holds in 7.17.1.
-
-The Java reference advanced to [`b1410e64a`](https://github.com/Netflix/hollow/commit/b1410e64a0ff30031b4aa4961e31931cb852531e),
-two commits after 7.17.1. The blob format is unchanged.
 
 ## [0.1.1] - 2026-12-14
 
@@ -306,6 +310,7 @@ matter only to code written against an untagged commit.
   and `Engine.SetTypeResharding` (Java's `setTargetMaxTypeShardSize` and
   `allowTypeResharding`).
 
-[Unreleased]: https://github.com/shadow-technologies/hollow-native/compare/go/v0.1.1...HEAD
+[Unreleased]: https://github.com/shadow-technologies/hollow-native/compare/go/v0.1.2...HEAD
+[0.1.2]: https://github.com/shadow-technologies/hollow-native/compare/go/v0.1.1...go/v0.1.2
 [0.1.1]: https://github.com/shadow-technologies/hollow-native/compare/go/v0.1.0...go/v0.1.1
 [0.1.0]: https://github.com/shadow-technologies/hollow-native/releases/tag/go/v0.1.0
