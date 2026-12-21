@@ -280,3 +280,5 @@ jobs:
             --title "Go v$VERSION" \
             --notes-file "$RUNNER_TEMP/notes.md" \
             "${reports[@]}"
+
+# Temporary branch protection check.
