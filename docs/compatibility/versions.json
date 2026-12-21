@@ -17,8 +17,8 @@
     {
       "implementation": "rust",
       "version": "0.1.0",
-      "date": "2026-12-15",
-      "java": "7.17.0"
+      "date": "2026-12-21",
+      "java": "7.17.1"
     },
     {
       "implementation": "go",
