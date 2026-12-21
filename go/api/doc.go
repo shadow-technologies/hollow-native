@@ -58,3 +58,5 @@
 // The hash-key lookups of generated sets and maps are those of package read
 // ([read.HashKey]).
 package api
+
+// Temporary branch protection check.
