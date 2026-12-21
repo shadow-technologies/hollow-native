@@ -15,6 +15,12 @@
   ],
   "releases": [
     {
+      "implementation": "go",
+      "version": "0.1.2",
+      "date": "2026-12-21",
+      "java": "7.17.1"
+    },
+    {
       "implementation": "rust",
       "version": "0.1.0",
       "date": "2026-12-21",
