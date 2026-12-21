@@ -435,8 +435,8 @@ when moving up, reverse deltas when moving down, and a double snapshot when no
 delta path exists or it is longer than
 `DoubleSnapshotConfig.MaxDeltasBeforeDoubleSnapshot` (32 by default).
 `c.Engine()` never locks, and every engine it returns stays valid and
-unchanged after later refreshes; `c.HoldVersion` holds a version by number
-(Java's version holds).
+unchanged after later refreshes. Go retains `c.HoldVersion` for holding a
+version by number after Java Hollow removed version holds in 7.17.1.
 
 `FilesystemRetriever` reads Hollow's filesystem layout (`snapshot-<v>`,
 `delta-<from>-<to>`, `reversedelta-<from>-<to>`); with a `Fallback` it is

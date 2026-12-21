@@ -17,8 +17,9 @@ states, indexes, the object mapper and a typed read API
 validators Java ships, filters and checksums.
 
 The [parity suite](https://github.com/shadow-technologies/hollow-native/blob/main/parity/README.md)
-checks that this crate and Java Hollow 7.17.0 can read each other's data
-and continue each other's delta chains. See the [coverage by area](https://github.com/shadow-technologies/hollow-native/blob/main/docs/compatibility/status.md#rust)
+checks that this crate and the [pinned Java Hollow reference](https://github.com/Netflix/hollow/commit/b1410e64a0ff30031b4aa4961e31931cb852531e)
+can read each other's data and continue each other's delta chains.
+See the [coverage by area](https://github.com/shadow-technologies/hollow-native/blob/main/docs/compatibility/status.md#rust)
 and [deliberate differences](https://github.com/shadow-technologies/hollow-native/blob/main/docs/compatibility/differences.md#rust).
 
 This is new, version 0 software. It was written with AI assistance, has not

@@ -138,7 +138,7 @@ two mappers store differently, are in
 | `AnnouncementWatcher`, `subscribeToUpdates` | [`consumer.AnnouncementWatcher`][consumer.AnnouncementWatcher] (`Latest`), [`consumer.AnnouncementSubscriber`][consumer.AnnouncementSubscriber] |
 | `HollowFilesystemAnnouncementWatcher` | `consumer.NewFilesystemAnnouncementWatcher` |
 | `DoubleSnapshotConfig`, `forceDoubleSnapshotNextUpdate` | [`consumer.DoubleSnapshotConfig`][consumer.DoubleSnapshotConfig], `ForceDoubleSnapshotNextUpdate` |
-| `holdVersion(v)`, `HollowVersionHold`, `HeldVersionsConfig` | `HoldVersion(ctx, v)`, [`consumer.VersionHold`][consumer.VersionHold], `WithHeldVersionsConfig` |
+| Java 7.17.0 only · `holdVersion(v)`, `HollowVersionHold`, `HeldVersionsConfig` | `HoldVersion(ctx, v)`, [`consumer.VersionHold`][consumer.VersionHold], `WithHeldVersionsConfig` |
 | `withFilterConfig`, `HollowFilterConfig`, `TypeFilter` | `WithTypeFilter`, [`read.NewTypeFilter`][read.NewTypeFilter] |
 | `getRefreshLock()` | Not needed: take `Engine()` or `Current()` once ([why](consume.md#consistent-reads)) |
 | `HollowUpdatePlan` | `consumer.UpdatePlan` |

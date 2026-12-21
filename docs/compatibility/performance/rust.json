@@ -1,7 +1,7 @@
 {
   "implementation": "rust",
   "baseline": "go",
-  "date": "2026-12-15T01:31:29Z",
+  "date": "2026-12-21T22:13:55Z",
   "options": {
     "records": 40000,
     "iterations": 5,
@@ -20,13 +20,13 @@
     "arch": "amd64",
     "cpus": 4,
     "cpuModel": "AMD EPYC",
-    "memoryBytes": 8321458176,
+    "memoryBytes": 8322498560,
     "toolchain": "rustc 1.100.1 (20ddd0171 2026-11-25)",
     "baselineToolchain": "go1.23.4",
     "java": "openjdk version \"11.0.31\" 2026-04-21",
-    "reference": "v7.17.0",
-    "referenceCommit": "8cb5086a8cd41d0469a4d2ee475972749b725a17",
-    "commit": "92e594c00efbca49a634cf274d8829d18418e958",
+    "reference": "v7.17.1-2-gb1410e64a",
+    "referenceCommit": "b1410e64a0ff30031b4aa4961e31931cb852531e",
+    "commit": "bbb9dd4dc1369b1d29cddd143792562dd571e713",
     "sourceModified": false
   },
   "machine": "linux/amd64, 4 CPUs (AMD EPYC), 7.75 GiB of memory",
@@ -45,69 +45,67 @@
           "workload": "load-snapshot",
           "metric": "load latency, steady",
           "unit": "ns/op",
-          "reference": 33207782,
-          "implementation": 8391384,
-          "ratio": 0.2526932994199974,
+          "reference": 19827689,
+          "implementation": 3770202,
+          "ratio": 0.1901483324657755,
           "worse": false,
-          "baseline": 5371287,
-          "baselineRatio": 1.5622669203861197,
-          "worseThanBaseline": true
+          "baseline": 3527747,
+          "baselineRatio": 1.068728001186026
         },
         {
           "workload": "load-snapshot",
           "metric": "load latency, first",
           "unit": "ns/op",
-          "reference": 176876203,
-          "implementation": 10680634,
-          "ratio": 0.06038479919200889,
+          "reference": 91456170,
+          "implementation": 4596840,
+          "ratio": 0.050262765213107,
           "worse": false,
-          "baseline": 9543693,
-          "baselineRatio": 1.1191300893689686,
-          "worseThanBaseline": true
+          "baseline": 4800772,
+          "baselineRatio": 0.9575209987060415
         },
         {
           "workload": "load-snapshot",
           "metric": "retained heap",
           "unit": "bytes",
-          "reference": 8957920,
-          "implementation": 7219113,
-          "ratio": 0.8058916578848662,
+          "reference": 8953664,
+          "implementation": 7219111,
+          "ratio": 0.8062745039349254,
           "worse": false,
-          "baseline": 7411192,
-          "baselineRatio": 0.9740825767298972
+          "baseline": 7416760,
+          "baselineRatio": 0.9733510319870132
         },
         {
           "workload": "load-snapshot",
           "metric": "process peak RSS",
           "unit": "bytes",
-          "reference": 85803008,
-          "implementation": 11124736,
-          "ratio": 0.12965438227993126,
+          "reference": 85467136,
+          "implementation": 11390976,
+          "ratio": 0.13327901849899357,
           "worse": false,
-          "baseline": 22233088,
-          "baselineRatio": 0.5003684598378777
+          "baseline": 22290432,
+          "baselineRatio": 0.5110253583241455
         },
         {
           "workload": "load-snapshot",
           "metric": "process CPU time",
           "unit": "ns",
-          "reference": 1562087000,
-          "implementation": 61653000,
-          "ratio": 0.039468352274873296,
+          "reference": 836221000,
+          "implementation": 29532000,
+          "ratio": 0.03531602291738667,
           "worse": false,
-          "baseline": 102241000,
-          "baselineRatio": 0.603016402421729
+          "baseline": 53495000,
+          "baselineRatio": 0.5520515936068792
         },
         {
           "workload": "load-snapshot",
           "metric": "process wall time",
           "unit": "ns",
-          "reference": 736798373,
-          "implementation": 63491127,
-          "ratio": 0.08617164386708004,
+          "reference": 432831432,
+          "implementation": 29892112,
+          "ratio": 0.06906178662181817,
           "worse": false,
-          "baseline": 92324190,
-          "baselineRatio": 0.6876976337404097
+          "baseline": 48413795,
+          "baselineRatio": 0.6174296396306053
         }
       ]
     },
@@ -121,68 +119,68 @@
           "workload": "apply-deltas",
           "metric": "apply latency, steady",
           "unit": "ns/op",
-          "reference": 30650578,
-          "implementation": 7248323.666666667,
-          "ratio": 0.23648244632341572,
+          "reference": 11813491.666666666,
+          "implementation": 3426875.6666666665,
+          "ratio": 0.2900815240202057,
           "worse": false,
-          "baseline": 7161559,
-          "baselineRatio": 1.0121153322435334
+          "baseline": 3298241.3333333335,
+          "baselineRatio": 1.0390008857245536
         },
         {
           "workload": "apply-deltas",
           "metric": "apply latency, first",
           "unit": "ns/op",
-          "reference": 77938989.66666667,
-          "implementation": 11844720,
-          "ratio": 0.15197425641079113,
+          "reference": 35097706,
+          "implementation": 5997651,
+          "ratio": 0.17088441620657488,
           "worse": false,
-          "baseline": 9366528.666666666,
-          "baselineRatio": 1.2645794852635908,
+          "baseline": 4552701.333333333,
+          "baselineRatio": 1.3173829251849305,
           "worseThanBaseline": true
         },
         {
           "workload": "apply-deltas",
           "metric": "retained heap",
           "unit": "bytes",
-          "reference": 12150128,
-          "implementation": 7084671,
-          "ratio": 0.5830943509401711,
+          "reference": 12145384,
+          "implementation": 7084669,
+          "ratio": 0.5833219435466183,
           "worse": false,
-          "baseline": 7285544,
-          "baselineRatio": 0.9724285516634036
+          "baseline": 7283512,
+          "baselineRatio": 0.9726995713057107
         },
         {
           "workload": "apply-deltas",
           "metric": "process peak RSS",
           "unit": "bytes",
-          "reference": 109965312,
-          "implementation": 24530944,
-          "ratio": 0.22307892874436622,
+          "reference": 116334592,
+          "implementation": 24272896,
+          "ratio": 0.2086472783606788,
           "worse": false,
-          "baseline": 33611776,
-          "baselineRatio": 0.7298318303680233
+          "baseline": 36421632,
+          "baselineRatio": 0.6664417453891138
         },
         {
           "workload": "apply-deltas",
           "metric": "process CPU time",
           "unit": "ns",
-          "reference": 3532343000,
-          "implementation": 287222000,
-          "ratio": 0.08131203566584559,
+          "reference": 1419989000,
+          "implementation": 137987000,
+          "ratio": 0.09717469642370469,
           "worse": false,
-          "baseline": 342549000,
-          "baselineRatio": 0.838484421206893
+          "baseline": 169972000,
+          "baselineRatio": 0.8118219471442355
         },
         {
           "workload": "apply-deltas",
           "metric": "process wall time",
           "unit": "ns",
-          "reference": 1320848652,
-          "implementation": 179676041,
-          "ratio": 0.13603075623231964,
+          "reference": 585311698,
+          "implementation": 83410599,
+          "ratio": 0.1425062907251172,
           "worse": false,
-          "baseline": 198076211,
-          "baselineRatio": 0.9071056039132331
+          "baseline": 91804051,
+          "baselineRatio": 0.9085720955821438
         }
       ]
     },
@@ -196,67 +194,67 @@
           "workload": "read-all",
           "metric": "scan latency, steady",
           "unit": "ns/op",
-          "reference": 65.87720479711004,
-          "implementation": 9.554869683240758,
-          "ratio": 0.14504060566425125,
+          "reference": 22.739864982650325,
+          "implementation": 5.069429280427378,
+          "ratio": 0.22293137115348594,
           "worse": false,
-          "baseline": 27.182585979212195,
-          "baselineRatio": 0.35150701594571676
+          "baseline": 12.249875680545795,
+          "baselineRatio": 0.4138351614847987
         },
         {
           "workload": "read-all",
           "metric": "scan latency, first",
           "unit": "ns/op",
-          "reference": 162.11386561021126,
-          "implementation": 9.184171396310846,
-          "ratio": 0.05665259638181345,
+          "reference": 79.34397984954441,
+          "implementation": 5.142874094517038,
+          "ratio": 0.0648174455613291,
           "worse": false,
-          "baseline": 30.10173031883888,
-          "baselineRatio": 0.3051044341648035
+          "baseline": 13.440838925415056,
+          "baselineRatio": 0.3826304386992142
         },
         {
           "workload": "read-all",
           "metric": "retained heap",
           "unit": "bytes",
-          "reference": 8959776,
-          "implementation": 7219098,
-          "ratio": 0.8057230448618359,
+          "reference": 8955512,
+          "implementation": 7219096,
+          "ratio": 0.8061064515350993,
           "worse": false,
-          "baseline": 7410568,
-          "baselineRatio": 0.9741625743127922
+          "baseline": 7411576,
+          "baselineRatio": 0.9740298149813211
         },
         {
           "workload": "read-all",
           "metric": "process peak RSS",
           "unit": "bytes",
-          "reference": 106012672,
-          "implementation": 11329536,
-          "ratio": 0.1068696391314427,
+          "reference": 105529344,
+          "implementation": 11382784,
+          "ratio": 0.10786368576308027,
           "worse": false,
-          "baseline": 21680128,
-          "baselineRatio": 0.5225769884753448
+          "baseline": 22028288,
+          "baselineRatio": 0.5167348456675344
         },
         {
           "workload": "read-all",
           "metric": "process CPU time",
           "unit": "ns",
-          "reference": 2402445000,
-          "implementation": 84772000,
-          "ratio": 0.03528571934008895,
+          "reference": 1122990000,
+          "implementation": 47490000,
+          "ratio": 0.04228888948254214,
           "worse": false,
-          "baseline": 271866000,
-          "baselineRatio": 0.3118153796355558
+          "baseline": 119744000,
+          "baselineRatio": 0.3965960716194548
         },
         {
           "workload": "read-all",
           "metric": "process wall time",
           "unit": "ns",
-          "reference": 1056365741,
-          "implementation": 85182043,
-          "ratio": 0.08063688521303532,
+          "reference": 529854869,
+          "implementation": 47841613,
+          "ratio": 0.09029191916324543,
           "worse": false,
-          "baseline": 255339963,
-          "baselineRatio": 0.3336024725592993
+          "baseline": 115044554,
+          "baselineRatio": 0.4158529138198058
         }
       ]
     },
@@ -270,56 +268,56 @@
           "workload": "primary-key-index",
           "metric": "build latency, steady",
           "unit": "ns/op",
-          "reference": 4241897,
-          "implementation": 1176451,
-          "ratio": 0.27734077465813056,
+          "reference": 1780525,
+          "implementation": 647623,
+          "ratio": 0.3637258673705789,
           "worse": false,
-          "baseline": 1748086,
-          "baselineRatio": 0.6729937771940282
+          "baseline": 830896,
+          "baselineRatio": 0.7794272688760085
         },
         {
           "workload": "primary-key-index",
           "metric": "build latency, first",
           "unit": "ns/op",
-          "reference": 30150872,
-          "implementation": 1190141,
-          "ratio": 0.03947285504711107,
+          "reference": 16388308,
+          "implementation": 740277,
+          "ratio": 0.045171045113382054,
           "worse": false,
-          "baseline": 2756964,
-          "baselineRatio": 0.4316853611436348
+          "baseline": 1263677,
+          "baselineRatio": 0.58581188072585
         },
         {
           "workload": "primary-key-index",
           "metric": "lookup latency, steady",
           "unit": "ns/op",
-          "reference": 260.9215125,
-          "implementation": 49.1968,
-          "ratio": 0.1885501870988886,
+          "reference": 140.4457,
+          "implementation": 25.369025,
+          "ratio": 0.18063226570838412,
           "worse": false,
-          "baseline": 63.2313,
-          "baselineRatio": 0.7780450504734207
+          "baseline": 36.6961125,
+          "baselineRatio": 0.6913273170284727
         },
         {
           "workload": "primary-key-index",
           "metric": "lookup latency, first",
           "unit": "ns/op",
-          "reference": 579.8443,
-          "implementation": 51.988075,
-          "ratio": 0.08965868078723893,
+          "reference": 269.0974375,
+          "implementation": 22.4022125,
+          "ratio": 0.08324944565850799,
           "worse": false,
-          "baseline": 77.846675,
-          "baselineRatio": 0.6678265320901631
+          "baseline": 41.440875,
+          "baselineRatio": 0.5405825166577685
         },
         {
           "workload": "primary-key-index",
           "metric": "retained heap",
           "unit": "bytes",
-          "reference": 9118920,
-          "implementation": 7342420,
-          "ratio": 0.8051852631671295,
+          "reference": 9114664,
+          "implementation": 7342418,
+          "ratio": 0.8055610168405549,
           "worse": false,
-          "baseline": 7535416,
-          "baselineRatio": 0.974388142605531
+          "baseline": 7540200,
+          "baselineRatio": 0.9737696612821941
         },
         {
           "workload": "primary-key-index",
@@ -336,34 +334,34 @@
           "workload": "primary-key-index",
           "metric": "process peak RSS",
           "unit": "bytes",
-          "reference": 110096384,
-          "implementation": 12013568,
-          "ratio": 0.10911864280665204,
+          "reference": 103604224,
+          "implementation": 12103680,
+          "ratio": 0.11682612477267336,
           "worse": false,
-          "baseline": 24035328,
-          "baselineRatio": 0.4998295841854124
+          "baseline": 22700032,
+          "baselineRatio": 0.5332010104655359
         },
         {
           "workload": "primary-key-index",
           "metric": "process CPU time",
           "unit": "ns",
-          "reference": 1542789000,
-          "implementation": 82756000,
-          "ratio": 0.05364051727099428,
+          "reference": 776079000,
+          "implementation": 42484000,
+          "ratio": 0.054741849734369824,
           "worse": false,
-          "baseline": 111251000,
-          "baselineRatio": 0.7438674708541946
+          "baseline": 64049000,
+          "baselineRatio": 0.6633046573716997
         },
         {
           "workload": "primary-key-index",
           "metric": "process wall time",
           "unit": "ns",
-          "reference": 756314252,
-          "implementation": 83123053,
-          "ratio": 0.10990544311466975,
+          "reference": 357272089,
+          "implementation": 42733526,
+          "ratio": 0.11961059180304454,
           "worse": false,
-          "baseline": 93516703,
-          "baselineRatio": 0.8888578225432092
+          "baseline": 55203063,
+          "baselineRatio": 0.774115124735017
         }
       ]
     },
@@ -377,56 +375,56 @@
           "workload": "hash-index",
           "metric": "build latency, steady",
           "unit": "ns/op",
-          "reference": 24164919,
-          "implementation": 2257729,
-          "ratio": 0.09343002556722826,
+          "reference": 9073316,
+          "implementation": 978552,
+          "ratio": 0.10784943453969861,
           "worse": false,
-          "baseline": 3628322,
-          "baselineRatio": 0.6222515531973182
+          "baseline": 1557488,
+          "baselineRatio": 0.6282886288690507
         },
         {
           "workload": "hash-index",
           "metric": "build latency, first",
           "unit": "ns/op",
-          "reference": 87114816,
-          "implementation": 2317380,
-          "ratio": 0.02660144515486321,
+          "reference": 40907826,
+          "implementation": 1134164,
+          "ratio": 0.02772486614174999,
           "worse": false,
-          "baseline": 4016985,
-          "baselineRatio": 0.5768953580857284
+          "baseline": 1894729,
+          "baselineRatio": 0.5985890330490534
         },
         {
           "workload": "hash-index",
           "metric": "lookup latency, steady",
           "unit": "ns/op",
-          "reference": 4690.02785,
-          "implementation": 454.229675,
-          "ratio": 0.09685010186026932,
+          "reference": 2314.9883,
+          "implementation": 193.42305,
+          "ratio": 0.08355249570807766,
           "worse": false,
-          "baseline": 2851.147625,
-          "baselineRatio": 0.1593146812241965
+          "baseline": 1156.472975,
+          "baselineRatio": 0.1672525464764968
         },
         {
           "workload": "hash-index",
           "metric": "lookup latency, first",
           "unit": "ns/op",
-          "reference": 6040.4607,
-          "implementation": 435.586275,
-          "ratio": 0.07211143265943275,
+          "reference": 2779.297225,
+          "implementation": 207.343875,
+          "ratio": 0.07460298709145799,
           "worse": false,
-          "baseline": 2518.11155,
-          "baselineRatio": 0.17298132602584662
+          "baseline": 1240.2667,
+          "baselineRatio": 0.16717684591547932
         },
         {
           "workload": "hash-index",
           "metric": "retained heap",
           "unit": "bytes",
-          "reference": 9133088,
-          "implementation": 7300667,
-          "ratio": 0.7993645741725033,
+          "reference": 9128832,
+          "implementation": 7300665,
+          "ratio": 0.7997370309805242,
           "worse": false,
-          "baseline": 7495560,
-          "baselineRatio": 0.9739988740000747
+          "baseline": 7495592,
+          "baselineRatio": 0.9739944490041614
         },
         {
           "workload": "hash-index",
@@ -436,41 +434,41 @@
           "implementation": 81465,
           "ratio": 0.6111586244148361,
           "worse": false,
-          "baseline": 83376,
-          "baselineRatio": 0.9770797351755901
+          "baseline": 83488,
+          "baselineRatio": 0.9757689727865082
         },
         {
           "workload": "hash-index",
           "metric": "process peak RSS",
           "unit": "bytes",
-          "reference": 129060864,
-          "implementation": 12087296,
-          "ratio": 0.09365578088800025,
+          "reference": 139526144,
+          "implementation": 12148736,
+          "ratio": 0.08707139502113669,
           "worse": false,
-          "baseline": 23932928,
-          "baselineRatio": 0.5050487763135376
+          "baseline": 23420928,
+          "baselineRatio": 0.5187128366561735
         },
         {
           "workload": "hash-index",
           "metric": "process CPU time",
           "unit": "ns",
-          "reference": 3634666000,
-          "implementation": 157456000,
-          "ratio": 0.04332062423342337,
+          "reference": 1623828000,
+          "implementation": 75016000,
+          "ratio": 0.046197011013481726,
           "worse": false,
-          "baseline": 713593000,
-          "baselineRatio": 0.2206523886865482
+          "baseline": 279971000,
+          "baselineRatio": 0.267942036853817
         },
         {
           "workload": "hash-index",
           "metric": "process wall time",
           "unit": "ns",
-          "reference": 1900658181,
-          "implementation": 161317359,
-          "ratio": 0.08487447170281062,
+          "reference": 861471743,
+          "implementation": 75337698,
+          "ratio": 0.08745231473018843,
           "worse": false,
-          "baseline": 665393485,
-          "baselineRatio": 0.24243904191517596
+          "baseline": 271431157,
+          "baselineRatio": 0.27755729604763096
         }
       ]
     },
@@ -484,45 +482,45 @@
           "workload": "produce",
           "metric": "delta-cycle latency, steady",
           "unit": "ns/op",
-          "reference": 31865.039475,
-          "implementation": 16626.19695,
-          "ratio": 0.5217692249540199,
+          "reference": 19607.452925,
+          "implementation": 10834.755725,
+          "ratio": 0.5525835388433044,
           "worse": false,
-          "baseline": 26761.60475,
-          "baselineRatio": 0.6212705517967865
+          "baseline": 16816.4455,
+          "baselineRatio": 0.6442952361722339
         },
         {
           "workload": "produce",
           "metric": "delta-cycle latency, first",
           "unit": "ns/op",
-          "reference": 40862.639925,
-          "implementation": 16778.519875,
-          "ratio": 0.4106078292003548,
+          "reference": 25025.12395,
+          "implementation": 13028.1465,
+          "ratio": 0.5206026761757557,
           "worse": false,
-          "baseline": 26949.3974,
-          "baselineRatio": 0.6225935083431587
+          "baseline": 17808.227975,
+          "baselineRatio": 0.7315801728442327
         },
         {
           "workload": "produce",
           "metric": "snapshot-cycle latency, steady",
           "unit": "ns/op",
-          "reference": 34587.963175,
-          "implementation": 14096.159775,
-          "ratio": 0.4075452406283534,
+          "reference": 20582.786375,
+          "implementation": 9135.8978,
+          "ratio": 0.44386108049474426,
           "worse": false,
-          "baseline": 26117.426375,
-          "baselineRatio": 0.5397223896644372
+          "baseline": 16822.55295,
+          "baselineRatio": 0.5430743970403137
         },
         {
           "workload": "produce",
           "metric": "snapshot-cycle latency, first",
           "unit": "ns/op",
-          "reference": 71860.84975,
-          "implementation": 14958.337875,
-          "ratio": 0.2081569857166906,
+          "reference": 37939.226375,
+          "implementation": 8008.164375,
+          "ratio": 0.21107874725344872,
           "worse": false,
-          "baseline": 26925.1221,
-          "baselineRatio": 0.5555532049007866
+          "baseline": 17120.3147,
+          "baselineRatio": 0.4677580123570977
         },
         {
           "workload": "produce",
@@ -532,8 +530,8 @@
           "implementation": 13509975,
           "ratio": 0.46243510493428414,
           "worse": false,
-          "baseline": 23551840,
-          "baselineRatio": 0.5736271560948104
+          "baseline": 23551824,
+          "baselineRatio": 0.573627545790084
         },
         {
           "workload": "produce",
@@ -580,45 +578,45 @@
           "workload": "populate-concurrent",
           "metric": "populate, 1 worker latency, steady",
           "unit": "ns/op",
-          "reference": 27864.830375,
-          "implementation": 12841.602575,
-          "ratio": 0.46085342714023253,
+          "reference": 19835.965625,
+          "implementation": 8332.795525,
+          "ratio": 0.42008519688589646,
           "worse": false,
-          "baseline": 24130.313025,
-          "baselineRatio": 0.5321772063916275
+          "baseline": 15364.608125,
+          "baselineRatio": 0.542337003144361
         },
         {
           "workload": "populate-concurrent",
           "metric": "populate, 1 worker latency, first",
           "unit": "ns/op",
-          "reference": 41970.3674,
-          "implementation": 13561.629275,
-          "ratio": 0.3231239113479859,
+          "reference": 27184.136525,
+          "implementation": 8669.91975,
+          "ratio": 0.3189330564914825,
           "worse": false,
-          "baseline": 23784.95085,
-          "baselineRatio": 0.5701768887615758
+          "baseline": 13696.37405,
+          "baselineRatio": 0.6330083946561024
         },
         {
           "workload": "populate-concurrent",
           "metric": "populate, 4 workers latency, steady",
           "unit": "ns/op",
-          "reference": 15163.675575,
-          "implementation": 6645.219675,
-          "ratio": 0.43823277820291934,
+          "reference": 8904.88085,
+          "implementation": 4051.79585,
+          "ratio": 0.45500842945023795,
           "worse": false,
-          "baseline": 11243.4664,
-          "baselineRatio": 0.591029442218994
+          "baseline": 6585.40365,
+          "baselineRatio": 0.6152691718449179
         },
         {
           "workload": "populate-concurrent",
           "metric": "populate, 4 workers latency, first",
           "unit": "ns/op",
-          "reference": 25306.105575,
-          "implementation": 8970.879725,
-          "ratio": 0.3544946771210173,
+          "reference": 14709.264025,
+          "implementation": 4686.0767,
+          "ratio": 0.3185799569601511,
           "worse": false,
-          "baseline": 11227.3743,
-          "baselineRatio": 0.7990184958027098
+          "baseline": 6609.93835,
+          "baselineRatio": 0.708944085688787
         }
       ]
     }

@@ -91,7 +91,47 @@ func TestHoldAnotherVersionRefreshesToIt(t *testing.T) {
 	}
 }
 
-// A diff combines the deltas between two holds, as Java's does.
+// The first hold can start several deltas into a snapshot. A failed
+// snapshot plan must restore that hold and its accumulated changes.
+func TestFirstHoldAfterDeltasSurvivesFailedSnapshotPlan(t *testing.T) {
+	ch := linearChain(t, 5)
+	c := mustNew(t, newMemStore(ch.without("snapshot-5").corrupt("delta-4-5")))
+	for _, v := range []int64{1, 2} {
+		if err := c.RefreshTo(bg, v); err != nil {
+			t.Fatal(err)
+		}
+		if c.holds.current != nil {
+			t.Fatal("ordinary refresh allocated a hold lineage")
+		}
+	}
+	h2, err := c.HoldVersion(bg, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h2.Close()
+	if err := c.RefreshTo(bg, 3); err != nil {
+		t.Fatal(err)
+	}
+	c.ForceDoubleSnapshotNextUpdate()
+	if _, err := c.HoldVersion(bg, 5); err == nil {
+		t.Fatal("hold over a corrupt delta succeeded")
+	}
+	requireVersion(t, c, ch, 3)
+	if stats := c.LongevityStats(); stats.OpenHolds != 1 || stats.OldestHoldVersion != 2 || stats.RetainedDeltas != 1 {
+		t.Fatalf("holds after rollback = %+v", stats)
+	}
+	h3, err := c.HoldVersion(bg, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h3.Close()
+	d, err := h3.DiffFrom(h2)
+	if err != nil || !d.Incremental || d.DeltaCount != 1 {
+		t.Fatalf("diff after rollback = %+v, %v", d, err)
+	}
+}
+
+// A diff combines the deltas between two holds.
 func TestDiffBetweenHolds(t *testing.T) {
 	// Movie ordinals are stable across cycles; ids 1..5 get ordinals as
 	// they are first added.

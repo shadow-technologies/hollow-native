@@ -352,12 +352,10 @@ is the memory it retains.
 
 ## Version holds
 
-A *version hold* (Java's `HollowVersionHold`) keeps a version readable
-when a task needs it longer than a request. In Rust, a hold is a bundle
-kept: `consumer.current()`, held as long as the task needs it. Holds also
-compute what changed between two versions of one delta chain, with
-[`ReadState::changes_since`][hollow_native::read::ReadState::changes_since]
-(Java's `HollowVersionDiff`):
+Java Hollow removed version holds in 7.17.1. Rust readers can keep the
+bundle returned by `consumer.current()` for as long as they need its version.
+Use [`ReadState::changes_since`][hollow_native::read::ReadState::changes_since]
+to compare two versions on the same delta chain.
 
 ```rust
 fn print_changes(
@@ -392,11 +390,8 @@ the deltas applied after it for as long as it is alive. `changes_since`
 returns `None` when the two states are not on one delta chain (a snapshot
 was loaded in between).
 
-!!! differs "Differs from Java"
-    A hold is a bundle kept: holding one never stops the consumer from
-    refreshing, unlike Java's held versions, which limit how far a consumer
-    moves past the oldest hold, and the versions the consumer passed through
-    are not kept. The cost of a hold is its memory.
+Holding a bundle keeps its state in memory. The consumer can still refresh
+freely and discard intermediate states.
 
 ## Filtering
 

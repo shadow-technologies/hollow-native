@@ -129,7 +129,11 @@
 //! | `AnnouncementWatcher`, `HollowFilesystemAnnouncementWatcher` | [`AnnouncementWatcher`], [`FilesystemAnnouncementWatcher`] |
 //! | `DoubleSnapshotConfig`, `forceDoubleSnapshotNextUpdate` | [`DoubleSnapshotConfig`], [`Consumer::force_double_snapshot_next_update`] |
 //! | `HollowConsumerMetrics`, `withMetricsCollector` | [`Metrics`], [`MetricsCollector`] |
-//! | `holdVersion`, `HollowVersionHold`, `HollowVersionDiff` | an `Arc<Bundle>` held, and [`ReadState::changes_since`](crate::read::ReadState::changes_since) |
+//!
+//! Java Hollow 7.17.1 removed the version holds introduced in 7.17.0.
+//! Rust readers can still retain an `Arc<Bundle>` across refreshes and
+//! compare states on one delta chain with
+//! [`ReadState::changes_since`](crate::read::ReadState::changes_since).
 
 mod bundle;
 mod client;

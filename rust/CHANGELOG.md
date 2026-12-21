@@ -10,7 +10,7 @@ the API; a patch release never does. The release policy is in
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-15
+## [0.1.0] - 2026-12-21
 
 The first release of the Rust implementation of Hollow, a native port of
 Netflix's Java Hollow: the crates `hollow-native` (the library) and
@@ -18,14 +18,18 @@ Netflix's Java Hollow: the crates `hollow-native` (the library) and
 Producers and consumers written with them read and write the same blobs as
 Java Hollow, and can be mixed with Java and Go ones.
 
-Verified against **Java Hollow 7.17.0** (the reference recorded in
-`docs/compatibility/reference-baseline.md`): the parity suite passes in
+Verified against **Java Hollow 7.17.1** and the
+[pinned commit](https://github.com/Netflix/hollow/commit/b1410e64a0ff30031b4aa4961e31931cb852531e)
+two commits later. The parity suite passes in
 strict mode, with no known gap, consuming Java's data, producing data Java
 consumes, and continuing each other's delta chains, through a driver that
 uses the public API only. Requires Rust 1.85 or later (edition 2024). The
 library uses nothing but the standard library and contains no `unsafe`
 code; the optional feature `derive` adds the macro crate, which depends on
 `syn`, `quote` and `proc-macro2` at compile time.
+
+Java Hollow removed version holds in 7.17.1. Rust readers can still
+retain a bundle and compare versions with `ReadState::changes_since`.
 
 ### Added
 

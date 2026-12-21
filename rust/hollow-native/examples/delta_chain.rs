@@ -82,9 +82,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         assert_eq!(back.checksum(), previous.checksum());
     }
 
-    // What changed between the first and the last state, per type: the
-    // diff of Java's version holds. Removed ordinals are read in the older
-    // state, added ones in the newer.
+    // Compare the first and last states by type. Read removed ordinals in
+    // the older state and added ordinals in the newer one.
     let changes = latest
         .changes_since(&states[0])
         .ok_or("not on one delta chain")?;

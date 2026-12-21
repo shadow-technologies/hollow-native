@@ -18,7 +18,7 @@ of this section link to the concepts as they use them.
 | Crate | `hollow-native`, with the optional derive macro crate `hollow-native-derive` |
 | Release | <span class="hn-status" data-status="alpha">alpha</span> [crates.io](https://crates.io/crates/hollow-native) · [Version compatibility](../compatibility/versions.md). While the major version is 0, minor releases may change the API. Patch releases preserve it. |
 | Requires | Rust 1.85 or later (edition 2024); no dependencies (the `derive` feature adds the macro crate, which uses `syn`, `quote` and `proc-macro2` at compile time) |
-| Compatibility with Java Hollow 7.17.0 | <span class="hn-status" data-status="parity">parity</span> The parity suite finds no difference; see [Status by area](../compatibility/status.md). |
+| Compatibility with the [Java reference](../compatibility/reference-baseline.md) | <span class="hn-status" data-status="parity">parity</span> The parity suite finds no difference; see [Status by area](../compatibility/status.md). |
 | Performance against Java | [Measured performance](../compatibility/performance.md#rust). |
 
 The crate covers the core of Java Hollow: the producer and the incremental

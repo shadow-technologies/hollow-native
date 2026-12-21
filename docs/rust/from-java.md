@@ -163,8 +163,8 @@ the two mappers store differently, are in
 | `HollowConsumer.VersionInfo` | `VersionInfo` |
 | `DoubleSnapshotConfig`, `forceDoubleSnapshotNextUpdate` | [`DoubleSnapshotConfig`][hollow_native::consumer::DoubleSnapshotConfig], `force_double_snapshot_next_update` |
 | `clearFailedTransitions` | `clear_failed_transitions` |
-| `holdVersion(v)`, `HollowVersionHold` | an `Arc<Bundle>` kept ([Version holds](consume.md#version-holds)) |
-| `HollowVersionDiff` | [`ReadState::changes_since`][hollow_native::read::ReadState::changes_since] |
+| Java 7.17.0 only · `holdVersion(v)`, `HollowVersionHold` | an `Arc<Bundle>` kept ([Version holds](consume.md#version-holds)) |
+| Java 7.17.0 only · `HollowVersionDiff` | [`ReadState::changes_since`][hollow_native::read::ReadState::changes_since] |
 | `withFilterConfig`, `HollowFilterConfig`, `TypeFilter` | `read_options(ReadOptions::new().filter(...))`, [`TypeFilter`][hollow_native::read::TypeFilter] |
 | `getRefreshLock()`, object longevity | Not needed: take the bundle once ([why](consume.md#consistent-reads)) |
 | `HollowConsumerMetrics`, `withMetricsCollector` | `consumer::Metrics`, `metrics_collector` |

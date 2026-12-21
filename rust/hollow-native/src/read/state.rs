@@ -346,8 +346,7 @@ impl ReadState {
     /// `None` when it was not (another delta chain, a snapshot loaded in
     /// between, or `ancestor` is not older than this state).
     ///
-    /// This is what Java's version holds compute (`HollowVersionDiff`) and
-    /// what an index needs to update itself from one state to the next.
+    /// An index uses these changes to update itself from one state to the next.
     /// The changes are net: an ordinal whose record was removed and whose
     /// ordinal was then reused is both removed (read it in `ancestor`) and
     /// added (read it in this state). Removed ordinals are ordinals of
