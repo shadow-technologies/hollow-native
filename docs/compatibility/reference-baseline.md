@@ -39,3 +39,5 @@ The compatibility target is the core Hollow data format and SDK:
 
 Java's UI servers and Java-specific adapters are reference material, not API
 commitments ([Not ported](not-ported.md)).
+
+<!-- Temporary branch protection check. -->
