@@ -21,8 +21,8 @@
 #             does not run the Rust jobs.
 #   docs      documentation changed (any Markdown file, docs/, mkdocs.yml,
 #             overrides/): the site is built and the documentation tests run.
-#   fixtures  the Java fixture tools or the Java reference changed: the
-#             generator runs (and code is set too).
+#   fixtures  the Java fixture tools, checked-in fixtures or Java reference
+#             changed: regenerate and compare fixtures (code is set too).
 #   workflows a workflow file or a release script (tools/release/) changed:
 #             the workflow files are linted and the scripts they run are
 #             checked with ShellCheck. The release workflows (release.yml,
@@ -96,7 +96,7 @@ else
         ;;
       # tools/java-fixtures also holds the download script of the public
       # fake-data job, which runs the Go driver.
-      tools/java-fixtures/*)
+      tools/java-fixtures/* | go/testdata/java-fixtures/*)
         code=true fixtures=true
         ;;
       # What the parity suite holds for one implementation only: its list

@@ -1,0 +1,33 @@
+name: Java reference
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.repository == 'shadow-technologies/hollow-native'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # Read only the advertised ref. Never execute an unreviewed upstream tree.
+      - name: Compare the pin with Netflix master
+        shell: bash
+        run: |
+          pinned="$(git rev-parse HEAD:third_party/hollow-java)"
+          latest="$(git ls-remote --exit-code https://github.com/Netflix/hollow.git refs/heads/master | cut -f1)"
+          [[ "$latest" =~ ^[0-9a-f]{40}$ ]]
+          echo "Pinned $pinned, upstream $latest"
+          if [[ "$latest" != "$pinned" ]]; then
+            diff="https://github.com/Netflix/hollow/compare/$pinned...$latest"
+            echo "[Review upstream changes]($diff) and follow docs/compatibility/reference-baseline.md." >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Java Hollow master differs from our pin. Review $diff"
+            exit 1
+          fi

@@ -31,10 +31,27 @@ page cites.
 
 ## Changing it
 
-All compatibility fixtures and parity results are tied to this commit. When
-the submodule is upgraded, regenerate the affected fixtures
-(`tools/java-fixtures/generate.sh`), rerun the parity suite, and update the
-[compatibility pages](index.md) in the same change.
+The **Java reference** workflow compares the pin with Netflix's `master`
+every Monday at 06:17 UTC and on manual runs. A mismatch fails that
+workflow and links to the upstream diff. The workflow reads the remote
+commit ID only. It never runs new upstream code or changes a branch.
+
+1. Review the upstream diff before updating the submodule. Check the blob
+   format, schema digests, consumer and producer behavior, and index semantics.
+   Record the impact on each language, including any API kept for compatibility.
+2. Update the submodule pin, this page, the Rust crate's README and crate docs,
+   and both changelogs. Distinguish the exact commit from its nearest tag.
+3. Run `tools/java-fixtures/generate.sh DIR` with an empty temporary
+   directory as `DIR`, then `diff -qr go/testdata/java-fixtures DIR`.
+   The generator fixes the two state identifiers so CI can compare every
+   byte, including the links between snapshots and deltas. Investigate any
+   change before replacing fixtures.
+4. Run both strict parity suites, the Java self-check and the public data
+   replay. CI runs 50 random models per language on a reference change.
+   Verify a release tag separately before adding it to the release matrix.
+5. Commit the implementation changes, then [record both performance runs](performance.md#recording-a-run)
+   on a quiet machine. Include the reports and regenerated page in the same
+   PR. CI checks the reference commit in both reports and the documentation.
 
 ## Scope
 

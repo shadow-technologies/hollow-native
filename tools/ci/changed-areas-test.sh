@@ -49,6 +49,8 @@ check "NOTICE"                                    "code rust"
 check "third_party/hollow-java"                   "code rust fixtures"
 check ".gitmodules"                               "code rust fixtures"
 check "tools/java-fixtures/generate.sh"           "code fixtures"
+check "go/testdata/java-fixtures/blobs/delta-1-2.bin" "code fixtures"
+check "go/testdata/java-fixtures/hashes.txt"      "code fixtures"
 
 # Documentation, wherever it is.
 check "docs/rust/consume.md"                      "docs"
@@ -63,6 +65,7 @@ check "mkdocs.yml"                                "docs"
 # Workflows and release scripts.
 check ".github/workflows/release.yml"             "workflows"
 check ".github/workflows/release-rust.yml"        "workflows"
+check ".github/workflows/java-reference.yml"      "workflows"
 check "tools/release/check-tag.sh"                "workflows"
 check ".github/workflows/ci.yml"                  "code rust docs fixtures workflows"
 check "tools/ci/changed-areas.sh"                 "code rust docs fixtures workflows"
