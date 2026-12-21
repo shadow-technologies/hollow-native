@@ -13,7 +13,7 @@ what the pairing does and does not promise.
 
 | Java Hollow | Go | Rust |
 | --- | --- | --- |
-| 7.17.0 | v0.1.0 to v0.1.1 | v0.1.0 |
+| deliberate CI failure | v0.1.0 to v0.1.1 | v0.1.0 |
 
 <!-- versions:matrix:end -->
 
