@@ -65,6 +65,10 @@ public final class HollowFixtureGenerator {
 
     private static void writeBlobFixtures(Path output) throws IOException {
         HollowWriteStateEngine engine = new HollowWriteStateEngine();
+        // Reuse the two state identities of the original checked-in fixtures.
+        // Only these inputs are fixed. Hollow still writes every header and
+        // links both snapshots and the forward and reverse deltas itself.
+        engine.overrideNextStateRandomizedTag(0xcfad19baa043e507L);
         HollowObjectMapper mapper = new HollowObjectMapper(engine);
         mapper.initializeTypeState(MovieRecord.class);
         mapper.initializeTypeState(CollectionRecord.class);
@@ -81,6 +85,7 @@ public final class HollowFixtureGenerator {
         writeBlob(output.resolve("blobs/snapshot-1.bin"), out -> writer.writeSnapshot(out));
 
         engine.prepareForNextCycle();
+        engine.overrideNextStateRandomizedTag(0x3e7e520f869314efL);
         mapper.add(new MovieRecord(1L, "First", 101));
         mapper.add(new MovieRecord(3L, "Third", 300));
         mapper.add(new CollectionRecord(1L,

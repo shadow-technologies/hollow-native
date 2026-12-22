@@ -49,6 +49,21 @@ jobs:
         env:
           BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
         run: tools/ci/changed-areas.sh "$BASE" HEAD | tee -a "$GITHUB_OUTPUT"
+      - name: Check Java reference documentation and benchmark provenance
+        run: |
+          pin="$(git rev-parse HEAD:third_party/hollow-java)"
+          for file in docs/compatibility/reference-baseline.md rust/hollow-native/{README.md,src/lib.rs}; do
+            grep -Fq "https://github.com/Netflix/hollow/commit/$pin" "$file" || {
+              echo "::error file=$file::Update the Java reference to $pin"
+              exit 1
+            }
+          done
+          for report in docs/compatibility/performance/{go,rust}.json; do
+            jq -e --arg pin "$pin" '.environment.referenceCommit == $pin and .environment.sourceModified == false' "$report" || {
+              echo "::error file=$report::Record performance on a clean tree against $pin"
+              exit 1
+            }
+          done
 
   # The Go module on the Go releases it supports (RELEASING.md, "Supported Go
   # versions"): the minimum, which is the go directive of go/go.mod, the
@@ -185,10 +200,22 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Check Go strictly on Java reference or fixture changes
+        if: needs.changes.outputs.fixtures == 'true'
+        working-directory: go
+        env:
+          HOLLOW_PARITY_REQUIRE_JAVA: "1"
+        run: go test ./parity -run '^TestParity$' -parity.strict -parity.random=50 -count=1 -timeout 30m
       - run: go test ./parity -run TestParity -parity.impl=java -parity.random=20 -count=1
         working-directory: go
         env:
           HOLLOW_PARITY_REQUIRE_JAVA: "1"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && needs.changes.outputs.fixtures == 'true'
+        with:
+          name: parity-report-reference
+          path: parity/build/report/
+          if-no-files-found: error
 
   # Informational: shared runners are too noisy to gate on, so this publishes
   # the comparison without enforcing it.
@@ -379,10 +406,17 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustc --version
       - run: cargo build --release --locked -p hollow-parity
         working-directory: rust
-      - run: go test ./parity -run TestParity -parity.impl "rust=$GITHUB_WORKSPACE/rust/target/release/hollow-parity" -count=1
+      - name: Check Rust parity
         working-directory: go
         env:
           HOLLOW_PARITY_REQUIRE_JAVA: "1"
+          STRICT: ${{ needs.changes.outputs.fixtures }}
+        run: |
+          flags=()
+          if [[ "$STRICT" == true ]]; then
+            flags=(-parity.strict -parity.random=50)
+          fi
+          go test ./parity -run '^TestParity$' -parity.impl "rust=$GITHUB_WORKSPACE/rust/target/release/hollow-parity" -count=1 -timeout 30m "${flags[@]}"
       # Exercise all three real consumers. Only validity and matching data
       # are enforced on shared runners. Timings are diagnostic.
       - name: Check sustained consumer refreshes
@@ -422,7 +456,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - run: tools/java-fixtures/generate.sh
+      - name: Compare checked-in fixtures with the Java reference
+        run: |
+          generated="$(mktemp -d)"
+          tools/java-fixtures/generate.sh "$generated"
+          diff -qr go/testdata/java-fixtures "$generated"
 
   # The workflow files themselves, with actionlint: a mistake GitHub would
   # reject when the workflow starts (a context used where it is not
