@@ -207,9 +207,18 @@ func (i *UniqueKey) build(at State) (*uniqueState, error) {
 		count:  n,
 	}
 	s.slots = newFixedArray(s.size, bitsFor(uint64(root.MaxOrdinal)+1)+fp)
+	// The common single integer key needs neither traversal nor a
+	// general keyValue. Keep the table identical to the general path.
+	direct := len(readers) == 1 && len(readers[0].steps) == 0 && readers[0].state != nil &&
+		(readers[0].kind == kindInt || readers[0].kind == kindLong)
 	for w, word := range root.Populated {
 		for ; word != 0; word &= word - 1 {
 			ordinal := int32(w<<6 + bits.TrailingZeros64(word))
+			if direct {
+				n := readers[0].directInteger(ordinal)
+				s.insert(mix(keySeed^uint64(n)), ordinal)
+				continue
+			}
 			h, err := s.recordHash(ordinal)
 			if err != nil {
 				return nil, err
@@ -239,6 +248,23 @@ func (e *NullKeyFieldError) Error() string {
 // ErrNullKeyValue is returned by CheckKey for a nil value of a key field
 // whose null cannot be looked up.
 var ErrNullKeyValue = errors.New("null key value cannot be looked up")
+
+// directInteger reads an INT or LONG on the indexed type. Nulls use the
+// same sentinel values as fieldReader.read, including in delta updates.
+func (r *fieldReader) directInteger(ordinal int32) int64 {
+	if r.kind == kindLong {
+		n, ok := r.state.ReadLongByIndex(ordinal, r.field)
+		if !ok {
+			return math.MinInt64
+		}
+		return n
+	}
+	n, ok := r.state.ReadIntByIndex(ordinal, r.field)
+	if !ok {
+		return math.MinInt32
+	}
+	return int64(n)
+}
 
 // recordHash hashes the key of a record.
 func (s *uniqueState) recordHash(ordinal int32) (uint64, error) {
