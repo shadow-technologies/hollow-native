@@ -11,6 +11,19 @@ is in
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-23
+
+This patch fixes consumer refresh and producer restore issues without
+changing the public API. Requires Go 1.23 or later. Verified against
+[the pinned Java Hollow commit](https://github.com/Netflix/hollow/commit/b1410e64a0ff30031b4aa4961e31931cb852531e),
+two commits after **Java Hollow 7.17.1**.
+
+### Changed
+
+Building a unique key index on a single `INT` or `LONG` field of the indexed
+type now uses the integer value directly. Null handling and lookups are
+unchanged.
+
 ### Fixed
 
 - Serialize announcement lookups with refreshes and keep the loaded
@@ -327,7 +340,8 @@ matter only to code written against an untagged commit.
   and `Engine.SetTypeResharding` (Java's `setTargetMaxTypeShardSize` and
   `allowTypeResharding`).
 
-[Unreleased]: https://github.com/shadow-technologies/hollow-native/compare/go/v0.1.2...HEAD
+[Unreleased]: https://github.com/shadow-technologies/hollow-native/compare/go/v0.1.3...HEAD
+[0.1.3]: https://github.com/shadow-technologies/hollow-native/compare/go/v0.1.2...go/v0.1.3
 [0.1.2]: https://github.com/shadow-technologies/hollow-native/compare/go/v0.1.1...go/v0.1.2
 [0.1.1]: https://github.com/shadow-technologies/hollow-native/compare/go/v0.1.0...go/v0.1.1
 [0.1.0]: https://github.com/shadow-technologies/hollow-native/releases/tag/go/v0.1.0

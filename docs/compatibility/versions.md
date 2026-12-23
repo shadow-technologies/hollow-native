@@ -13,7 +13,7 @@ what the pairing does and does not promise.
 
 | Java Hollow | Go | Rust |
 | --- | --- | --- |
-| 7.17.1 | v0.1.2 | v0.1.0 |
+| 7.17.1 | v0.1.2 to v0.1.3 | v0.1.0 to v0.1.1 |
 | 7.17.0 | v0.1.0 to v0.1.1 | none |
 
 <!-- versions:matrix:end -->
@@ -54,6 +54,8 @@ for publication status. A link below may be pending while publication runs.
 
 | Release | Date | Verified against |
 | --- | --- | --- |
+| [Go v0.1.3](https://github.com/shadow-technologies/hollow-native/releases/tag/go/v0.1.3) | 2026-12-23 | Java Hollow 7.17.1 |
+| [Rust v0.1.1](https://github.com/shadow-technologies/hollow-native/releases/tag/rust/v0.1.1) | 2026-12-23 | Java Hollow 7.17.1 |
 | [Go v0.1.2](https://github.com/shadow-technologies/hollow-native/releases/tag/go/v0.1.2) | 2026-12-21 | Java Hollow 7.17.1 |
 | [Rust v0.1.0](https://github.com/shadow-technologies/hollow-native/releases/tag/rust/v0.1.0) | 2026-12-21 | Java Hollow 7.17.1 |
 | [Go v0.1.1](https://github.com/shadow-technologies/hollow-native/releases/tag/go/v0.1.1) | 2026-12-14 | Java Hollow 7.17.0 |

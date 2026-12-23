@@ -31,7 +31,7 @@ include = [
 # library as a pair, hence the exact requirement (RELEASING.md). No
 # dev-dependencies.
 [dependencies]
-hollow-native-derive = { version = "=0.1.0", path = "../hollow-native-derive", optional = true }
+hollow-native-derive = { version = "=0.1.1", path = "../hollow-native-derive", optional = true }
 
 [features]
 # `#[derive(Hollow)]`, re-exported as `hollow_native::Hollow`.

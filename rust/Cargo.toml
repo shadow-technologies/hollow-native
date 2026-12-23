@@ -5,7 +5,7 @@ resolver = "3"
 members = ["hollow-docsite", "hollow-native", "hollow-native-derive", "hollow-parity"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 # The oldest Rust the code needs (RELEASING.md, "Supported Rust versions").
 rust-version = "1.85"
