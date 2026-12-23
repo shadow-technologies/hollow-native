@@ -1,12 +1,18 @@
 # hollow-native
 
+[![CI](https://github.com/shadow-technologies/hollow-native/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/shadow-technologies/hollow-native/actions/workflows/ci.yml)
+[![Documentation](https://img.shields.io/badge/docs-GitHub%20Pages-4051b5)](https://shadow-technologies.github.io/hollow-native/)
+[![Go Reference](https://pkg.go.dev/badge/github.com/shadow-technologies/hollow-native/go.svg)](https://pkg.go.dev/github.com/shadow-technologies/hollow-native/go)
+[![crates.io](https://img.shields.io/crates/v/hollow-native.svg)](https://crates.io/crates/hollow-native)
+[![Rust API documentation](https://docs.rs/hollow-native/badge.svg)](https://docs.rs/hollow-native)
+
 [Hollow](https://hollow.how) distributes an in-memory data set from one
 producer to many consumers. These native Go and Rust libraries read and
 write Java Hollow snapshots, deltas and reverse deltas. A Java producer can
 serve Go and Rust consumers, and a Go or Rust producer can serve Java ones.
 
-- [Go](go/README.md) is released as a module. It requires Go 1.23 or later.
-- [Rust](rust/hollow-native/README.md) requires Rust 1.85 or later. Enable
+- [Get started with Go](https://shadow-technologies.github.io/hollow-native/go/get-started/) (Go 1.23 or later).
+- [Get started with Rust](https://shadow-technologies.github.io/hollow-native/rust/get-started/) (Rust 1.85 or later). Enable
   the optional `derive` feature for a typed API generated from your structs.
 
 This is new, version 0 software. It was written with AI assistance, has not
@@ -31,14 +37,14 @@ go get github.com/shadow-technologies/hollow-native/go@latest
 [`go/README.md`](go/README.md) has an example and the package list, and
 [`go/CHANGELOG.md`](go/CHANGELOG.md) what each release contains.
 
-For a version published on [crates.io](https://crates.io/crates/hollow-native),
-install the Rust crate with `#[derive(Hollow)]` by running
+Install the [Rust crate](https://crates.io/crates/hollow-native) with
+the optional `#[derive(Hollow)]` macro from your project directory.
 
 ```bash
 cargo add hollow-native@0.1 --features derive
 ```
 
-To try a version before publication, follow the
+To test a local change, follow the
 [local checkout instructions](docs/rust/get-started.md#add-the-crate).
 See the [Rust example](rust/hollow-native/README.md#example),
 [API documentation](https://docs.rs/hollow-native) and
@@ -48,14 +54,15 @@ share a single version and tag (`rust/vX.Y.Z`).
 [RELEASING.md](RELEASING.md) describes versioning, the supported Go and Rust
 versions and how releases are made.
 
-The documentation is a [Zensical](https://zensical.org) site in [`docs/`](docs/index.md), shared by all
-implementations: language-neutral [concepts](docs/concepts/index.md) and
-[compatibility](docs/compatibility/index.md) pages, and one section per
-language with the same page set (the [Go section](docs/go/index.md) and the
-[Rust section](docs/rust/index.md)). Start with Install and first run
-([Go](docs/go/get-started.md), [Rust](docs/rust/get-started.md)), or
-Migrate from Java ([Go](docs/go/from-java.md), [Rust](docs/rust/from-java.md))
-if you know Java Hollow.
+## Documentation
+
+The [documentation site](https://shadow-technologies.github.io/hollow-native/)
+covers [Hollow concepts](https://shadow-technologies.github.io/hollow-native/concepts/),
+compatibility and examples in both languages. If you already use Java
+Hollow, start with the migration guide for
+[Go](https://shadow-technologies.github.io/hollow-native/go/from-java/) or
+[Rust](https://shadow-technologies.github.io/hollow-native/rust/from-java/).
+
 [About these docs](docs/project/about-these-docs.md) explains how to build
 it, and the [documentation blueprint](docs/project/blueprint.md) the
 structure a new language section follows.
