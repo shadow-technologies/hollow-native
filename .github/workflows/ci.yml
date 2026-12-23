@@ -24,9 +24,9 @@ defaults:
 # documentation tests, one that edits only the Rust workspace runs the Rust
 # jobs and not the Go ones (and the reverse for the Go module outside the
 # parity suite), and one that touches neither code nor documentation
-# (a template, .gitignore) runs nothing but the first and last jobs; a
+# (a template, .gitignore) runs only changes and all-checks. A
 # release script or workflow runs the workflows job. A change to this file
-# runs everything. The last job, all-checks, is the one to require in branch
+# runs everything. The all-checks job is the one to require in branch
 # protection: it always runs, and fails when a job that ran failed.
 jobs:
   changes:
@@ -131,8 +131,8 @@ jobs:
 
   # The documentation site (mkdocs.yml, docs/, overrides/), built with
   # Zensical. The build is strict (strict: true in mkdocs.yml; --strict
-  # repeats it): a broken link to a page or an anchor fails it. Build only;
-  # nothing is deployed. The go job's go/internal/docsite tests (or the
+  # repeats it): a broken link to a page or an anchor fails it.
+  # The go job's go/internal/docsite tests (or the
   # guards job's) check the rest: Go and Rust code samples, API links, pages
   # missing from the navigation, and the structure of
   # docs/project/blueprint.md.
@@ -151,6 +151,44 @@ jobs:
           cache-dependency-path: docs/requirements.txt
       - run: pip install -r docs/requirements.txt
       - run: zensical build --strict
+      # Use the existing pinned uploader. Pages expects one artifact.tar
+      # with the site at its root and no symbolic or hard links.
+      - name: Package the site
+        run: |
+          test -s site/index.html
+          test -s site/search.json
+          test -z "$(find site -type l -print -quit)"
+          tar --hard-dereference --exclude=.git --exclude=.github -C site -cf "$RUNNER_TEMP/artifact.tar" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push' && github.repository == 'shadow-technologies/hollow-native' && github.ref == 'refs/heads/main'
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  # Only this job can deploy. It consumes the tested artifact from this run
+  # without checking out the repository or running the site generator.
+  pages:
+    needs: [docs, all-checks]
+    if: >-
+      ${{ !cancelled() && needs.docs.result == 'success' && needs.all-checks.result == 'success' &&
+      github.event_name == 'push' && github.repository == 'shadow-technologies/hollow-native' &&
+      github.ref == 'refs/heads/main' }}
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: deployment
 
   # The tests that tie the documentation and the project files to the code
   # (code samples, API links, the README, package comments, license
@@ -499,7 +537,7 @@ jobs:
       # runs every job, this one included).
       - run: tools/ci/changed-areas-test.sh
 
-  # One result for the whole workflow, whatever ran: a job skipped because
+  # One result for all checks, before deployment: a job skipped because
   # its area did not change counts as passed.
   all-checks:
     if: always()

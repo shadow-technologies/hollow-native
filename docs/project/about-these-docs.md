@@ -31,7 +31,21 @@ does not: that every page is in the navigation in `mkdocs.yml`, that every
 reference link is a defined API link, and that every redirect leads to a
 page. Continuous integration runs the build and the tests on every change
 to the documentation or the code.
-Nothing is deployed.
+
+## Publishing the site
+
+Pull requests build and package the site for validation. On a push to
+`main` that rebuilds the docs, CI uploads that build as the `github-pages`
+artifact. Once `all-checks` passes, the `pages` job publishes it to
+[GitHub Pages](https://shadow-technologies.github.io/hollow-native/).
+Only that job has deployment permissions. The `github-pages` environment
+accepts deployments from `main` only.
+
+If a deployment fails, inspect the [CI run](https://github.com/shadow-technologies/hollow-native/actions/workflows/ci.yml)
+for the latest change to the site. Re-run the failed job while its artifact
+is available (one day), or re-run the full workflow to rebuild it.
+
+## Redirects
 
 Pages that moved when the site was reorganised are listed under the
 `redirects` plugin in `mkdocs.yml`, so that their old addresses lead to the
