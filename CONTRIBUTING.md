@@ -213,6 +213,23 @@ crate carries copies of the repository's `LICENSE` and `NOTICE`.
   feature with tests of its behaviour and, where it touches Java's behaviour,
   parity coverage.
 
+## Dependency updates
+
+[Renovate](.github/renovate.json) can propose updates to the Rust macro
+dependencies, Zensical and pinned GitHub Actions. Routine PRs open on
+Mondays between 00:00 and 06:00 UTC, with a seven-day release age and at
+most two open at once. Renovate cannot auto-merge under this configuration.
+Keep the two Rust crates versioned together through the release procedure.
+The [Java reference](docs/compatibility/reference-baseline.md) has its own
+weekly comparison and review process.
+
+For an Action update, verify the upstream release and commit before a
+repository administrator adds the new exact SHA to the Actions allowlist.
+Keep the old pin until the change lands. Re-run blocked checks after the
+new pin is allowed. After merging, remove pins no workflow uses. If a
+release workflow changed, follow the rehearsal steps in [RELEASING.md](RELEASING.md)
+before the next tag.
+
 ## Commits and pull requests
 
 - Keep a pull request to one change, and say in its description what it
