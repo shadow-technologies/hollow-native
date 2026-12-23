@@ -28,6 +28,50 @@ impl Packed {
         self.data.get(i * u64::from(self.width), self.width)
     }
 
+    /// Unpack several consecutive ordinals per load. The narrow read
+    /// handles up to 56 bits at any bit offset without a second load.
+    #[inline]
+    pub(super) fn fold_ordinals<B>(
+        &self,
+        start: u64,
+        len: usize,
+        init: B,
+        f: impl FnMut(B, u64) -> B,
+    ) -> B {
+        debug_assert!(self.width <= 32);
+        match self.width {
+            0..=14 => self.fold_chunks::<4, B>(start, len, init, f),
+            15..=18 => self.fold_chunks::<3, B>(start, len, init, f),
+            19..=28 => self.fold_chunks::<2, B>(start, len, init, f),
+            _ => self.fold_chunks::<1, B>(start, len, init, f),
+        }
+    }
+
+    #[inline]
+    fn fold_chunks<const N: usize, B>(
+        &self,
+        mut start: u64,
+        len: usize,
+        mut acc: B,
+        mut f: impl FnMut(B, u64) -> B,
+    ) -> B {
+        let mask = (1u64 << self.width) - 1;
+        for _ in 0..len / N {
+            let mut chunk = self
+                .data
+                .get(start * u64::from(self.width), self.width * N as u32);
+            for _ in 0..N {
+                acc = f(acc, chunk & mask);
+                chunk >>= self.width;
+            }
+            start += N as u64;
+        }
+        for i in 0..len % N {
+            acc = f(acc, self.get(start + i as u64));
+        }
+        acc
+    }
+
     /// The bytes the array holds.
     pub(super) fn heap_size(&self) -> usize {
         self.data.heap_size()
@@ -90,6 +134,28 @@ impl PackedMut {
         Packed {
             data: self.data.freeze(),
             width: self.width,
+        }
+    }
+}
+
+#[test]
+fn folding_ordinal_ranges_matches_single_reads() {
+    for width in 0..=32 {
+        let mut values = PackedMut::new(71, width);
+        for i in 0..71 {
+            values.set(i, (i * 2654435761) & ((1u64 << width) - 1));
+        }
+        let values = values.freeze();
+        for start in 0..=71 {
+            for len in 0..=71 - start {
+                let mut i = start;
+                let n = values.fold_ordinals(start, len as usize, 0, |count, value| {
+                    assert_eq!(value, values.get(i));
+                    i += 1;
+                    count + 1
+                });
+                assert_eq!(n, len);
+            }
         }
     }
 }

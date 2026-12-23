@@ -566,9 +566,11 @@ fn matches_read_the_index_in_place() {
     assert_eq!(format!("{m:?}"), "[0, 1, 6]");
     let mut it = m.iter();
     assert_eq!((it.next(), it.next_back(), it.len()), (Some(0), Some(6), 1));
+    assert_eq!(it.fold(10, |a, b| a * 10 + b), 101);
     let none = Matches::default();
     assert!(none.is_empty() && none.get(0).is_none() && !none.contains(0));
     assert_eq!(none.iter().count(), 0);
+    assert_eq!(none.iter().fold(10, |a, b| a * 10 + b), 10);
     assert!(hash.approx_heap_size() > 0);
     assert_eq!(hash.match_field_types(), [FieldType::Int]);
     assert_eq!(

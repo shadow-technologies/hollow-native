@@ -134,3 +134,49 @@ fn measure_unique_key_index_updates() {
         println!("{paths:?} hop 1-4: {how:?}");
     }
 }
+
+/// Direct hash lookups of one and many results on the same records.
+#[test]
+#[ignore = "a measurement: run in release"]
+fn measure_hash_match_iteration() {
+    use crate::{schema, write::WriteState};
+    use std::hint::black_box;
+
+    let mut state = WriteState::new();
+    for s in schema::parse_all("Title { int id; int year; }").unwrap() {
+        state.add_type(s).unwrap();
+    }
+    let title = state.object_type("Title").unwrap();
+    {
+        let mut w = state.writer();
+        for id in 0..40_000 {
+            w.object(&title)
+                .set_int(0, id)
+                .set_int(1, id % 120)
+                .add()
+                .unwrap();
+        }
+    }
+    let mut b = Vec::new();
+    state.write_snapshot(&mut b).unwrap();
+    let snapshot = ReadState::read_snapshot(&b[..]).unwrap();
+    for (field, times, limit) in [("year", 1500u64, 120i32), ("id", 50, 40_000)] {
+        let index = HashIndex::new(&snapshot, "Title", [field]).unwrap();
+        let start = Instant::now();
+        let mut total = 0u64;
+        for _ in 0..times {
+            for k in 0..limit {
+                let n = black_box(&index)
+                    .find_matches(k)
+                    .iter()
+                    .map(u64::from)
+                    .sum::<u64>();
+                total += black_box(n);
+            }
+        }
+        let queries = times * limit as u64;
+        let ns = start.elapsed().as_nanos() as f64 / queries as f64;
+        assert_eq!(total, times * 39_999 * 40_000 / 2);
+        println!("BenchmarkRustHash_{field} {queries} {ns:.3} ns/op");
+    }
+}

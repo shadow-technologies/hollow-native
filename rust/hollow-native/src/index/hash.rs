@@ -1006,6 +1006,26 @@ impl Iterator for MatchIter<'_> {
         let n = self.back - self.front;
         (n, Some(n))
     }
+
+    // Fold the unconsumed range, including after next_back.
+    #[inline]
+    fn fold<B, F>(self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, Ordinal) -> B,
+    {
+        let Some(index) = self.matches.index else {
+            return init;
+        };
+        let selects = &index.inner.table.arrays.selects;
+        let start = self.matches.start + self.front as u64;
+        let len = self.back - self.front;
+        match len {
+            0 => return init,
+            1 => return f(init, selects.get(start) as Ordinal),
+            _ => {}
+        }
+        selects.fold_ordinals(start, len, init, |acc, o| f(acc, o as Ordinal))
+    }
 }
 
 impl DoubleEndedIterator for MatchIter<'_> {
