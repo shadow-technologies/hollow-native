@@ -15,13 +15,13 @@ explains how to replace it with the storage you use.
 
 ## Add the crate
 
-The Rust implementation needs Rust 1.85 or later (edition 2024) and has no
-dependencies outside the standard library. Its crate is `hollow-native`;
-the feature `derive` adds `#[derive(Hollow)]`, which maps Rust types to
-Hollow types and which every page of this section uses.
+The Rust implementation needs Rust 1.85 or later (edition 2024). The
+[`hollow-native` crate](https://crates.io/crates/hollow-native) uses only
+the standard library by default. The examples enable the `derive` feature,
+which adds the `hollow-native-derive` crate at compile time so you can
+map Rust types to Hollow types with `#[derive(Hollow)]`.
 
-To install a [published version](https://crates.io/crates/hollow-native),
-run this command in your project directory.
+Run this command in your project directory.
 
 ```bash
 cargo add hollow-native@0.1 --features derive

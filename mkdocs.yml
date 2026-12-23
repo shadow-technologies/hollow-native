@@ -1,4 +1,5 @@
 site_name: hollow-native
+site_url: https://shadow-technologies.github.io/hollow-native/
 site_description: >-
   Native implementations of Netflix Hollow, a format and toolset for
   distributing in-memory datasets, in Go and Rust.
