@@ -239,6 +239,30 @@ func TestRefreshSkipsRejectedCycle(t *testing.T) {
 	})
 }
 
+// With sparse snapshots a rejected snapshot can be the newest one below
+// the requested version, with no deltas out of it. The valid path starts
+// earlier. This layout also occurs in stores written by older producers.
+func TestColdLoadSkipsRejectedSnapshot(t *testing.T) {
+	s := newRejectedStore(t, false, 1, 2, 3, 4)
+	if s.cycle(1) || s.cycle(2) || !s.cycle(99) || s.cycle(4) {
+		t.Fatal("expected only cycle 3 to fail")
+	}
+	for _, name := range []string{"snapshot-2", "snapshot-4"} {
+		if err := os.Remove(filepath.Join(s.dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := &openRecorder{BlobRetriever: FilesystemRetriever{Root: s.dir}}
+	c := mustNew(t, rec)
+	refreshExpect(t, c, rec, 4, []int64{4}, "snapshot-1", "delta-1-2", "delta-2-4")
+	if err := s.producer.Restore(context.Background(), 4, rec); err != nil {
+		t.Fatalf("restore with rejected snapshot: %v", err)
+	}
+	if got := rec.take(); !slices.Equal(got, []string{"snapshot-1", "delta-1-2", "delta-2-4"}) {
+		t.Fatalf("restore opened %v", got)
+	}
+}
+
 // Two cycles mint version 3: the first, from version 2, fails validation
 // after publishing delta-2-3 and reversedelta-3-2; the producer is then
 // restored to version 1 and the second, from 1, succeeds. A consumer at the

@@ -201,12 +201,15 @@ impl ProducerInner {
             .as_ref()
             .is_some_and(|(_, s)| !same_schemas(&self.state.schemas(), s));
         self.update_header_tags(version, schema_changed);
+        // A delta cannot introduce a type or field to an existing reader.
+        let snapshot_due =
+            self.current.is_none() || schema_changed || self.states_until_snapshot == 0;
 
         // From the first blob published until the announcement, a failure,
         // or a listener's panic, withdraws what the cycle published.
         let mut art = Artifacts::default();
         let checked = panic::catch_unwind(AssertUnwindSafe(|| {
-            self.publish_check_validate(version, &mut art, schema_changed)
+            self.publish_check_validate(version, &mut art, schema_changed, snapshot_due)
         }));
         let (pending, continues) = match checked {
             Ok(Ok(checked)) => checked,
@@ -217,7 +220,7 @@ impl ProducerInner {
             }
         };
         let Some(announcer) = &self.config.announcer else {
-            self.current = Some((version, pending));
+            self.commit(version, pending, snapshot_due);
             return Ok(true);
         };
         // The announcement. A failed one keeps the blobs: consumers may
@@ -249,7 +252,7 @@ impl ProducerInner {
         // and its metrics updated, before any listener hears of it, so that
         // a listener's panic cannot leave it behind what consumers were
         // told.
-        let previous = self.current.replace((version, pending));
+        let previous = self.commit(version, pending, snapshot_due);
         self.in_cycle = false;
         self.update_metrics(Some(true));
         let Some((_, state)) = &self.current else {
@@ -268,6 +271,22 @@ impl ProducerInner {
         Ok(true)
     }
 
+    /// Advance the snapshot schedule only when the new state becomes
+    /// current. A rejected cycle may already have published a snapshot.
+    fn commit(
+        &mut self,
+        version: i64,
+        pending: ReadState,
+        snapshot_due: bool,
+    ) -> Option<(i64, ReadState)> {
+        self.states_until_snapshot = if snapshot_due {
+            self.config.num_states_between_snapshots
+        } else {
+            self.states_until_snapshot - 1
+        };
+        self.current.replace((version, pending))
+    }
+
     /// Publishes the cycle's blobs, checks and validates the new state, and
     /// starts the announcement; returns the new state, and whether it was
     /// derived from the previous one.
@@ -276,8 +295,9 @@ impl ProducerInner {
         version: i64,
         art: &mut Artifacts,
         schema_changed: bool,
+        snapshot_due: bool,
     ) -> Result<(ReadState, bool), Error> {
-        self.publish(version, art)?;
+        self.publish(version, art, snapshot_due)?;
         let (pending, continues) = if self.config.integrity_check {
             self.check_integrity(version, art, schema_changed)?
         } else {
@@ -368,10 +388,15 @@ impl ProducerInner {
     /// (`AbstractHollowProducer.publish`): the snapshot is staged when it
     /// is due or the integrity check will read it; the header is published,
     /// then the delta and reverse delta, then the snapshot when it is due.
-    fn publish(&mut self, version: i64, art: &mut Artifacts) -> Result<(), Error> {
+    fn publish(
+        &mut self,
+        version: i64,
+        art: &mut Artifacts,
+        snapshot_due: bool,
+    ) -> Result<(), Error> {
         self.listeners.each(|l| l.publish_started(version));
         let start = Instant::now();
-        let result = self.publish_blobs(version, art);
+        let result = self.publish_blobs(version, art, snapshot_due);
         let status = Status {
             version,
             elapsed: start.elapsed(),
@@ -381,16 +406,20 @@ impl ProducerInner {
         result
     }
 
-    fn publish_blobs(&mut self, version: i64, art: &mut Artifacts) -> Result<(), Error> {
+    fn publish_blobs(
+        &mut self,
+        version: i64,
+        art: &mut Artifacts,
+        snapshot_due: bool,
+    ) -> Result<(), Error> {
         let Self {
             state,
             config,
             listeners,
             current,
-            states_until_snapshot,
             ..
         } = self;
-        if current.is_none() || config.integrity_check || *states_until_snapshot <= 0 {
+        if snapshot_due || config.integrity_check {
             art.snapshot = Some(stage(config, listeners, Blob::Snapshot { version }, |w| {
                 state.write_snapshot(w)
             })?);
@@ -406,7 +435,6 @@ impl ProducerInner {
             })?;
         art.header = Some(header);
         let Some((from, _)) = current else {
-            *states_until_snapshot = i64::from(config.num_states_between_snapshots);
             return publish_blob(config, listeners, art, Artifact::Snapshot);
         };
         let from = *from;
@@ -427,9 +455,7 @@ impl ProducerInner {
         )?);
         publish_blob(config, listeners, art, Artifact::Delta)?;
         publish_blob(config, listeners, art, Artifact::ReverseDelta)?;
-        *states_until_snapshot -= 1;
-        if *states_until_snapshot < 0 {
-            *states_until_snapshot = i64::from(config.num_states_between_snapshots);
+        if snapshot_due {
             publish_blob(config, listeners, art, Artifact::Snapshot)?;
         }
         Ok(())
@@ -597,6 +623,9 @@ impl ProducerInner {
     /// Replaces the write state with one restored from `state`, with the
     /// same data model, shard settings and header tags.
     fn restore_state(&mut self, version: i64, state: &ReadState) -> Result<(), Error> {
+        if state.is_filtered() {
+            return Err(Error::FilteredState);
+        }
         let old = &self.state;
         let mut restored = WriteState::new();
         if let Some(target) = old.target_max_type_shard_size() {
@@ -644,9 +673,8 @@ fn restored_schemas(model: &WriteState, state: &ReadState) -> Vec<Schema> {
     schemas
 }
 
-/// Loads `version` from a blob store, from the nearest snapshot at or
-/// before it, following deltas, as a consumer plans it; fails unless the
-/// store reaches `version` exactly.
+/// Loads `version` with a consumer's snapshot plan. The plan must reach
+/// `version` exactly.
 pub(super) fn load_version(
     retriever: &dyn BlobRetriever,
     compressor: Option<&dyn Compressor>,

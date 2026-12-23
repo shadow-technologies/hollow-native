@@ -177,6 +177,75 @@ fn snapshots_every_few_states() {
     );
 }
 
+#[test]
+fn only_successful_cycles_advance_the_snapshot_schedule() {
+    for rejected in [2, 3] {
+        let store = InMemoryPublisher::new();
+        let mut p = producer(&store)
+            .num_states_between_snapshots(1)
+            .validator(validation::from_fn("reject", move |state| {
+                if state.version == rejected {
+                    Err("rejected")
+                } else {
+                    Ok(())
+                }
+            }))
+            .build()
+            .unwrap();
+        p.initialize_data_model(&schemas()).unwrap();
+        for i in 1..=4 {
+            let result = run(&mut p, &[(i, "m", 10, "a")]);
+            if i == rejected {
+                assert!(matches!(result, Err(Error::Validation(_))));
+            } else {
+                assert_eq!(result.unwrap(), Some(i));
+            }
+        }
+        let snapshots: Vec<_> = names(&store)
+            .into_iter()
+            .filter(|n| n.starts_with("snapshot"))
+            .collect();
+        assert_eq!(snapshots, ["snapshot-1", "snapshot-4"]);
+    }
+}
+
+#[test]
+fn a_changed_schema_publishes_a_snapshot_between_scheduled_ones() {
+    for check in [true, false] {
+        let store = InMemoryPublisher::new();
+        let mut p = producer(&store)
+            .num_states_between_snapshots(3)
+            .integrity_check(check)
+            .build()
+            .unwrap();
+        p.initialize_data_model(&schemas()).unwrap();
+        run(&mut p, &[(1, "m", 10, "a")]).unwrap();
+        p.initialize_data_model(&schema::parse_all("Rating { int stars; }").unwrap())
+            .unwrap();
+        p.restore(1, &store).unwrap();
+        let rating = p.write_state().object_type("Rating").unwrap();
+        p.run_cycle(|cycle| {
+            cycle.writer().object(&rating).set_int(0, 5).add()?;
+            Ok::<(), crate::write::Error>(())
+        })
+        .unwrap();
+        assert!(names(&store).contains(&"snapshot-2".to_owned()));
+        let consumer = Consumer::builder(store.clone()).build();
+        let bundle = consumer.refresh_to(2).unwrap();
+        for state in [bundle.state(), p.read_state().unwrap()] {
+            assert_eq!(state.object_type("Rating").unwrap().read_int(0, 0), Some(5));
+        }
+        // Older stores can have a schema-changing delta without a snapshot.
+        store
+            .withdraw(&crate::blob::Blob::Snapshot { version: 2 })
+            .unwrap();
+        let mut q = producer(&store).build().unwrap();
+        q.initialize_data_model(&schemas()).unwrap();
+        assert!(matches!(q.restore(2, &store), Err(Error::FilteredState)));
+        assert!(q.read_state().is_none());
+    }
+}
+
 /// Records every event a listener receives.
 #[derive(Default)]
 struct Events(Mutex<Vec<String>>);

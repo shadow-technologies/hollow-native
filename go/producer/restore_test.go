@@ -4,6 +4,7 @@ package producer
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +12,40 @@ import (
 
 	"github.com/shadow-technologies/hollow-native/go/checksum"
 	"github.com/shadow-technologies/hollow-native/go/consumer"
+	"github.com/shadow-technologies/hollow-native/go/write"
 )
+
+func TestSchemaChangePublishesSnapshotBetweenScheduledSnapshots(t *testing.T) {
+	for _, integrity := range []bool{true, false} {
+		t.Run(fmt.Sprintf("integrity=%v", integrity), func(t *testing.T) {
+			pub := NewInMemoryPublisher()
+			p := newTestProducer(t, pub, WithIntegrityCheck(integrity), WithNumStatesBetweenSnapshots(4))
+			mustCycle(t, p, movies("a"))
+			if err := p.InitializeDataModel(must(schemaObject("Extra"))); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.Restore(context.Background(), 1, pub.Retriever()); err != nil {
+				t.Fatal(err)
+			}
+			mustCycle(t, p, func(s *WriteState) error {
+				if _, err := s.Engine().Add("Extra", write.Record{"id": int64(7)}); err != nil {
+					return err
+				}
+				return movies("a")(s)
+			})
+			restored := newTestProducer(t, pub)
+			if err := restored.InitializeDataModel(must(schemaObject("Extra"))); err != nil {
+				t.Fatal(err)
+			}
+			if err := restored.Restore(context.Background(), 2, pub.Retriever()); err != nil {
+				t.Fatal(err)
+			}
+			if restored.ReadState().PopulatedOrdinals("Extra").Len() != 1 {
+				t.Fatalf("restore lost the new type: %v", pub.Names())
+			}
+		})
+	}
+}
 
 // Restore loads a version through a consumer of the blob store, so it works
 // for a version without a snapshot of its own, and the next cycle publishes
@@ -100,6 +134,9 @@ func TestRestoreStateFromConsumerEngine(t *testing.T) {
 	}
 	mustCycle(t, restored, movies("a", "b", "c"))
 	mustCycle(t, restored, movies("b", "c"))
+	if after := checksum.ForEngine(state); after != before {
+		t.Fatalf("RestoreState changed the supplied engine: checksum %d, was %d", after, before)
+	}
 	if after := checksum.ForEngine(held); after != before {
 		t.Fatalf("the consumer's state changed under the producer: checksum %d, was %d", after, before)
 	}

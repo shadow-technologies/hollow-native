@@ -221,17 +221,5 @@ fn follow(consumer: &Consumer, interval: Duration, cancel: &CancelToken) {
 /// of the refresh, is reported to the consumer's listeners and metrics;
 /// the next check tries again.
 fn check(consumer: &Consumer, cancel: &CancelToken) {
-    let target = match consumer.watcher() {
-        None => RefreshTarget::Announced,
-        Some(watcher) => match watcher.latest() {
-            Ok(None) => return,
-            Err(err) => {
-                consumer.watch_failed(err);
-                return;
-            }
-            Ok(Some(info)) if Some(info.version) == consumer.current().version() => return,
-            Ok(Some(info)) => RefreshTarget::Version(info),
-        },
-    };
-    let _ = consumer.refresh_with(target, cancel);
+    let _ = consumer.refresh_target(RefreshTarget::Announced, cancel, false);
 }

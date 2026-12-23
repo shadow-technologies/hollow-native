@@ -64,7 +64,7 @@ func (p planner) plan(ctx context.Context, current, desired int64, allowSnapshot
 	if current == VersionNone {
 		return p.snapshotPlan(ctx, desired)
 	}
-	deltas, err := p.deltaPlan(ctx, current, desired, p.maxDeltas)
+	deltas, err := p.deltaPlan(ctx, current, desired, p.maxDeltas, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -84,29 +84,64 @@ func (p planner) plan(ctx context.Context, current, desired int64, allowSnapshot
 	return deltas, nil
 }
 
-// snapshotPlan is the nearest snapshot at or before desired followed by the
-// forward deltas toward it, or an empty plan if there is no such snapshot.
+// A failed cycle can leave a snapshot on a dead branch. Bound the extra
+// store lookups when the requested version really is missing.
+const maxEarlierSnapshots = 32
+
+// snapshotPlan starts from the nearest snapshot at or before desired. If
+// that path stalls, an earlier snapshot may have a delta past the branch.
+// Prefer the highest destination, breaking ties in favor of the newer
+// snapshot. VersionLatest has no concrete goal to fall short of.
 func (p planner) snapshotPlan(ctx context.Context, desired int64) (UpdatePlan, error) {
-	snap, ok, err := p.r.SnapshotBlob(ctx, desired)
-	if err != nil || !ok || snap.ToVersion > desired {
-		return nil, err
+	var best UpdatePlan
+	var visited map[int64]bool
+	limit := desired
+	for i := 0; i <= maxEarlierSnapshots && limit > VersionNone; i++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		snap, ok, err := p.r.SnapshotBlob(ctx, limit)
+		if err != nil {
+			return nil, err
+		}
+		if !ok || !snap.IsSnapshot() || snap.ToVersion > limit || snap.ToVersion == VersionNone {
+			break
+		}
+		deltas, err := p.deltaPlan(ctx, snap.ToVersion, desired, math.MaxInt, visited)
+		if err != nil {
+			return nil, err
+		}
+		if deltas.destinationFrom(snap.ToVersion) > best.Destination() {
+			best = append(UpdatePlan{snap}, deltas...)
+		}
+		if desired == VersionLatest || best.Destination() == desired {
+			break
+		}
+		// Rejoining a path already explored cannot improve the plan.
+		if visited == nil {
+			visited = make(map[int64]bool)
+		}
+		visited[snap.ToVersion] = true
+		for _, d := range deltas {
+			visited[d.ToVersion] = true
+		}
+		limit = snap.ToVersion - 1
 	}
-	deltas, err := p.deltaPlan(ctx, snap.ToVersion, desired, math.MaxInt)
-	if err != nil {
-		return nil, err
-	}
-	return append(UpdatePlan{snap}, deltas...), nil
+	return best, nil
 }
 
 // deltaPlan follows at most maxDeltas deltas from current toward desired.
 // Forward deltas stop before one that would pass desired; reverse deltas
 // continue while above desired, so, as in Java, the last may land below it.
-func (p planner) deltaPlan(ctx context.Context, current, desired int64, maxDeltas int) (UpdatePlan, error) {
+func (p planner) deltaPlan(ctx context.Context, current, desired int64, maxDeltas int, visited map[int64]bool) (UpdatePlan, error) {
 	var plan UpdatePlan
 	forward := current < desired
 	for n := 0; n < maxDeltas && (forward && current < desired || !forward && current > desired); n++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if visited[current] {
+			break
 		}
 		var (
 			b   Blob

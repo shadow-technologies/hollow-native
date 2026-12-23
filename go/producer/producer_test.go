@@ -48,6 +48,50 @@ func TestDeltaChainSatisfiesIntegrityInvariant(t *testing.T) {
 	requireChain(t, pub, 1, 2, 3, 4)
 }
 
+func TestReadStateStaysAtItsVersion(t *testing.T) {
+	for _, integrity := range []bool{true, false} {
+		t.Run(fmt.Sprintf("integrity=%v", integrity), func(t *testing.T) {
+			pub := NewInMemoryPublisher()
+			p := newTestProducer(t, pub, WithIntegrityCheck(integrity))
+			mustCycle(t, p, movies("a"))
+			first := p.ReadState()
+			mustCycle(t, p, movies("b", "c"))
+			if got := first.Engine.Header.HeaderTags[HeaderTagToVersion]; got != "1" || first.PopulatedOrdinals("Movie").Len() != 1 {
+				t.Fatalf("held version %d now has version tag %q and records %s", first.Version, got, logical(first.Engine))
+			}
+		})
+	}
+}
+
+func TestFailedCycleDoesNotAdvanceSnapshotSchedule(t *testing.T) {
+	for _, reject := range []int64{2, 3} {
+		t.Run(fmt.Sprintf("reject=%d", reject), func(t *testing.T) {
+			pub := NewInMemoryPublisher()
+			p := newTestProducer(t, PublisherFunc(pub.Publish), WithNumStatesBetweenSnapshots(1),
+				WithValidator(NamedValidator("reject", func(_ context.Context, s *ReadState) error {
+					if s.Version == reject {
+						return errors.New("rejected")
+					}
+					return nil
+				})))
+			for v := int64(1); v <= 4; v++ {
+				_, err := p.RunCycle(context.Background(), movies(fmt.Sprint(v)))
+				if (err != nil) != (v == reject) {
+					t.Fatalf("cycle %d: %v", v, err)
+				}
+			}
+			// The third successful state always gets a snapshot. A rejected
+			// snapshot may remain in this store, as it does with Java.
+			if _, ok := pub.Snapshot(4); !ok {
+				t.Fatalf("snapshot 4 missing from %v", pub.Names())
+			}
+			if _, ok := pub.Snapshot(3); ok != (reject == 3) {
+				t.Fatalf("unexpected snapshot schedule: %v", pub.Names())
+			}
+		})
+	}
+}
+
 func TestUnchangedCyclePublishesNothing(t *testing.T) {
 	pub := NewInMemoryPublisher()
 	rec := &recorder{}

@@ -162,20 +162,46 @@ impl<F: Fn() -> i64 + Send + Sync> VersionMinter for F {
 
 /// The default version minter (Java's `VersionMinterWithCounter`): the UTC
 /// time as `yyyyMMddHHmmss` followed by a three-digit counter, such as
-/// `20261210143005001`.
+/// `20261210143005001`. Versions increase within the process even if the
+/// counter fills or the clock moves backwards. The timestamp may then run
+/// ahead of wall time.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct VersionMinterWithCounter;
 
 impl VersionMinter for VersionMinterWithCounter {
     fn mint(&self) -> i64 {
-        // One counter for the process, as Java's static AtomicInteger.
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        static LAST: AtomicU64 = AtomicU64::new(0);
         let seconds = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let counter = (COUNTER.fetch_add(1, Ordering::Relaxed) + 1) % 1000;
-        utc_stamp(seconds) * 1000 + counter as i64
+        mint_at(&LAST, seconds)
     }
+}
+
+// Count in Unix milliseconds so that carrying past 999 also handles
+// minute, day and year boundaries before formatting the UTC timestamp.
+fn mint_at(last: &AtomicU64, seconds: u64) -> i64 {
+    let mut previous = last.load(Ordering::Relaxed);
+    let tick = loop {
+        let next = (previous + 1).max(seconds * 1000 + 1);
+        match last.compare_exchange_weak(previous, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => break next,
+            Err(actual) => previous = actual,
+        }
+    };
+    utc_stamp(tick / 1000) * 1000 + (tick % 1000) as i64
+}
+
+#[test]
+fn minter_carries_into_next_year_and_handles_clock_rollback() {
+    let last = AtomicU64::new(0);
+    let seconds = 1_735_689_599; // 2024-12-31 23:59:59 UTC
+    for n in 1..=999 {
+        assert_eq!(mint_at(&last, seconds), 20241231235959000 + n);
+    }
+    assert_eq!(mint_at(&last, seconds), 20250101000000000);
+    assert_eq!(mint_at(&last, seconds - 1), 20250101000000001);
+    assert_eq!(mint_at(&last, seconds + 2), 20250101000001001);
 }
 
 /// The UTC time `seconds` after the Unix epoch as the decimal number

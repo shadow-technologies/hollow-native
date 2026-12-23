@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Update planning: which blobs take a consumer from its version to the
-//! one requested. Java's `HollowUpdatePlanner`, transition for transition
-//! (the parity suite's `consume/refresh` check compares them).
+//! one requested. Follows Java's `HollowUpdatePlanner` on a single chain,
+//! with a fallback for snapshots left on a rejected branch.
 
-use super::{Blob, BlobRetriever, CancelToken, Error};
+use std::collections::HashSet;
+
+use super::{Blob, BlobRetriever, CancelToken, Error, LATEST_VERSION};
 
 /// The version of a consumer with no state (Java's
 /// `HollowConstants.VERSION_NONE`), in the planner's arithmetic.
 pub(super) const VERSION_NONE: i64 = i64::MIN;
+
+/// Bound speculative work when a snapshot belongs to a stalled branch.
+const MAX_OLDER_SNAPSHOTS: usize = 32;
 
 /// A plan: a snapshot followed by deltas, or deltas (forward or reverse)
 /// alone; empty when nothing gets closer.
@@ -50,7 +55,7 @@ impl Planner<'_> {
         if current == VERSION_NONE {
             return self.snapshot_plan(desired);
         }
-        let deltas = self.delta_plan(current, desired, self.max_deltas)?;
+        let deltas = self.delta_plan(current, desired, self.max_deltas, |_| true)?;
         let delta_dest = destination(&deltas, current);
         if delta_dest != desired && allow_snapshot {
             let snapshot = self.snapshot_plan(desired)?;
@@ -65,31 +70,62 @@ impl Planner<'_> {
         Ok(deltas)
     }
 
-    /// The nearest snapshot at or below `desired` and the forward deltas
-    /// after it toward `desired`; empty when there is no such snapshot.
+    /// Try the nearest snapshot first. A rejected cycle can leave a
+    /// snapshot with no way forward, so for a concrete target try older
+    /// snapshots too. Keep the nearest landing, breaking ties in favour
+    /// of the newer snapshot. A latest-version poll normally stops short
+    /// of the sentinel and should never scan the history for it.
     pub(crate) fn snapshot_plan(&self, desired: i64) -> Result<Plan, Error> {
-        if desired == VERSION_NONE {
-            return Ok(Plan::new());
+        let mut best = Plan::new();
+        let mut tried = HashSet::new();
+        let mut limit = desired;
+        for _ in 0..=MAX_OLDER_SNAPSHOTS {
+            if limit == VERSION_NONE {
+                break;
+            }
+            self.check_cancelled()?;
+            let snapshot = match self.retriever.snapshot(limit).map_err(Error::Retriever)? {
+                Some(blob @ Blob::Snapshot { version })
+                    if version > VERSION_NONE && version <= limit =>
+                {
+                    blob
+                }
+                _ => break,
+            };
+            let version = snapshot.to_version();
+            let mut plan = vec![snapshot];
+            // Once two paths meet they share the rest of the chain.
+            plan.extend(self.delta_plan(version, desired, usize::MAX, |v| !tried.contains(&v))?);
+            let reached = destination(&plan, version);
+            if reached == desired || desired == LATEST_VERSION {
+                return Ok(plan);
+            }
+            tried.extend(plan.iter().map(|b| b.to_version()));
+            if reached > destination(&best, VERSION_NONE) {
+                best = plan;
+            }
+            limit = version - 1;
         }
-        self.check_cancelled()?;
-        let snapshot = match self.retriever.snapshot(desired).map_err(Error::Retriever)? {
-            Some(blob @ Blob::Snapshot { version }) if version <= desired => blob,
-            // None, or a retriever defect: a blob that is not a snapshot or
-            // lies above the version.
-            _ => return Ok(Plan::new()),
-        };
-        let mut plan = vec![snapshot];
-        plan.extend(self.delta_plan(snapshot.to_version(), desired, usize::MAX)?);
-        Ok(plan)
+        Ok(best)
     }
 
     /// At most `max_deltas` deltas from `current` toward `desired`. Forward
     /// deltas stop before one that would pass `desired`; reverse deltas go
     /// on while above it, so the last may land below it, as in Java.
-    fn delta_plan(&self, mut current: i64, desired: i64, max_deltas: usize) -> Result<Plan, Error> {
+    fn delta_plan(
+        &self,
+        mut current: i64,
+        desired: i64,
+        max_deltas: usize,
+        untried: impl Fn(i64) -> bool,
+    ) -> Result<Plan, Error> {
         let mut plan = Plan::new();
         let forward = current < desired;
-        while plan.len() < max_deltas && current != desired && (current < desired) == forward {
+        while plan.len() < max_deltas
+            && current != desired
+            && (current < desired) == forward
+            && untried(current)
+        {
             self.check_cancelled()?;
             let found = if forward {
                 self.retriever.delta(current, desired)
@@ -196,6 +232,51 @@ mod tests {
 
     const NONE: i64 = VERSION_NONE;
     const LATEST: i64 = crate::consumer::LATEST_VERSION;
+
+    #[test]
+    fn older_snapshots_are_tried_only_when_they_improve_a_concrete_target() {
+        let inventory = Inventory::of(&[
+            "snapshot-1",
+            "snapshot-2",
+            "snapshot-3",
+            "delta-3-4",
+            "delta-2-5",
+            "delta-1-5",
+        ]);
+        let cancel = CancelToken::new();
+        let planner = Planner {
+            retriever: &inventory,
+            max_deltas: 32,
+            cancel: &cancel,
+        };
+        assert_eq!(
+            names(&planner.snapshot_plan(6).unwrap()),
+            "snapshot-2, delta-2-5"
+        );
+        assert_eq!(
+            names(&planner.snapshot_plan(LATEST).unwrap()),
+            "snapshot-3, delta-3-4"
+        );
+
+        let inventory = Inventory(
+            (1..=35)
+                .map(|version| Blob::Snapshot { version })
+                .chain([
+                    Blob::Delta { from: 2, to: 36 },
+                    Blob::Delta { from: 3, to: 37 },
+                ])
+                .collect(),
+        );
+        let planner = Planner {
+            retriever: &inventory,
+            ..planner
+        };
+        assert_eq!(names(&planner.snapshot_plan(36).unwrap()), "snapshot-35");
+        assert_eq!(
+            names(&planner.snapshot_plan(37).unwrap()),
+            "snapshot-3, delta-3-37"
+        );
+    }
 
     /// Planning follows Java's `HollowUpdatePlanner` over a blob inventory
     /// (the cases of Go's planner table, which match Java's behaviour).

@@ -27,6 +27,10 @@ func TestPlanner(t *testing.T) {
 			current: VersionNone, desired: 4, want: "snapshot-1, delta-1-2, delta-2-3, delta-3-4"},
 		{name: "initial load past the last version stops at the last", blobs: chain5,
 			current: VersionNone, desired: 9, want: "snapshot-1, delta-1-2, delta-2-3, delta-3-4, delta-4-5"},
+		{name: "earlier snapshot gets closer to a missing version", blobs: []string{"snapshot-1", "snapshot-3", "delta-1-4"},
+			current: VersionNone, desired: 5, want: "snapshot-1, delta-1-4"},
+		{name: "keep nearer snapshot on a tie", blobs: []string{"snapshot-1", "snapshot-3", "delta-1-3", "delta-3-4"},
+			current: VersionNone, desired: 5, want: "snapshot-3, delta-3-4"},
 		{name: "initial load of the latest version", blobs: append([]string{"snapshot-3"}, chain5...),
 			current: VersionNone, desired: VersionLatest, want: "snapshot-3, delta-3-4, delta-4-5"},
 		{name: "initial load before every snapshot", blobs: []string{"snapshot-3", "delta-3-4"},
@@ -76,6 +80,30 @@ func TestPlanner(t *testing.T) {
 				t.Fatalf("plan(%s -> %s) = %q, want %q", ver(tt.current), ver(tt.desired), got, tt.want)
 			}
 		})
+	}
+}
+
+type countingSnapshots struct {
+	inventory
+	lookups int
+}
+
+func (r *countingSnapshots) SnapshotBlob(_ context.Context, desired int64) (Blob, bool, error) {
+	r.lookups++
+	return SnapshotOf(desired - 1), true, nil
+}
+
+func TestEarlierSnapshotSearchIsBounded(t *testing.T) {
+	r := &countingSnapshots{}
+	p := planner{r: r}
+	plan, err := p.snapshotPlan(context.Background(), 100)
+	if err != nil || plan.Destination() != 99 || r.lookups != 1+maxEarlierSnapshots {
+		t.Fatalf("plan = %v, %v after %d lookups", plan, err, r.lookups)
+	}
+	r.lookups = 0
+	plan, err = p.snapshotPlan(context.Background(), VersionLatest)
+	if err != nil || plan.Destination() != VersionLatest-1 || r.lookups != 1 {
+		t.Fatalf("latest plan = %v, %v after %d lookups", plan, err, r.lookups)
 	}
 }
 

@@ -58,9 +58,10 @@
 //!   from a state, forward deltas when moving up and reverse deltas when
 //!   moving down; a snapshot instead when no delta path exists, the path is
 //!   too long, or a refresh failed before (a *double snapshot*, governed by
-//!   [`DoubleSnapshotConfig`]). The planning is Java's
-//!   `HollowUpdatePlanner`, which the parity suite compares transition by
-//!   transition.
+//!   [`DoubleSnapshotConfig`]). On a single chain this follows Java's
+//!   `HollowUpdatePlanner`. If the nearest snapshot belongs to a stalled
+//!   branch, a refresh to a specific version checks up to 32 older
+//!   snapshots for a better path.
 //! - A blob store can hold several deltas from one version (a cycle that
 //!   failed validation leaves one); the retriever chooses with
 //!   [`choose_delta`] the one that leads to the requested version.
