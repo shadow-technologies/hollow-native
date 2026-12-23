@@ -702,10 +702,11 @@ refuses one.
 ## Changing a data model
 
 Adding and removing types, and adding and removing fields, are
-[compatible changes](../concepts/evolution.md#compatible-changes): a
-consumer whose structs predate them ignores types and fields it does not
-know, reads a removed field as `None`, and sees a removed type as having no
-records. Changing a field's Rust type so that it maps to another Hollow
+[compatible changes](../concepts/evolution.md#compatible-changes). A
+consumer following deltas keeps its loaded schema and skips new types and
+fields. A removed field or type can still have old values until the
+consumer loads a new snapshot. Changing a field's Rust type so that it maps
+to another Hollow
 field type, or changing its `key`, `primary_key` or `hash_key` options, is
 [incompatible](../concepts/evolution.md#incompatible-changes).
 

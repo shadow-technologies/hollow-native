@@ -15,6 +15,21 @@ implementation's own pages, each difference is marked with a box like this:
 !!! differs "Differs from Java"
     A short statement of the difference, where it applies.
 
+## Safeguards shared by Go and Rust
+
+* The [default version minters](../concepts/states-and-deltas.md#states-and-versions)
+  advance the timestamp if the three-digit counter fills or the clock goes
+  backwards. Java wraps its counter.
+* When the newest eligible snapshot leads to a dead end, a consumer can
+  check up to 32 older snapshots for a path to a specific version. Java
+  plans from the nearest snapshot only.
+* A successful state with a changed schema always gets a snapshot. See
+  [Go snapshot scheduling](../go/produce.md#snapshots-between-deltas)
+  and [Rust snapshot scheduling](../rust/produce.md#snapshots-between-deltas).
+* A producer refuses to restore a state that skipped a type or field
+  during a snapshot or delta. Java accepts partial states, which can
+  cause consumers to disagree on the records at a given version.
+
 ## Go
 
 | Area | Difference from Java | Documented in |
@@ -50,7 +65,6 @@ That is not a difference.
 | Consumer | Retaining a bundle keeps its version readable across refreshes. Java removed version holds in 7.17.1. | [Consume](../rust/consume.md#version-holds) |
 | Producer | A failed cycle's blobs are withdrawn through `Publisher::withdraw` (unless announcing failed). Java leaves them in the store. | [Produce](../rust/produce.md#rolling-back) |
 | Producer | `restore` fails when the blob store does not reach the requested version exactly; Java restores the nearest version below it. | [Produce](../rust/produce.md#restoring-at-startup) |
-| Producer | Restoring from a read state loaded with a type filter that left out a type or a field is refused (`FilteredState`, from the write state and the producer alike); Java's `restoreFrom` accepts it, and the next delta corrupts unfiltered consumers. | [Produce](../rust/produce.md#restoring-at-startup) |
 | Producer | A listener that panics propagates out of the cycle, leaving the producer consistent with what it published; Java logs a listener's exception and goes on. | [Produce](../rust/produce.md#listeners) |
 | Incremental producer | Records are added in the order their keys were first changed, so ordinals do not depend on scheduling. The data model must be registered before the cycle that changes its types (`initialize_data_model_for`); Java's object mapper registers types as it meets them. | [Produce](../rust/produce.md#the-incremental-producer) |
 | Validators | The keys a failed null primary key check, or a failed incremental duplicate check, lists come in the iteration order of Java's `HashMap`, except where it cannot be reproduced: a bucket of eight keys or more in a table of 64 or more (a tree in Java), and keys with a `bytes` field, which Java hashes by identity. The set of keys listed may then differ when more than ten are found. | [Validate](../rust/validate.md#the-shipped-validators) |

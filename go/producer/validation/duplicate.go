@@ -72,8 +72,8 @@ type DuplicateDataDetectionValidator struct {
 	mu sync.Mutex
 	// lagged indexes the last announced state, in incremental mode.
 	lagged *index.UniqueKey
-	// laggedEngine is the producer read state lagged was built from (or
-	// followed to); another engine means lagged is stale.
+	// laggedEngine is the most recent state indexed by lagged. It must be
+	// the previous state of the next incremental check.
 	laggedEngine *read.Engine
 	feed         stateFeed
 	action       cycleAction
@@ -193,9 +193,10 @@ func (v *DuplicateDataDetectionValidator) Validate(_ context.Context, state *pro
 	if v.incremental == nil || !v.incremental() {
 		return v.validateFullScan(state, fields, fieldPaths, b)
 	}
-	if v.lagged != nil && state.Engine != v.laggedEngine {
-		// A new engine (restore, reinitialized producer, schema change)
-		// leaves the lagged index's ordinals stale.
+	previous, _ := state.Previous()
+	if v.lagged != nil && (previous != v.laggedEngine || state.Engine.Header.HeaderTags[producer.HeaderTagSchemaChange] == "true") {
+		// A restore, skipped validation or schema change leaves the
+		// lagged index's ordinals stale.
 		v.dropLaggedIndex()
 	}
 	if v.lagged == nil {
@@ -218,7 +219,8 @@ func (v *DuplicateDataDetectionValidator) validateSnapshotBaseline(state *produc
 	if err != nil {
 		return thrown(v, err)
 	}
-	idx.SetAllowDeltaUpdate(v.incremental)
+	// Validate already sampled the policy for this cycle. The default
+	// index policy permits incremental updates without sampling it again.
 	if err := idx.ListenForDeltaUpdates(&v.feed); err != nil {
 		return b.Error(err)
 	}
@@ -385,11 +387,12 @@ func (v *DuplicateDataDetectionValidator) OnCycleComplete(status producer.Status
 		if v.action != actionRanDelta || v.lagged == nil {
 			return
 		}
-		if status.ReadState == nil || status.ReadState.Engine != v.laggedEngine {
+		if status.ReadState == nil {
 			v.dropLaggedIndex()
 			return
 		}
 		v.feed.deltaApplied(*status.ReadState.Engine)
+		v.laggedEngine = status.ReadState.Engine
 		if err := v.lagged.LifecycleError(); err != nil {
 			slog.Warn("incremental duplicate data detection: failed to advance lagged index; "+
 				"dropping it so the next cycle rebuilds from a snapshot baseline",

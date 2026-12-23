@@ -329,6 +329,31 @@ fn no_change_and_reset() {
 }
 
 #[test]
+fn deltas_can_leave_an_unused_ordinal_at_the_end() {
+    for shards in [1, 4] {
+        let mut state = WriteState::new();
+        let schema = schema::parse_all("T { int id; }").unwrap().remove(0);
+        state.add_type_with_shards(schema, shards).unwrap();
+        let t = state.object_type("T").unwrap();
+        add_ints(&state, &t, &[0]);
+        let (first, _, _) = cycle(&mut state);
+        add_ints(&state, &t, &[0, 1, 2]);
+        state.remove_ordinal_from_this_cycle("T", 2).unwrap();
+        let (second, delta, reverse) = cycle(&mut state);
+        let next = first.apply_delta(&delta[..]).unwrap();
+        assert_eq!(logical(&next), logical(&second));
+        assert_eq!(
+            next.object_type("T").unwrap().max_ordinal(),
+            second.object_type("T").unwrap().max_ordinal()
+        );
+        assert_eq!(
+            logical(&next.apply_delta(&reverse[..]).unwrap()),
+            logical(&first)
+        );
+    }
+}
+
+#[test]
 fn carrying_records_over_from_the_previous_cycle() {
     let (mut state, t) = int_model();
     add_ints(&state, &t, &[5, 6, 7]);
@@ -931,6 +956,26 @@ fn restore_refuses_a_filtered_state() {
     WriteState::restored_from(&unfiltered.apply_delta(&delta[..]).unwrap()).unwrap();
 }
 
+#[test]
+fn restore_refuses_delta_that_skipped_new_type() {
+    let mut old = state_with("Movie { int id; }");
+    let state = snapshot(&mut old);
+    let mut grown = state_with("Movie { int id; } Actor { int id; }");
+    grown.restore_from(&state).unwrap();
+    let actor = grown.object_type("Actor").unwrap();
+    add_ints(&grown, &actor, &[42]);
+    let full = snapshot(&mut grown);
+    let mut delta = Vec::new();
+    grown.write_delta(&mut delta).unwrap();
+    let partial = state.apply_delta(&delta[..]).unwrap();
+    assert!(matches!(
+        WriteState::restored_from(&partial),
+        Err(Error::FilteredState)
+    ));
+    assert!(!state.is_filtered());
+    WriteState::restored_from(&full).unwrap();
+}
+
 /// After a restore under a data model whose object type gained a field, a
 /// record added again with the new field set keeps the ordinal of the
 /// restored record it equals in the fields both schemas have (Java's
@@ -978,6 +1023,10 @@ fn restore_under_a_grown_model_keeps_ordinals() {
     let mut delta = Vec::new();
     new.write_delta(&mut delta).unwrap();
     let applied = read.apply_delta(&delta[..]).unwrap();
+    assert!(matches!(
+        WriteState::restored_from(&applied),
+        Err(Error::FilteredState)
+    ));
     let ordinals = |s: &ReadState, name: &str| -> Vec<u32> {
         s.type_state(name)
             .unwrap()

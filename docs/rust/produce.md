@@ -124,13 +124,20 @@ are discarded when the next cycle starts.
 
 ### Snapshots between deltas
 
-A consumer that starts up needs a snapshot, but a consumer that is running
-needs only deltas. With `num_states_between_snapshots(4)`, the producer
-publishes a snapshot every fifth state of a delta chain and only a delta and
-a reverse delta for the others; the default, 0, publishes a snapshot for
-every state, as Java does. A consumer that starts between two snapshots loads
-the latest snapshot before the announced version and follows the deltas from
-there ([States, snapshots and deltas](../concepts/states-and-deltas.md#delta-chains)).
+By default the producer publishes a snapshot for every new state.
+With `num_states_between_snapshots(4)`, it publishes a snapshot every fifth
+successful state after the initial snapshot. The first state published
+with a changed schema gets a snapshot and restarts the count. If no
+records change, the cycle still publishes nothing. Failed cycles leave
+the count unchanged.
+
+Between snapshots, a new consumer loads a snapshot at or before the
+announced version and follows the [delta chain](../concepts/states-and-deltas.md#delta-chains).
+If the nearest snapshot leads to a dead end, the consumer checks up to
+32 earlier snapshots for a better path to that specific version.
+When you request the latest available version without an announcement,
+the consumer starts from the newest snapshot. Use an announcement watcher
+if your store can retain blobs from rejected cycles.
 
 ## Listeners
 
@@ -246,13 +253,12 @@ The data model must be initialized first (`initialize_data_model_for` or
 still produces, and carries a type whose schema changed over field by field.
 A state you already hold, such as a consumer bundle's, can be restored with
 `Producer::restore_from_state` instead; it is shared, not copied, and stays
-usable. That state must hold the whole data set: one read with a
-[type filter](consume.md#filtering) that left out a type or a
-field is refused with `producer::Error::FilteredState`, since the next delta
-would add records over live ones for every consumer that holds what it
-lacks. `restore` always reads without a filter, and `ReadState::is_filtered`
-tells whether a state was filtered. A restore that fails leaves
-the producer unchanged.
+usable. That state must hold the whole data set. `ReadState::is_filtered`
+reports whether a [type filter](consume.md#filtering) left out a type or
+field or a delta introduced one the loaded schema could not retain.
+In either case `restore_from_state` returns `producer::Error::FilteredState`.
+Load an unfiltered snapshot with the current schema. A failed restore
+leaves the producer unchanged.
 
 A restore can succeed after a list, set or map changes its schema under
 the same name. The default integrity check then fails the first cycle

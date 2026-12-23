@@ -11,6 +11,23 @@ is in
 
 ## [Unreleased]
 
+### Fixed
+
+- Serialize announcement lookups with refreshes and keep the loaded
+  version when the watcher reports no announcement.
+- Check up to 32 earlier snapshots when the nearest snapshot cannot
+  reach a requested version. Count only successful states toward the
+  snapshot interval and publish a snapshot on schema changes.
+- Refuse producer restore after a delta skipped a new type or field.
+- Keep default versions increasing within the process when the counter
+  fills or the system clock moves backwards.
+- Keep previously published producer read states stable through later
+  cycles, and rebuild the incremental duplicate index after a skipped
+  validation. Sample the incremental policy once per validated cycle.
+- Signal initial load before success listeners and metrics collectors run.
+- Bound initial shard allocations and reject inconsistent collection
+  sizes and ordinal ranges when reading snapshots and deltas.
+
 ## [0.1.2] - 2026-12-21
 
 This patch reduces consumer overhead without changing the public API.

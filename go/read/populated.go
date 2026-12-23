@@ -4,6 +4,7 @@ package read
 
 import (
 	"iter"
+	"math"
 	"math/bits"
 )
 
@@ -60,6 +61,16 @@ func populatedCount(words []uint64) int {
 	return n
 }
 
+// lastPopulated returns the highest ordinal set in words, or -1 if empty.
+func lastPopulated(words []uint64) int32 {
+	for i := len(words) - 1; i >= 0; i-- {
+		if words[i] != 0 {
+			return int32(i*64 + bits.Len64(words[i]) - 1)
+		}
+	}
+	return -1
+}
+
 // trimPopulated clears every bit above maxOrdinal and drops trailing words
 // that are no longer needed.
 func trimPopulated(words []uint64, maxOrdinal int32) []uint64 {
@@ -85,9 +96,14 @@ func checkShardBounds(words []uint64, shardMaxOrdinals []int32) error {
 	shift := uint(bits.TrailingZeros32(uint32(len(shardMaxOrdinals))))
 	// Every ordinal up to the smallest shard limit is in bounds; only the
 	// bits above it need checking one by one.
-	safe := int64(1<<31 - 1)
+	safe := int64(math.MaxInt32)
 	for i, m := range shardMaxOrdinals {
-		safe = min(safe, int64(m)<<shift|int64(i))
+		last := int64(m)<<shift | int64(i)
+		// Joining all shards must still leave room for the exclusive end.
+		if last >= math.MaxInt32 {
+			return corruptf("shard %d reaches ordinal %d out of range", i, last)
+		}
+		safe = min(safe, last)
 	}
 	first := 0
 	if safe >= 0 {

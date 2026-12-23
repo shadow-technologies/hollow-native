@@ -99,12 +99,20 @@ again is removed from the new state.
 
 ### Snapshots between deltas
 
-A consumer that starts up needs a snapshot, but a consumer that is running
-needs only deltas. With `WithNumStatesBetweenSnapshots(4)`, the producer
-publishes a snapshot every fifth cycle of a delta chain and only a delta and
-a reverse delta in the others. A consumer that starts between two snapshots
-loads the latest snapshot before the announced version and follows the deltas
-from there ([States, snapshots and deltas](../concepts/states-and-deltas.md#delta-chains)).
+By default the producer publishes a snapshot for every new state.
+With `WithNumStatesBetweenSnapshots(4)`, it publishes a snapshot every fifth
+successful state after the initial snapshot. The first state published
+with a changed schema gets a snapshot and restarts the count. If no
+records change, the cycle still publishes nothing. Failed cycles leave
+the count unchanged.
+
+Between snapshots, a new consumer loads a snapshot at or before the
+announced version and follows the [delta chain](../concepts/states-and-deltas.md#delta-chains).
+If the nearest snapshot leads to a dead end, the consumer checks up to
+32 earlier snapshots for a better path to that specific version.
+When you request the latest available version without an announcement,
+the consumer starts from the newest snapshot. Use an announcement watcher
+if your store can retain blobs from rejected cycles.
 
 ## Listeners
 
@@ -204,8 +212,10 @@ delta changes only what changed. The [Walkthrough](walkthrough.md#restoring-at-s
 shows the complete start-up sequence. A state you already hold, such as a
 consumer's `Engine()`, can be restored with `Producer.RestoreState` instead;
 the consumer's state is not modified by the producer and stays usable. It
-must be the whole published state: the state of a consumer that reads with a
-type filter is refused.
+must hold the whole published state. `Engine.Filtered()` reports whether
+a filter left out a type or field or a delta introduced one the loaded
+schema could not retain. In either case restore returns an error wrapping
+`write.ErrFilteredState`. Load an unfiltered snapshot with the current schema.
 
 A restore can succeed after a list, set or map changes its schema under
 the same name. The default integrity check then fails the first cycle

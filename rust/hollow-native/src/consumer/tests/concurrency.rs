@@ -138,6 +138,38 @@ fn refreshes_run_one_at_a_time() {
     assert_eq!(gate.most.load(Ordering::SeqCst), 1);
 }
 
+/// A follower must read the announcement after any refresh already in
+/// progress. Otherwise it can queue a stale version and roll back to it.
+#[test]
+fn a_follower_reads_the_announcement_under_the_refresh_lock() {
+    struct Watch(std::sync::mpsc::Sender<()>);
+    impl AnnouncementWatcher for Watch {
+        fn latest(&self) -> io::Result<Option<VersionInfo>> {
+            self.0.send(()).unwrap();
+            Ok(Some(VersionInfo::new(3)))
+        }
+    }
+    let (sent, received) = std::sync::mpsc::channel();
+    let gate = Arc::new(Gate::new(RESHARD.store()));
+    let consumer = Arc::new(
+        Consumer::builder(Arc::clone(&gate))
+            .announcement_watcher(Watch(sent))
+            .build(),
+    );
+    thread::scope(|scope| {
+        let refresh = scope.spawn(|| consumer.refresh_to(2));
+        gate.wait_opened();
+        let follower = Follower::spawn(Arc::clone(&consumer), Duration::from_secs(60)).unwrap();
+        let early = received.recv_timeout(Duration::from_millis(100));
+        gate.released.store(true, Ordering::SeqCst);
+        assert_eq!(refresh.join().unwrap().unwrap().version(), Some(2));
+        assert!(early.is_err(), "the watcher ran during a refresh");
+        received.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(eventually(|| consumer.current().version() == Some(3)));
+        follower.stop();
+    });
+}
+
 /// A refresh waiting for another gives up when its token is cancelled.
 #[test]
 fn a_refresh_waiting_for_the_lock_honours_its_token() {
@@ -235,6 +267,7 @@ fn re_entrant_calls_panic_instead_of_deadlocking() {
     assert!(message.contains("would wait for the refresh"), "{message}");
     // The refresh had published its version; the lock was released.
     assert_eq!(consumer.current().version(), Some(1));
+    assert!(consumer.wait_for_initial_load(Duration::ZERO));
     let consumer = Arc::try_unwrap(consumer).ok().unwrap();
     drop(listener);
     // The listener is still registered, and its consumer gone: it panics.
@@ -268,6 +301,23 @@ fn re_entrant_calls_panic_instead_of_deadlocking() {
     assert!(message.contains("would wait for the refresh"), "{message}");
     assert_eq!(consumer.current().version(), None, "nothing published");
     drop(handles);
+}
+
+#[test]
+fn a_panicking_metrics_collector_cannot_hide_the_initial_load() {
+    struct Panics;
+    impl MetricsCollector for Panics {
+        fn collect(&self, _: &Metrics) {
+            panic!("collector failed");
+        }
+    }
+    let consumer = Consumer::builder(COLLECTIONS.store())
+        .metrics_collector(Panics)
+        .build();
+    let panicked = panic::catch_unwind(AssertUnwindSafe(|| consumer.refresh_to(1)));
+    assert_eq!(panic_message(panicked.unwrap_err()), "collector failed");
+    assert_eq!(consumer.current().version(), Some(1));
+    assert!(consumer.wait_for_initial_load(Duration::ZERO));
 }
 
 fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {

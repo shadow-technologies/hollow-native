@@ -16,11 +16,15 @@ These changes keep existing consumers working:
 * adding a field to an object type;
 * removing a field from an object type.
 
-A consumer whose generated API predates a change keeps working: it ignores
-types and fields it does not know, reads a removed field as null, and sees a
-removed type as having no records. Whether that is acceptable is a question
-about your data, not about Hollow: a field that consumers need should not
-simply disappear.
+A consumer applying deltas keeps the schema of its loaded snapshot.
+It skips new types and fields. If a delta omits a field, retained records
+keep its old value. For added records the missing field reads as null,
+except that `FLOAT` and `DOUBLE` read as a present NaN, as in Java.
+A type omitted entirely from a delta keeps its previous records.
+
+Load a new snapshot to adopt the current schema. To retire a type while
+consumers still follow deltas, first publish the type with no records.
+That removes its records from those consumers before you drop the type.
 
 A producer can continue its delta chain across these changes. Declare the new
 data model before [restoring](producers-and-consumers.md#restoring-at-startup),

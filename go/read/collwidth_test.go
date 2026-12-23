@@ -117,3 +117,51 @@ func mustSchema(s schema.Schema, err error) schema.Schema {
 	}
 	return s
 }
+
+func TestSetAndMapSizeCannotExceedBucketSpan(t *testing.T) {
+	for _, s := range []schema.Schema{
+		mustSchema(schema.Set("S", "A")),
+		mustSchema(schema.Map("M", "A", "A")),
+	} {
+		records := func(b *handBlob, total int64) {
+			b.vint(2) // pointer bits
+			b.vint(2) // size bits
+			b.vint(1) // element (key) bits
+			if s.Kind == schema.MapKind {
+				b.vint(1) // value bits
+			}
+			b.vlong(total)
+			// The second record claims two entries. Only one of the
+			// two buckets belongs to it.
+			b.words(0xa1) // end 1, size 0, then end 2, size 2
+			b.words(1)    // empty bucket, then key 0
+		}
+		snapshot := writeHandBlob(t, 0, 1, s, func(b *handBlob) {
+			b.vint(1)
+			records(b, 2)
+			b.be(int32(1))
+			b.be(uint64(3))
+		})
+		if _, err := ReadSnapshot(bytes.NewReader(snapshot)); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("%s snapshot: got %v, want ErrCorrupt", s.Name, err)
+		}
+		state, err := ReadSnapshot(bytes.NewReader(oneEmptyRecordSnapshot(t, s, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		delta := writeHandBlob(t, 1, 2, s, func(b *handBlob) {
+			b.vint(2)
+			b.vlong(0) // no removals
+			b.vlong(2) // two gap-encoded additions, ordinals 1 and 2
+			b.vint(1)
+			b.vint(1)
+			records(b, 3) // includes the existing record's bucket
+		})
+		if err := state.ApplyDelta(bytes.NewReader(delta)); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("%s delta: got %v, want ErrCorrupt", s.Name, err)
+		}
+		if state.Header.DestRandomizedTag != 1 || state.Types[0].PopulatedOrdinals().Len() != 1 {
+			t.Errorf("%s: failed delta modified the state", s.Name)
+		}
+	}
+}
