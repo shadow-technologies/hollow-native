@@ -23,14 +23,13 @@ type Engine struct {
 	Header blob.Header // header of the last blob read or applied
 	Types  []TypeState // the types, in the order of the snapshot
 
-	filtered bool // the snapshot was read with a filter that left something out
+	filtered bool // a snapshot filter or a delta left out types or fields
 }
 
-// Filtered reports whether the engine was read with a filter that left out
-// a type or a field of the snapshot ([ReadSnapshotWithFilter]). Such an
-// engine holds only part of the published state, and stays that way through
-// the deltas applied to it: it can be read, but a producer cannot continue
-// the delta chain from it.
+// Filtered reports whether a snapshot filter left out a type or field,
+// or a delta carried a type or field the loaded schema could not retain.
+// The engine stays readable but a producer cannot continue the delta
+// chain from it. Load an unfiltered snapshot with the new schema first.
 func (e Engine) Filtered() bool { return e.filtered }
 
 // TypeState is the state of one type. Exactly one of Object, List, Set and

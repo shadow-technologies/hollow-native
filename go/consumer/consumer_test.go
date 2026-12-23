@@ -84,6 +84,15 @@ func TestRefreshWithNothingAnnouncedInitialisesTheEmptyState(t *testing.T) {
 		t.Fatalf("RefreshTo(2) error = %v", err)
 	}
 	requireVersion(t, c, ch, 2)
+	// A missing announcement is not a request to follow reverse deltas.
+	rec.take()
+	if err := c.Refresh(bg); err != nil {
+		t.Fatal(err)
+	}
+	requireVersion(t, c, ch, 2)
+	if ev := rec.take(); len(ev) != 0 {
+		t.Fatalf("events for missing announcement after initial load: %v", ev)
+	}
 }
 
 func TestRefreshToAMissingVersionStopsAtTheNearestBelow(t *testing.T) {
@@ -437,6 +446,29 @@ func TestFilteredConsumerFollowsDeltas(t *testing.T) {
 	}
 	if got, want := transitions(rec.take()), "snapshot:1,delta:2,delta:3,delta:2"; got != want {
 		t.Fatalf("transitions %s, want %s", got, want)
+	}
+}
+
+type panicOnSuccess struct{ recorder }
+
+func (*panicOnSuccess) RefreshSuccessful(_, _, _ int64) { panic("success callback") }
+
+func TestSuccessPanicCannotStrandInitialLoad(t *testing.T) {
+	ch := linearChain(t, 1)
+	c := mustNew(t, newMemStore(ch), WithRefreshListener(&panicOnSuccess{}))
+	func() {
+		defer func() {
+			if got := recover(); got != "success callback" {
+				t.Fatalf("unexpected panic: %v", got)
+			}
+		}()
+		_ = c.Refresh(bg)
+	}()
+	requireVersion(t, c, ch, 1)
+	select {
+	case <-c.InitialLoad():
+	default:
+		t.Fatal("initial load not signalled for published version")
 	}
 }
 

@@ -4,6 +4,7 @@ package write_test
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -52,6 +53,38 @@ func populated(t *testing.T, state *read.Engine, typeName string) []int32 {
 		t.Fatalf("no type %s", typeName)
 	}
 	return slices.Collect(ts.PopulatedOrdinals().All())
+}
+
+func TestRestoreRefusesDeltaThatSkippedNewType(t *testing.T) {
+	id := []schema.Field{{Name: "id", Type: schema.Int}}
+	movie := must(schema.Object("Movie", id))
+	old := engineWith(t, movie)
+	state := readBytes(t, snapshotBytes(t, old))
+	grown := engineWith(t, movie, must(schema.Object("Actor", id)))
+	if err := grown.RestoreFrom(*state); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := grown.Add("Actor", write.Record{"id": int32(42)}); err != nil {
+		t.Fatal(err)
+	}
+	full := readBytes(t, snapshotBytes(t, grown))
+	var delta bytes.Buffer
+	if err := grown.WriteDelta(&delta); err != nil {
+		t.Fatal(err)
+	}
+	// A failed delta must not mark the original state as incomplete.
+	if err := state.ApplyDelta(bytes.NewReader(delta.Bytes()[:delta.Len()-1])); err == nil || state.Filtered() {
+		t.Fatalf("truncated delta: err = %v, filtered = %v", err, state.Filtered())
+	}
+	if err := state.ApplyDelta(&delta); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := write.RestoreFromRead(*state); !errors.Is(err, write.ErrFilteredState) {
+		t.Fatalf("restore after skipping Actor: %v", err)
+	}
+	if _, err := write.RestoreFromRead(*full); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // After a restore under a schema with a field the restored state lacks, a
@@ -135,6 +168,9 @@ func TestRestoreUnderAGrownModelKeepsOrdinals(t *testing.T) {
 	applied := readBytes(t, restoredBytes)
 	if err := applied.ApplyDelta(&delta); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := write.RestoreFromRead(*applied); !errors.Is(err, write.ErrFilteredState) {
+		t.Fatalf("restore after skipping new field: %v", err)
 	}
 	before := readBytes(t, restoredBytes)
 	for _, name := range []string{"T", "R"} {

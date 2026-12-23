@@ -543,3 +543,50 @@ func TestRegistrationErrors(t *testing.T) {
 		t.Fatalf("a record with a mistyped field was accepted")
 	}
 }
+
+// A producer can reserve an ordinal and then drop it in the same cycle.
+// The declared maximum can then exceed every record in either state.
+func TestRoundTripWithTrailingHole(t *testing.T) {
+	for _, shards := range []int32{1, 4} {
+		e := write.New()
+		s := must(schema.Object("T", []schema.Field{{Name: "id", Type: schema.Int}}))
+		if err := e.AddTypeWithShards(s, shards); err != nil {
+			t.Fatal(err)
+		}
+		add := func(n int32) {
+			if _, err := e.Add("T", write.Record{"id": n}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		add(0)
+		state := readBytes(t, snapshotBytes(t, e))
+		e.PrepareForNextCycle()
+		add(0)
+		add(1)
+		add(2)
+		if err := e.RemoveOrdinalFromThisCycle("T", 2); err != nil {
+			t.Fatal(err)
+		}
+		after := readBytes(t, snapshotBytes(t, e))
+		var forward, reverse bytes.Buffer
+		if err := e.WriteDelta(&forward); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.WriteReverseDelta(&reverse); err != nil {
+			t.Fatal(err)
+		}
+		if err := state.ApplyDelta(&forward); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(populated(t, state, "T"), populated(t, after, "T")) ||
+			state.Types[0].Object.MaxOrdinal != after.Types[0].Object.MaxOrdinal {
+			t.Fatal("forward delta disagrees with snapshot")
+		}
+		if err := state.ApplyDelta(&reverse); err != nil {
+			t.Fatal(err)
+		}
+		if got := populated(t, state, "T"); !slices.Equal(got, []int32{0}) {
+			t.Fatalf("after reverse: %v", got)
+		}
+	}
+}

@@ -14,10 +14,10 @@
 //! The checks here are what makes building the next state infallible but
 //! for memory: every added record is in the delta's data with consistent
 //! offsets, and the next state's max ordinal is within the reader's limit
-//! ([`ReadOptions::max_ordinal`](crate::read::ReadOptions::max_ordinal))
-//! and no larger than the old state's populated ordinals and the added ones
-//! need (a Java invariant: a type's max ordinal is the highest ordinal of a
-//! record the producer held while writing the delta).
+//! ([`ReadOptions::max_ordinal`](crate::read::ReadOptions::max_ordinal)).
+//! The packed data only needs to extend through the highest previously
+//! populated or newly added ordinal. The producer can report a higher
+//! maximum when it discarded a new record during the cycle.
 //!
 //! That is not a bound by the delta's size: one added record costs a few
 //! bytes whatever its ordinal, and a legitimate reverse delta re-populates
@@ -162,7 +162,8 @@ pub(super) struct CollDelta {
 /// Reads the shard count and data of a type the state holds, whose state
 /// is `old` at position `index`, and checks them against it and against
 /// the reader's `limit` on max ordinals. Errors name the type, and the
-/// shard when the failure is in a shard's data.
+/// shard when the failure is in a shard's data. The boolean reports
+/// whether the loaded schema omitted any of the delta's fields.
 pub(super) fn read_type<R: Read>(
     input: &mut BlobInput<R>,
     index: usize,
@@ -170,7 +171,7 @@ pub(super) fn read_type<R: Read>(
     schema: &Schema,
     shard_count: usize,
     limit: u32,
-) -> Result<TypeDelta, DecodeError> {
+) -> Result<(TypeDelta, bool), DecodeError> {
     let in_type = |shard: Option<usize>| {
         move |err: DecodeError| err.in_type(schema.name(), shard.map(|s| s as u32))
     };
@@ -185,9 +186,11 @@ pub(super) fn read_type<R: Read>(
     } else {
         None
     };
+    let mut dropped_fields = false;
     let shards = match (schema, old) {
         (Schema::Object(blob_schema), TypeState::Object(state)) => {
             let map = field_map(blob_schema, state.schema());
+            dropped_fields = map.iter().flatten().count() < blob_schema.fields().len();
             let mut shards = Vec::with_capacity(shard_count.min(EAGER_ENTRIES));
             for i in 0..shard_count {
                 let shard = read_object_shard(input, blob_schema, state.schema(), &map)
@@ -215,7 +218,8 @@ pub(super) fn read_type<R: Read>(
         }
     };
     let max_ordinal = type_max.unwrap_or_else(|| shards.records(0).checked_sub(1));
-    finish(index, old, shards, max_ordinal).map_err(in_type(None))
+    let delta = finish(index, old, shards, max_ordinal).map_err(in_type(None))?;
+    Ok((delta, dropped_fields))
 }
 
 /// Checks the shards' max ordinals against the type's and against what the
@@ -224,16 +228,16 @@ pub(super) fn read_type<R: Read>(
 fn finish(
     index: usize,
     old: &TypeState,
-    shards: ShardDeltas,
+    mut shards: ShardDeltas,
     max_ordinal: Option<Ordinal>,
 ) -> Result<TypeDelta, DecodeError> {
     let n = shards.len();
     let shift = n.trailing_zeros();
     let global = |shard: usize, o: u32| -> u64 { u64::from(o) << shift | shard as u64 };
 
-    // The highest ordinal the next state can need: an old record kept, or
-    // an added one. Java's max ordinal is the highest ordinal of a record
-    // its producer held when writing the delta, which is one of those.
+    // Only previous records and additions can need storage. A producer
+    // can reserve and then drop a record in one cycle. Keep the declared
+    // maximum for callers without allocating the trailing holes.
     let old_last = old.populated_ordinals().last();
     let mut highest_added = None;
     for i in 0..n {
@@ -242,37 +246,36 @@ fn finish(
         }
     }
     let bound = highest_added.max(old_last.map(u64::from));
-    if max_ordinal.map(u64::from) > bound {
-        return Err(DecodeError::Corrupt(
-            "max ordinal beyond the records the delta keeps or adds",
-        ));
-    }
+    let stored_max = max_ordinal.map(u64::from).min(bound).map(|v| v as u32);
     // Each shard has room for the type's ordinals that fall in it, and no
     // more (Java writes exactly those).
     let mut shard_records = Vec::with_capacity(n);
     for i in 0..n {
-        let room = max_ordinal.map_or(0, |m| {
-            let m = u64::from(m);
-            if m >= i as u64 {
-                ((m - i as u64) >> shift) + 1
-            } else {
-                0
-            }
-        });
+        let room = |max: Option<u32>| {
+            max.and_then(|m| m.checked_sub(i as u32))
+                .map_or(0, |last| (last >> shift) + 1)
+        };
         let records = shards.records(i);
-        if u64::from(records) > room {
+        if records > room(max_ordinal) {
             return Err(DecodeError::Corrupt(
                 "a shard's max ordinal is beyond its type's",
             ));
         }
-        shard_records.push(records);
+        let kept = records.min(room(stored_max));
+        if kept != records {
+            match &mut shards {
+                ShardDeltas::Object(s) => s[i].records = kept,
+                ShardDeltas::Coll(s) => s[i].records = kept,
+            }
+        }
+        shard_records.push(kept);
     }
 
     // The populated ordinals: the old ones, less the removed, plus the
     // added, as Java's populated-ordinal listener computes them. The words
     // are allocated zeroed (a sparse type's stay untouched) and the old
     // ones copied over.
-    let need = max_ordinal.map_or(0, |m| (m >> 6) as usize + 1);
+    let need = stored_max.map_or(0, |m| (m >> 6) as usize + 1);
     let old_words = old.populated_ordinals().words();
     let mut words: Vec<u64> =
         packed::try_zeroed(need.max(old_words.len())).ok_or_else(super::out_of_memory)?;
@@ -339,7 +342,7 @@ fn finish(
     // A record the delta neither removes nor keeps room for is corrupt
     // data (Java's max ordinal covers every record it keeps).
     let beyond_max = words[need..].iter().any(|&w| w != 0)
-        || max_ordinal.is_some_and(|m| {
+        || stored_max.is_some_and(|m| {
             let keep = (m & 63) + 1;
             keep < 64 && words[need - 1] >> keep != 0
         });

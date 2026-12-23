@@ -64,12 +64,22 @@ func (p *Producer) checkIntegrity(ls listeners, version int64, art *artifacts, s
 		func() { currentSum = typesChecksum(current, common, 1) },
 		func() { pendingSum = typesChecksum(pending, common, 0) },
 	)
+	// Apply deltas to shallow copies. The producer's published engine is
+	// shared with readers and must stay unchanged even during validation.
+	forward := *current
+	var snapshot *read.Engine
+	if schemaChanged {
+		// Only the snapshot has the new data model. Keep it for the
+		// producer rather than the result of applying the forward delta.
+		original := *pending
+		snapshot = &original
+	}
 	var forwardErr, reverseErr error
 	var forwardSum, reverseSum int32
 	parallel(
 		func() {
-			if forwardErr = applyDeltaBlob(current, art.delta); forwardErr == nil {
-				forwardSum = typesChecksum(current, common, 1)
+			if forwardErr = applyDeltaBlob(&forward, art.delta); forwardErr == nil {
+				forwardSum = typesChecksum(&forward, common, 1)
 			}
 		},
 		func() {
@@ -78,65 +88,37 @@ func (p *Producer) checkIntegrity(ls listeners, version int64, art *artifacts, s
 			}
 		},
 	)
-	// current may now hold the new version; until the check passes, put
-	// it back on failure.
-	fail := func(cause error) (*read.Engine, error) {
-		if forwardErr == nil && applyDeltaBlob(current, art.reverseDelta) != nil {
-			p.current = nil // cannot return to the previous version
-		}
-		return nil, fmt.Errorf("%w: %w", ErrIntegrityCheck, cause)
-	}
 	switch {
 	case forwardErr != nil:
-		return fail(fmt.Errorf("apply delta %d-%d: %w", p.current.Version, version, forwardErr))
+		return nil, fmt.Errorf("%w: apply delta %d-%d: %w", ErrIntegrityCheck, p.current.Version, version, forwardErr)
 	case forwardSum != pendingSum:
-		return fail(fmt.Errorf("delta %d-%d leads to checksum %d, the snapshot's is %d", p.current.Version, version, forwardSum, pendingSum))
+		return nil, fmt.Errorf("%w: delta %d-%d leads to checksum %d, the snapshot's is %d", ErrIntegrityCheck, p.current.Version, version, forwardSum, pendingSum)
 	case reverseErr != nil:
-		return fail(fmt.Errorf("apply reverse delta %d-%d: %w", version, p.current.Version, reverseErr))
+		return nil, fmt.Errorf("%w: apply reverse delta %d-%d: %w", ErrIntegrityCheck, version, p.current.Version, reverseErr)
 	case reverseSum != currentSum:
-		return fail(fmt.Errorf("reverse delta %d-%d leads to checksum %d, the previous state's is %d", version, p.current.Version, reverseSum, currentSum))
+		return nil, fmt.Errorf("%w: reverse delta %d-%d leads to checksum %d, the previous state's is %d", ErrIntegrityCheck, version, p.current.Version, reverseSum, currentSum)
 	}
-	if !schemaChanged {
-		// current now holds the new version; pending, back at the previous
-		// version, is dropped.
-		return current, nil
+	if snapshot != nil {
+		return snapshot, nil
 	}
-	// The previous state's read engine lacks the new data model; undo both
-	// applications and keep the snapshot's state.
-	if err := applyDeltaBlob(current, art.reverseDelta); err != nil {
-		p.current = nil
-	}
-	if err := applyDeltaBlob(pending, art.delta); err != nil {
-		return nil, fmt.Errorf("%w: re-apply delta to the snapshot's state: %w", ErrIntegrityCheck, err)
-	}
-	return pending, nil
+	return &forward, nil
 }
 
 // noIntegrityCheck returns the read state of the new version without
 // checking it (AbstractHollowProducer.noIntegrityCheck).
 func (p *Producer) noIntegrityCheck(art *artifacts, schemaChanged bool) (*read.Engine, error) {
-	if p.current == nil || (schemaChanged && art.snapshot != nil) {
+	if p.current == nil || schemaChanged {
 		pending, err := readSnapshotBlob(art.snapshot)
 		if err != nil {
 			return nil, fmt.Errorf("read back snapshot: %w", err)
 		}
 		return pending, nil
 	}
-	if err := applyDeltaBlob(p.current.Engine, art.delta); err != nil {
-		p.current = nil
+	next := *p.current.Engine
+	if err := applyDeltaBlob(&next, art.delta); err != nil {
 		return nil, fmt.Errorf("apply delta to the previous state: %w", err)
 	}
-	return p.current.Engine, nil
-}
-
-// rollBack returns the read state to the previous version after a failed
-// validation or announcement.
-func (p *Producer) rollBack(pending *read.Engine, art *artifacts) {
-	if p.current != nil && pending == p.current.Engine && art.reverseDelta != nil {
-		if err := applyDeltaBlob(pending, art.reverseDelta); err != nil {
-			p.current = nil
-		}
-	}
+	return &next, nil
 }
 
 func readSnapshotBlob(b Blob) (*read.Engine, error) {

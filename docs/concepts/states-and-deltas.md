@@ -14,7 +14,10 @@ Each state is identified by a *version*, a number that increases from one
 state to the next. The producer *mints* a version at the start of each cycle;
 by default, in Java, Go and Rust, it is the UTC time of the cycle as
 `yyyyMMddHHmmss` followed by a three-digit counter, such as
-`20261209161515001`.
+`20261209161515001`. In Go and Rust the timestamp can run ahead of
+wall time if the counter fills or the clock moves backwards. This keeps
+versions increasing within a process. Use a shared version source if
+multiple processes mint versions for the same data set.
 
 ## Blobs
 

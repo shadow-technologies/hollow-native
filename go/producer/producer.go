@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/shadow-technologies/hollow-native/go/blob"
@@ -72,24 +71,9 @@ type VersionMinterFunc func() int64
 // Mint calls f.
 func (f VersionMinterFunc) Mint() int64 { return f() }
 
-var versionCounter atomic.Int64
-
-// VersionMinterWithCounter is the default minter (Java's
-// VersionMinterWithCounter): the UTC time as yyyyMMddHHmmss followed by a
-// three-digit counter.
-type VersionMinterWithCounter struct{}
-
-// Mint returns a new version.
-func (VersionMinterWithCounter) Mint() int64 {
-	stamp := time.Now().UTC().Format("20060102150405")
-	v, _ := strconv.ParseInt(fmt.Sprintf("%s%03d", stamp, versionCounter.Add(1)%1000), 10, 64)
-	return v
-}
-
 // ReadState is a state the producer published (or restored), as a read
-// engine (HollowProducer.ReadState). The producer keeps using the engine
-// for later cycles: a validator or listener must not keep it, or modify
-// it, beyond its callback.
+// engine (HollowProducer.ReadState). The state is read-only. Validators
+// and listeners must not keep the state beyond their callback.
 type ReadState struct {
 	// Version is the state's version.
 	Version int64
@@ -285,9 +269,10 @@ func WithVersionMinter(minter VersionMinter) Option {
 	}
 }
 
-// WithNumStatesBetweenSnapshots publishes a snapshot only every states+1
-// cycles of a delta chain, and deltas in between (default 0: a snapshot
-// every cycle).
+// WithNumStatesBetweenSnapshots publishes a snapshot every states+1
+// successful publications of a delta chain, and deltas in between (default
+// 0: a snapshot every cycle). A schema change always publishes a snapshot
+// and starts the interval over.
 func WithNumStatesBetweenSnapshots(states int) Option {
 	return func(p *Producer) error {
 		if states < 0 {
@@ -451,7 +436,8 @@ func (p *Producer) InitializeDataModelFromStructs(prototypes ...any) error {
 }
 
 // ReadState returns the state of the last announced (or restored) version,
-// nil if there is none.
+// nil if there is none. The state stays readable and unchanged across
+// later cycles and restores.
 func (p *Producer) ReadState() *ReadState {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -476,8 +462,8 @@ func (p *Producer) Metrics() Metrics {
 // Restore continues the delta chain of the published version, as Java's
 // HollowProducer.restore(version, blobRetriever) does: it loads that
 // version's state through a consumer reading retriever (the nearest
-// snapshot at or before version, followed by deltas, so it works when
-// snapshots are not published every cycle) and restores it as RestoreState
+// snapshot at or before version with a path to it, followed by deltas,
+// as described by [consumer.Consumer.RefreshTo]) and restores it as RestoreState
 // does. It fails unless the blob store reaches version itself (Java restores
 // whatever version below it the store reaches). VersionNone restores
 // nothing, as in Java. The listeners' RestoreStatus reports the outcome.
@@ -513,12 +499,11 @@ func (p *Producer) Restore(ctx context.Context, version int64, retriever consume
 // next cycle publishes a delta from version. Restore loads the state from
 // a blob store instead.
 //
-// The state may be a consumer's (consumer.Consumer.Engine): the producer
-// never modifies the type states of an engine it is given (a delta applied
-// by the integrity check builds new ones, as a consumer's does), so the
-// consumer keeps reading, and refreshing, its own state unchanged. It must
-// be the whole published state: the state of a consumer that reads with a
-// type filter is refused, with an error wrapping [write.ErrFilteredState].
+// The state may be a consumer's ([consumer.Consumer.Engine]). The producer
+// takes its own copy of the engine and shares the immutable type states,
+// so subsequent cycles leave the supplied engine unchanged. The engine
+// must hold the whole published state. A snapshot filter or a delta that
+// left out types or fields causes an error wrapping [write.ErrFilteredState].
 //
 // Restoring replaces the write engine (with the same data model, shard
 // counts and header tags), so call WriteEngine again afterwards. Types of
@@ -577,7 +562,9 @@ func (p *Producer) restore(version int64, load func() (*read.Engine, int64, erro
 		return fmt.Errorf("restore version %d: %w", version, err)
 	}
 	p.engine = engine
-	p.current = &ReadState{Version: version, Engine: state}
+	// Keep our own engine in case the caller applies deltas to theirs.
+	restored := *state
+	p.current = &ReadState{Version: version, Engine: &restored}
 	p.lastSuccessful = version
 	return nil
 }
@@ -708,7 +695,7 @@ func (p *Producer) runCycle(ctx context.Context, populate populateFunc) (int64, 
 			cl.OnCycleComplete(status)
 		}
 	})
-	if p.current != nil {
+	if published {
 		// Release the previous state's records once the cycle is over.
 		p.current.previous = nil
 	}
@@ -773,22 +760,21 @@ func (p *Producer) cycle(ctx context.Context, ls listeners, version int64, popul
 
 	art := &artifacts{}
 	defer art.cleanup()
-	if err := p.publish(ctx, ls, version, art); err != nil {
+	// A delta cannot introduce new types or fields into an older snapshot.
+	snapshotDue := p.current == nil || schemaChanged || p.numStatesUntilNextSnapshot <= 0
+	if err := p.publish(ctx, ls, version, art, snapshotDue); err != nil {
 		return false, p.withdraw(ctx, art, err)
 	}
-	// The state the delta is applied to, as it is before: type states are
-	// immutable, so a copy of the engine keeps observing it.
 	var previous *read.Engine
 	if p.current != nil {
-		e := *p.current.Engine
-		previous = &e
+		previous = p.current.Engine
 	}
 	var pending *read.Engine
 	if p.integrityCheck {
 		pending, err = p.checkIntegrity(ls, version, art, schemaChanged)
 	} else {
 		pending, err = p.noIntegrityCheck(art, schemaChanged)
-		if schemaChanged && art.snapshot != nil {
+		if schemaChanged {
 			previous = nil // read from the snapshot alone
 		}
 	}
@@ -797,12 +783,17 @@ func (p *Producer) cycle(ctx context.Context, ls listeners, version int64, popul
 	}
 	candidate := &ReadState{Version: version, Engine: pending, previous: previous}
 	if err := p.validate(ctx, ls, candidate); err != nil {
-		p.rollBack(pending, art)
 		return false, p.withdraw(ctx, art, err)
 	}
 	if err := p.announce(ctx, ls, candidate); err != nil {
-		p.rollBack(pending, art)
 		return false, err
+	}
+	// Count only committed states. A failed cycle must not consume the
+	// snapshot due at the next successful publication.
+	if snapshotDue {
+		p.numStatesUntilNextSnapshot = p.numStatesBetweenSnapshots
+	} else {
+		p.numStatesUntilNextSnapshot--
 	}
 	p.current = candidate
 	p.lastSuccessful = version
@@ -892,7 +883,7 @@ func (a *artifacts) cleanup() {
 // (AbstractHollowProducer.publish): the header blob, then, continuing a
 // delta chain, the delta and reverse delta, then the snapshot when one is
 // due.
-func (p *Producer) publish(ctx context.Context, ls listeners, version int64, art *artifacts) (err error) {
+func (p *Producer) publish(ctx context.Context, ls listeners, version int64, art *artifacts, snapshotDue bool) (err error) {
 	ls.fire(func(l any) {
 		if pl, ok := l.(PublishListener); ok {
 			pl.OnPublishStart(version)
@@ -908,7 +899,7 @@ func (p *Producer) publish(ctx context.Context, ls listeners, version int64, art
 		})
 	}()
 	e := p.engine
-	if p.current == nil || p.integrityCheck || p.numStatesUntilNextSnapshot <= 0 {
+	if snapshotDue || p.integrityCheck {
 		if art.snapshot, err = p.stage(ls, SnapshotBlob, VersionNone, version, e.WriteSnapshot); err != nil {
 			return err
 		}
@@ -922,7 +913,6 @@ func (p *Producer) publish(ctx context.Context, ls listeners, version int64, art
 	}
 	art.published = append(art.published, art.header)
 	if p.current == nil {
-		p.numStatesUntilNextSnapshot = p.numStatesBetweenSnapshots
 		return p.publishBlob(ctx, ls, art, art.snapshot)
 	}
 	from := p.current.Version
@@ -938,9 +928,7 @@ func (p *Producer) publish(ctx context.Context, ls listeners, version int64, art
 	if err := p.publishBlob(ctx, ls, art, art.reverseDelta); err != nil {
 		return err
 	}
-	p.numStatesUntilNextSnapshot--
-	if p.numStatesUntilNextSnapshot < 0 {
-		p.numStatesUntilNextSnapshot = p.numStatesBetweenSnapshots
+	if snapshotDue {
 		return p.publishBlob(ctx, ls, art, art.snapshot)
 	}
 	return nil

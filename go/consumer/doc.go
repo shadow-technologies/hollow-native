@@ -39,9 +39,11 @@
 //     a whole state, or a delta or reverse delta, which moves an existing
 //     state one version forward or back.
 //   - An update plan is the list of transitions of a refresh ([UpdatePlan]).
-//     From no state it is the nearest snapshot at or before the requested
-//     version and the deltas after it; from a state, forward deltas when
-//     moving up and reverse deltas when moving down.
+//     From no state it starts with a snapshot and follows forward deltas.
+//     The planner tries the nearest eligible snapshot first, then older
+//     ones if that path stalls short of a specific version. From an
+//     existing state it tries forward deltas when moving up and reverse
+//     deltas when moving down.
 //   - A double snapshot replaces the existing state with a fresh one loaded
 //     from a snapshot. A refresh takes one when no delta path reaches the
 //     version, when the path is longer than [DoubleSnapshotConfig] allows,

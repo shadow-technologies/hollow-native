@@ -187,6 +187,46 @@ func TestConcurrentRefreshesAreSerialised(t *testing.T) {
 	}
 }
 
+type blockingWatcher struct {
+	calls   atomic.Int32
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (w *blockingWatcher) Latest(context.Context) (int64, error) {
+	if w.calls.Add(1) == 1 {
+		close(w.entered)
+		<-w.release
+		return 1, nil
+	}
+	return 2, nil
+}
+
+func TestRefreshSerialisesAnnouncementLookups(t *testing.T) {
+	ch := linearChain(t, 2)
+	w := &blockingWatcher{entered: make(chan struct{}), release: make(chan struct{})}
+	c := mustNew(t, newMemStore(ch), WithAnnouncementWatcher(w))
+	first := c.TriggerAsyncRefresh(bg)
+	<-w.entered
+	// If the second lookup runs now it can advance to 2 before the
+	// first refresh gets its answer and rolls the consumer back to 1.
+	ctx, cancel := context.WithCancel(bg)
+	cancel()
+	err := c.Refresh(ctx)
+	close(w.release)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(err, context.Canceled) || w.calls.Load() != 1 {
+		t.Fatalf("waiting refresh returned %v, watcher called %d times", err, w.calls.Load())
+	}
+	requireVersion(t, c, ch, 1)
+	if err := c.Refresh(bg); err != nil {
+		t.Fatal(err)
+	}
+	requireVersion(t, c, ch, 2)
+}
+
 func TestRefreshWaitingForTheLockHonoursItsContext(t *testing.T) {
 	ch := linearChain(t, 2)
 	g := newGate(ch)

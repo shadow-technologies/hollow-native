@@ -124,6 +124,19 @@ func TestDDDDeltaAfterFailedValidationPassesCorrectly(t *testing.T) {
 	mustCycle(t, p, add(rec(1, "A"), rec(2, "B"), rec(3, "C")))
 }
 
+func TestDDDRebuildsIndexAfterSkippingAPublishedVersion(t *testing.T) {
+	skip := false
+	p := newProducer(t, producer.NewInMemoryPublisher(), producer.WithValidator(incremental(t)),
+		producer.WithSkipValidation(func() bool { return skip }))
+	mustCycle(t, p, add(rec(1, "A")))
+	skip = true
+	mustCycle(t, p, add(rec(1, "A"), rec(2, "B")))
+	skip = false
+	msg := firstMessage(t, p, add(rec(1, "A"), rec(2, "B"), rec(2, "B_dup")))
+	requireContains(t, msg, fullScanSummary)
+	requireContains(t, msg, "[2]")
+}
+
 func TestDDDRestoreToOlderVersionDropsLaggedIndex(t *testing.T) {
 	pub := producer.NewInMemoryPublisher()
 	p := newProducer(t, pub, producer.WithValidator(incremental(t)))
@@ -346,4 +359,18 @@ func must(s schema.Schema, err error) schema.Schema {
 		panic(err)
 	}
 	return s
+}
+
+func TestDDDConsultsSupplierOncePerValidatedCycle(t *testing.T) {
+	calls := 0
+	v := dddFor(t, validation.WithIncremental(func() bool {
+		calls++
+		return true
+	}))
+	p := newProducer(t, producer.NewInMemoryPublisher(), producer.WithValidator(v))
+	mustCycle(t, p, add(rec(1, "A")))
+	mustCycle(t, p, add(rec(1, "A"), rec(2, "B")))
+	if calls != 2 {
+		t.Fatalf("incremental supplier called %d times over two cycles", calls)
+	}
 }

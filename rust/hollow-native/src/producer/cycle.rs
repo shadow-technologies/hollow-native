@@ -56,7 +56,7 @@ pub(super) struct ProducerInner {
     pub(super) current: Option<(i64, ReadState)>,
     /// Cycles until the next snapshot is published: Java's
     /// `numStatesUntilNextSnapshot`.
-    pub(super) states_until_snapshot: i64,
+    pub(super) states_until_snapshot: u32,
     /// Set while a cycle runs: a cycle interrupted by a panic leaves it set,
     /// and the next cycle then discards what the interrupted one added.
     pub(super) in_cycle: bool,
@@ -148,10 +148,10 @@ impl Producer {
     }
 
     /// Restores the producer to `version`, loaded from the blob store
-    /// through `retriever` the way a consumer loads it (from the nearest
-    /// snapshot, following deltas), so that the next cycle continues its
-    /// delta chain rather than starting a new one: Java's
-    /// `restore(version, blobRetriever)`.
+    /// through `retriever` the way a consumer loads it. The next cycle
+    /// continues its delta chain (Java's `restore(version, blobRetriever)`).
+    /// If the nearest snapshot and its deltas fall short of the version,
+    /// the planner checks up to 32 older snapshots.
     ///
     /// Only the types of the initialized data model are restored; a type
     /// whose schema changed is restored field by field, by name (see
@@ -162,8 +162,8 @@ impl Producer {
     /// delta chain: the next cycle publishes a delta from that version,
     /// which is how a producer recovers after pinning consumers.
     ///
-    /// The blobs are read without a filter, whatever the producer's
-    /// consumers use: the restored state holds every type and field.
+    /// The blobs are read without a filter. Restore needs a snapshot
+    /// recent enough to include any types and fields added by deltas.
     ///
     /// # Errors
     ///
@@ -171,8 +171,9 @@ impl Producer {
     /// - [`Error::RestoreVersion`] when the store does not reach `version`
     ///   exactly (Java restores the nearest version below it);
     /// - [`Error::Restore`] when retrieving or loading fails.
+    /// - [`Error::FilteredState`] when a delta skipped a new type or field.
     ///
-    /// Either way the producer is unchanged.
+    /// A failed restore leaves the producer unchanged.
     pub fn restore(&mut self, version: i64, retriever: &dyn BlobRetriever) -> Result<(), Error> {
         self.inner.restore(version, |inner| {
             if inner.state.schemas().is_empty() {
@@ -190,18 +191,14 @@ impl Producer {
     ///
     /// # Errors
     ///
-    /// [`Error::NoDataModel`]; [`Error::FilteredState`] for a state read
-    /// with a [`TypeFilter`](crate::read::TypeFilter) that left out a type
-    /// or a field (a filtered consumer's), whose next delta would corrupt
+    /// [`Error::NoDataModel`]; [`Error::FilteredState`] for a state missing
+    /// types or fields after a snapshot or delta, whose next delta would corrupt
     /// unfiltered consumers; [`Error::Write`] when the state cannot be
     /// restored (see [`WriteState::restore_from`]).
     pub fn restore_from_state(&mut self, version: i64, state: &ReadState) -> Result<(), Error> {
         self.inner.restore(version, |inner| {
             if inner.state.schemas().is_empty() {
                 return Err((Error::NoDataModel, None));
-            }
-            if state.is_filtered() {
-                return Err((Error::FilteredState, None));
             }
             Ok(state.clone())
         })
@@ -467,11 +464,12 @@ impl ProducerBuilder {
         self
     }
 
-    /// Publishes a snapshot every `states + 1` states of a delta chain (and
-    /// for its first state), and only a delta and reverse delta for the
-    /// others. The default, `0`, publishes a snapshot for every state, as
-    /// Java's does. A consumer that starts between two snapshots loads the
-    /// one before the announced version and follows the deltas from there.
+    /// Publishes a snapshot for the first state, on schema changes, and
+    /// every `states + 1` successful publications after each snapshot.
+    /// Rejected cycles do not count. The default, `0`, publishes a snapshot
+    /// for every state, as Java's does. A consumer that starts between two
+    /// snapshots loads one before the announced version and follows the
+    /// deltas from there.
     pub fn num_states_between_snapshots(mut self, states: u32) -> ProducerBuilder {
         self.inner.config.num_states_between_snapshots = states;
         self

@@ -19,6 +19,10 @@ const (
 	maxElementBits = 32
 )
 
+// Reserve space for at most this many shards until their data arrives.
+// A shard count in a snapshot or delta can be as high as 1<<30.
+const eagerShardLimit = 1024
+
 func readSnapshot(r io.Reader, filter Filter) (Engine, error) {
 	in := newInput(r)
 	header, err := blob.NewReader(in.r).ReadHeader()
@@ -73,29 +77,30 @@ func readTypeSnapshot(in *input, s schema.Schema, numShards int32, filter Filter
 			return TypeState{}, err
 		}
 	}
-	shardMax := make([]int32, numShards)
+	capacity := min(numShards, eagerShardLimit)
+	shardMax := make([]int32, 0, capacity)
 	var ts TypeState
 	if s.Kind == schema.ObjectKind {
 		filtered, fieldMap := filterObjectSchema(s, filter)
-		st := &ObjectState{Schema: filtered, Shards: make([]ObjectShard, numShards), lookup: newFieldLookup(filtered.Fields)}
-		for i := range st.Shards {
+		st := &ObjectState{Schema: filtered, Shards: make([]ObjectShard, 0, capacity), lookup: newFieldLookup(filtered.Fields)}
+		for i := range numShards {
 			sh, err := readObjectShard(in, s, filtered, fieldMap, nil)
 			if err != nil {
 				return TypeState{}, fmt.Errorf("shard %d: %w", i, err)
 			}
-			st.Shards[i] = sh
-			shardMax[i] = sh.MaxOrdinal
+			st.Shards = append(st.Shards, sh)
+			shardMax = append(shardMax, sh.MaxOrdinal)
 		}
 		ts = TypeState{Schema: filtered, Object: st}
 	} else {
-		cs := collState{kind: s.Kind, shards: make([]collShard, numShards)}
-		for i := range cs.shards {
+		cs := collState{kind: s.Kind, shards: make([]collShard, 0, capacity)}
+		for i := range numShards {
 			c, err := readCollShard(in, s.Kind, nil)
 			if err != nil {
 				return TypeState{}, fmt.Errorf("shard %d: %w", i, err)
 			}
-			cs.shards[i] = c
-			shardMax[i] = c.maxOrdinal
+			cs.shards = append(cs.shards, c)
+			shardMax = append(shardMax, c.maxOrdinal)
 		}
 		ts = cs.typeState(s)
 	}
@@ -240,14 +245,16 @@ func readObjectShard(in *input, blobSchema, target schema.Schema, fieldMap []int
 // dropFields rewrites fixed-length records keeping only the fields fieldMap
 // retains, as Java does when a filter excludes fields.
 func dropFields(fixed PackedArray, bits []uint64, fieldMap []int, records int64) PackedArray {
-	var keptBits, allBits uint64
+	var keptBits uint64
 	for i, b := range bits {
-		allBits += b
 		if fieldMap[i] >= 0 {
 			keptBits += b
 		}
 	}
 	out := newPackedArray(keptBits * uint64(records))
+	if keptBits == 0 {
+		return out
+	}
 	var src, dst uint64
 	for r := int64(0); r < records; r++ {
 		for i, b := range bits {
@@ -267,7 +274,7 @@ func dropFields(fixed PackedArray, bits []uint64, fieldMap []int, records int64)
 func validateVarFields(sh *ObjectShard, records int32) error {
 	for f := range sh.fields {
 		l := &sh.fields[f]
-		if !l.isVar || !l.present {
+		if !l.isVar || !l.present || l.bits == 0 {
 			continue
 		}
 		limit := uint64(len(sh.VarData[f]))
@@ -367,11 +374,19 @@ func readCollShard(in *input, kind schema.Kind, delta *deltaOrdinals) (collShard
 		// in a delta it describes the resulting state.
 		unitLimit = min(unitLimit, uint64(c.totalUnits))
 	}
+	// Zero-width headers always have end and size zero. Their count
+	// costs no data, so it must not cost a loop either.
+	if c.headerBits() == 0 {
+		records = 0
+	}
 	var prev uint64
 	for r := int32(0); int64(r) < records; r++ {
 		end := c.end(r)
 		if end < prev || end > unitLimit {
 			return c, corruptf("record %d ends at element %d (previous %d, limit %d)", r, end, prev, unitLimit)
+		}
+		if c.sizeBits > 0 && c.size(r) > end-prev {
+			return c, corruptf("record %d holds more elements than buckets", r)
 		}
 		prev = end
 	}

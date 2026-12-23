@@ -250,9 +250,9 @@ impl Consumer {
     /// state and its attachments (Java's `getStateEngine`,
     /// `getCurrentVersionId` and `getAPI` together).
     ///
-    /// Before the first refresh, and after a refresh to a version that was
-    /// never announced ([`AnnouncementWatcher::latest`] returned `None`),
-    /// the bundle has no version and an empty state.
+    /// Until the first version is loaded, the bundle has no version and
+    /// an empty state. Once loaded, it stays current if
+    /// [`AnnouncementWatcher::latest`] returns `None`.
     ///
     /// It does not wait for a refresh in progress: the lock it takes is
     /// held only to clone a pointer. Take it once per unit of work, such as
@@ -343,6 +343,11 @@ impl Consumer {
     /// so the consumer may stay where it is. A refresh to the current
     /// version does nothing and tells no listener.
     ///
+    /// If the newest eligible snapshot and its deltas fall short of a
+    /// specific target, the planner checks up to 32 older snapshots for a
+    /// chain that gets closer. A refresh to [`LATEST_VERSION`] uses the
+    /// newest snapshot alone as the starting point of a snapshot plan.
+    ///
     /// One bundle is published per refresh, for the version it ends on,
     /// even when the plan crosses several versions: attachments are built
     /// once, not once per delta.
@@ -385,6 +390,18 @@ impl Consumer {
         target: RefreshTarget,
         cancel: &CancelToken,
     ) -> Result<Arc<Bundle>, Error> {
+        self.refresh_target(target, cancel, true)
+    }
+
+    /// The follower also takes the refresh lock before reading the
+    /// announcement. A poll with no announcement leaves even a new
+    /// consumer alone, whereas a manual refresh initializes an empty state.
+    pub(super) fn refresh_target(
+        &self,
+        target: RefreshTarget,
+        cancel: &CancelToken,
+        initialize_empty: bool,
+    ) -> Result<Arc<Bundle>, Error> {
         let inner = &self.inner;
         RefreshingThread::check(inner.id, "refresh");
         let _lock = inner.refresh_lock.lock(Some(cancel))?;
@@ -393,10 +410,14 @@ impl Consumer {
             RefreshTarget::Version(info) => info,
             RefreshTarget::Announced => match &inner.watcher {
                 None => VersionInfo::new(LATEST_VERSION),
-                Some(watcher) => watcher
-                    .latest()
-                    .map_err(|err| self.watch_failed(err))?
-                    .unwrap_or_else(|| VersionInfo::announced(VERSION_NONE, BTreeMap::new())),
+                Some(watcher) => match watcher.latest().map_err(|err| self.watch_failed(err))? {
+                    Some(info) => info,
+                    // A missing announcement is no request to move backwards.
+                    None if !initialize_empty || inner.initialized.load(Ordering::Acquire) => {
+                        return Ok(self.current());
+                    }
+                    None => VersionInfo::announced(VERSION_NONE, BTreeMap::new()),
+                },
             },
         };
         self.update_to(info, cancel)
@@ -583,7 +604,9 @@ impl Consumer {
     /// Waits until the consumer has published its first version, for at
     /// most `timeout`, and returns whether it has (Java's `getInitialLoad`,
     /// as a blocking wait): a readiness check for a service whose
-    /// [`Follower`](super::Follower) does the loading.
+    /// [`Follower`](super::Follower) does the loading. Readers can use the
+    /// version as soon as it is published, even while the success listeners
+    /// or metrics collector are still running.
     pub fn wait_for_initial_load(&self, timeout: Duration) -> bool {
         let inner = &self.inner;
         let loaded = lock(&inner.loaded);
@@ -592,11 +615,6 @@ impl Consumer {
             .wait_timeout_while(loaded, timeout, |loaded| !*loaded)
             .unwrap_or_else(PoisonError::into_inner);
         *loaded
-    }
-
-    /// The announcement watcher, for the [`Follower`](super::Follower).
-    pub(super) fn watcher(&self) -> Option<&dyn AnnouncementWatcher> {
-        self.inner.watcher.as_deref()
     }
 
     /// Java's `HollowClientUpdater.updateTo`; the caller holds the refresh
@@ -679,10 +697,12 @@ impl Consumer {
         }
         let bundle = self.publish_state(&current, Some(destination), state);
         inner.initialized.store(true, Ordering::Release);
-        listeners.each(|l| l.refresh_successful(before, bundle.version(), requested));
-        self.record_metrics(true);
+        // A callback can panic after publication. A follower on this
+        // version won't retry the refresh, so signal readiness first.
         *lock(&inner.loaded) = true;
         inner.loaded_changed.notify_all();
+        listeners.each(|l| l.refresh_successful(before, bundle.version(), requested));
+        self.record_metrics(true);
         Ok(bundle)
     }
 
@@ -976,7 +996,7 @@ impl Consumer {
 
     /// Tells listeners and metrics that the announcement watcher failed
     /// with `err`, and returns it as an [`Error::Watcher`].
-    pub(super) fn watch_failed(&self, err: io::Error) -> Error {
+    fn watch_failed(&self, err: io::Error) -> Error {
         let error = Error::Watcher(err);
         let metrics = {
             let mut metrics = lock(&self.inner.metrics);

@@ -277,21 +277,34 @@ func (c *Consumer) Engine() read.Engine {
 	return read.Engine{}
 }
 
-// InitialLoad is closed when the consumer first completes a refresh.
+// InitialLoad closes on the first successful refresh, before the success
+// listeners and metrics collector run.
 func (c *Consumer) InitialLoad() <-chan struct{} { return c.initialLoad }
 
 // Refresh moves to the announcement watcher's latest version or, without a
-// watcher, to the latest version the blob store reaches. It is Java's
-// triggerRefresh.
+// watcher, to the latest version the blob store reaches. If the watcher
+// reports NoAnnouncementAvailable, a loaded consumer keeps its current
+// state. It is Java's triggerRefresh.
 func (c *Consumer) Refresh(ctx context.Context) error {
+	// Read the announcement under the refresh lock, like Java's
+	// triggerRefresh. Otherwise a slow lookup can apply an old announcement
+	// after another refresh has already applied the new one.
+	if err := c.lock(ctx); err != nil {
+		return err
+	}
+	defer c.unlock()
 	info := VersionInfo{Version: VersionLatest}
 	if c.watcher != nil {
 		var err error
 		if info, err = latestVersionInfo(ctx, c.watcher); err != nil {
 			return fmt.Errorf("consumer: read latest announced version: %w", err)
 		}
+		if info.Version == NoAnnouncementAvailable && c.Version() != VersionNone {
+			// A missing announcement gives us no target to roll back to.
+			return nil
+		}
 	}
-	return c.RefreshToVersion(ctx, info)
+	return c.updateTo(ctx, info, false)
 }
 
 // RefreshTo moves to version: exactly, or to the nearest version below it
@@ -307,7 +320,10 @@ func (c *Consumer) Refresh(ctx context.Context) error {
 // consumer can also stay where it is. When several deltas start at the
 // same version (a cycle that failed validation leaves one, see
 // ChooseDelta), the retriever chooses the one that leads to the requested
-// version.
+// version. If the newest eligible snapshot has no path to a specific
+// requested version, the planner tries up to 32 earlier snapshots and
+// keeps the plan that gets closest. A refresh to VersionLatest uses the
+// newest snapshot without searching earlier ones.
 //
 // RefreshTo returns an error wrapping [ErrNoUpdatePlan] when neither the
 // version nor any version below it can be reached, one wrapping
@@ -555,9 +571,11 @@ func (c *Consumer) updateTo(ctx context.Context, info VersionInfo, holdRequest b
 		}
 	}
 
+	// A callback can panic after publication. A retry at this version
+	// would be a no-op, so signal readiness before invoking callbacks.
+	c.initialLoadOnce.Do(func() { close(c.initialLoad) })
 	ls.refreshSuccessful(before, c.Version(), requested)
 	c.updateMetrics(true)
-	c.initialLoadOnce.Do(func() { close(c.initialLoad) })
 	return nil
 }
 

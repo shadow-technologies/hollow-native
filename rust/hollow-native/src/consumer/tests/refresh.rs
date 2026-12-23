@@ -49,6 +49,30 @@ fn refresh_follows_the_announcement_watcher() {
     assert_version(&consumer.refresh().unwrap(), &COLLECTIONS, 2);
 }
 
+#[test]
+fn a_missing_announcement_keeps_the_loaded_version() {
+    let announcer = Arc::new(Announcer::default());
+    let recorder = Arc::new(Recorder::default());
+    let store = Arc::new(COLLECTIONS.store());
+    let consumer = Consumer::builder(Arc::clone(&store))
+        .announcement_watcher(Arc::clone(&announcer))
+        .listener(Arc::clone(&recorder))
+        .build();
+    announcer.announce(3);
+    let bundle = consumer.refresh().unwrap();
+    recorder.take();
+    store.take_opened();
+
+    *announcer.0.lock().unwrap() = None;
+    assert!(Arc::ptr_eq(&consumer.refresh().unwrap(), &bundle));
+    assert!(recorder.take().is_empty());
+    assert!(store.take_opened().is_empty());
+
+    announcer.announce(2);
+    assert_version(&consumer.refresh().unwrap(), &COLLECTIONS, 2);
+    assert_eq!(store.take_opened(), ["reversedelta-3-2"]);
+}
+
 /// Before anything is announced, a refresh publishes the empty state, as
 /// Java does, without telling listeners; the next one loads a snapshot.
 #[test]
@@ -680,6 +704,20 @@ fn refreshes_never_land_on_a_rejected_cycle() {
         }
         Arc::new(store)
     };
+    // A rejected snapshot is nearer, but no delta from it leads to 4.
+    let branched = build();
+    branched
+        .blobs
+        .lock()
+        .unwrap()
+        .insert(Blob::Snapshot { version: 2 }, bytes("snapshot-1").into());
+    let consumer = Consumer::builder(Arc::clone(&branched)).build();
+    assert_eq!(consumer.refresh_to(4).unwrap().version(), Some(4));
+    assert_eq!(
+        branched.take_opened(),
+        ["snapshot-1", "delta-1-3", "delta-3-4"]
+    );
+
     for allow_double_snapshot in [true, false] {
         let config = DoubleSnapshotConfig {
             allow_double_snapshot,

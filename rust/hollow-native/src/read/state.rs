@@ -142,6 +142,7 @@ impl ReadState {
         header: BlobHeader,
         types: Box<[TypeState]>,
         lineage: Arc<Lineage>,
+        filtered: bool,
     ) -> Self {
         debug_assert!(types.is_sorted_by(|a, b| a.name() < b.name()));
         ReadState {
@@ -150,21 +151,18 @@ impl ReadState {
                 tags: header.tags,
                 randomized_tag: header.destination_randomized_tag,
                 options: self.inner.options.clone(),
-                filtered: self.inner.filtered,
+                filtered,
                 lineage,
             }),
         }
     }
 
-    /// Whether a [`TypeFilter`] left something out: the snapshot this state
-    /// descends from was read with a filter that left out one of its types,
-    /// or a field of one of its object types. The state then lacks records,
-    /// or values, of the data set, and a producer cannot continue its delta
-    /// chain from it ([`WriteState::restore_from`](crate::write::WriteState::restore_from)
-    /// refuses it). A filter that leaves out nothing the snapshot holds
-    /// does not count. The states [`apply_delta`](ReadState::apply_delta)
-    /// returns inherit the mark; types and fields that deltas add later are
-    /// skipped by every state, filtered or not, as in Java.
+    /// Whether a [`TypeFilter`] left out a type or field of the snapshot,
+    /// or a delta carried a type or field the loaded schema could not retain.
+    /// This mark persists across deltas. The state stays readable but a
+    /// producer cannot continue its delta chain from it
+    /// ([`WriteState::restore_from`](crate::write::WriteState::restore_from)
+    /// refuses it). Load an unfiltered snapshot with the new schema first.
     ///
     /// ```
     /// use hollow_native::read::{ReadOptions, ReadState, TypeFilter};
