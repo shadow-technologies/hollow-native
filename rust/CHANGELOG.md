@@ -10,6 +10,18 @@ the API; a patch release never does. The release policy is in
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-23
+
+This patch fixes consumer refresh and producer restore issues without
+changing the public API. Requires Rust 1.85 or later. Verified against
+[the pinned Java Hollow commit](https://github.com/Netflix/hollow/commit/b1410e64a0ff30031b4aa4961e31931cb852531e),
+two commits after **Java Hollow 7.17.1**.
+
+### Changed
+
+Folding over hash index matches now reads up to four ordinals at a time.
+Empty and single-match results take a shorter path.
+
 ### Fixed
 
 - Serialize announcement lookups with refreshes and keep the loaded
@@ -159,5 +171,6 @@ APIs omit Java's custom match paths, diff statistics, compact historical
 storage and Java-specific formatting options. Java's web UIs and format
 adapters are out of scope.
 
-[Unreleased]: https://github.com/shadow-technologies/hollow-native/compare/rust/v0.1.0...HEAD
+[Unreleased]: https://github.com/shadow-technologies/hollow-native/compare/rust/v0.1.1...HEAD
+[0.1.1]: https://github.com/shadow-technologies/hollow-native/compare/rust/v0.1.0...rust/v0.1.1
 [0.1.0]: https://github.com/shadow-technologies/hollow-native/releases/tag/rust/v0.1.0
