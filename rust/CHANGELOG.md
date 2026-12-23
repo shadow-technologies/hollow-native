@@ -10,6 +10,21 @@ the API; a patch release never does. The release policy is in
 
 ## [Unreleased]
 
+### Fixed
+
+- Serialize announcement lookups with refreshes and keep the loaded
+  version when the watcher reports no announcement.
+- Check up to 32 earlier snapshots when the nearest snapshot cannot
+  reach a requested version. Count only successful states toward the
+  snapshot interval and publish a snapshot on schema changes.
+- Refuse producer restore after a delta skipped a new type or field.
+- Keep default versions increasing within the process when the counter
+  fills or the system clock moves backwards.
+- Accept deltas with trailing unused ordinals after a record was added
+  and removed within one cycle.
+- Signal initial load as soon as a version is published, even if a
+  success listener or metrics collector then panics.
+
 ## [0.1.0] - 2026-12-21
 
 The first release of the Rust implementation of Hollow, a native port of

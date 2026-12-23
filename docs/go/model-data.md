@@ -486,10 +486,10 @@ mapper does.
 ## Changing a data model
 
 Adding and removing structs, and adding and removing fields, are
-[compatible changes](../concepts/evolution.md#compatible-changes): a
-consumer whose generated API predates them ignores types and fields it does
-not know, reads a removed field as null (`ok == false`), and sees a removed
-type as having no records. Changing a field's Go type so that it maps to
+[compatible changes](../concepts/evolution.md#compatible-changes). A
+consumer following deltas keeps its loaded schema and skips new types and
+fields. A removed field or type can still have old values until the
+consumer loads a new snapshot. Changing a field's Go type so that it maps to
 another Hollow field type, or changing its `key` or `hash` options, is
 [incompatible](../concepts/evolution.md#incompatible-changes).
 
