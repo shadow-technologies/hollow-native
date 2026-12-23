@@ -20,11 +20,10 @@ import (
 )
 
 // ErrFilteredState is returned when an engine is restored from a read state
-// that was read with a type filter. Such a state lacks records the
-// published state holds, so the delta of the next cycle would add the
-// records of a left-out type again at ordinals consumers already use, and
-// leave their old records in place.
-var ErrFilteredState = errors.New("restore needs the whole published state: the read state was read with a type filter")
+// that omitted types or fields while reading a snapshot or delta. Restoring
+// it could make the next cycle reuse ordinals that still hold records in
+// consumers with the full state.
+var ErrFilteredState = errors.New("restore needs the whole published state: load an unfiltered snapshot with the current schema")
 
 // ErrIncompatibleSchema is returned when an engine is restored from a read
 // state in which a field of an object type has the same name as in the
@@ -75,8 +74,8 @@ func RestoreFromRead(state read.Engine) (*Engine, error) {
 // record, and those referring to it, alone. A type with a fixed shard count
 // must match the read state's.
 //
-// The read state must be the whole published state: one read with a type
-// filter ([read.Engine.Filtered]) is refused with [ErrFilteredState].
+// The read state must be the whole published state: a state missing types
+// or fields ([read.Engine.Filtered]) is refused with [ErrFilteredState].
 func (e *Engine) RestoreFrom(state read.Engine) error {
 	if e.isWriting() {
 		return fmt.Errorf("restore requires an engine that has not written a blob")

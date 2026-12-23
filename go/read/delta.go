@@ -42,6 +42,7 @@ func (e *Engine) ApplyDelta(r io.Reader) error {
 		return err
 	}
 	var updates []typeUpdate
+	filtered := e.filtered
 	seen := make(map[string]bool)
 	for i := int32(0); i < numStates; i++ {
 		s, err := schema.ReadBinary(in.r)
@@ -58,6 +59,7 @@ func (e *Engine) ApplyDelta(r io.Reader) error {
 		}
 		idx := e.typeIndex(s.Name)
 		if idx < 0 {
+			filtered = true
 			if err := discardType(in, s, numShards, true); err != nil {
 				return fmt.Errorf("skip type %s: %w", s.Name, err)
 			}
@@ -67,6 +69,7 @@ func (e *Engine) ApplyDelta(r io.Reader) error {
 		if err != nil {
 			return fmt.Errorf("read delta of type %s: %w", s.Name, err)
 		}
+		filtered = filtered || u.droppedFields
 		updates = append(updates, u)
 	}
 
@@ -94,18 +97,20 @@ func (e *Engine) ApplyDelta(r io.Reader) error {
 	g.wait()
 	e.bindHashKeys(func(i int) bool { return fresh[i] })
 	e.Header = header
+	e.filtered = filtered
 	return nil
 }
 
 // typeUpdate is the parsed and validated delta of one type.
 type typeUpdate struct {
-	index      int
-	from       TypeState
-	numShards  int32
-	maxOrdinal int32
-	populated  []uint64
-	objects    []objectDelta
-	colls      []collDelta
+	droppedFields bool
+	index         int
+	from          TypeState
+	numShards     int32
+	maxOrdinal    int32
+	populated     []uint64
+	objects       []objectDelta
+	colls         []collDelta
 }
 
 // objectDelta is the delta of one object shard.
@@ -131,49 +136,79 @@ func readTypeDelta(in *input, idx int, cur *TypeState, s schema.Schema, numShard
 			return typeUpdate{}, err
 		}
 	}
-	shardMax := make([]int32, numShards)
+	capacity := min(numShards, eagerShardLimit)
+	shardMax := make([]int32, 0, capacity)
 	if s.Kind == schema.ObjectKind {
 		fieldMap := deltaFieldMap(s, cur.Schema)
-		u.objects = make([]objectDelta, numShards)
-		for i := range u.objects {
-			d := &u.objects[i]
+		u.droppedFields = slices.Contains(fieldMap, -1)
+		u.objects = make([]objectDelta, 0, capacity)
+		for i := range numShards {
+			var d objectDelta
 			sh, err := readObjectShard(in, s, cur.Schema, fieldMap, &d.deltaOrdinals)
 			if err != nil {
 				return typeUpdate{}, fmt.Errorf("shard %d: %w", i, err)
 			}
 			d.data = sh
-			shardMax[i] = sh.MaxOrdinal
+			u.objects = append(u.objects, d)
+			shardMax = append(shardMax, sh.MaxOrdinal)
 		}
 	} else {
-		u.colls = make([]collDelta, numShards)
-		for i := range u.colls {
-			d := &u.colls[i]
+		u.colls = make([]collDelta, 0, capacity)
+		for i := range numShards {
+			var d collDelta
 			c, err := readCollShard(in, s.Kind, &d.deltaOrdinals)
 			if err != nil {
 				return typeUpdate{}, fmt.Errorf("shard %d: %w", i, err)
 			}
 			d.data = c
-			shardMax[i] = c.maxOrdinal
+			u.colls = append(u.colls, d)
+			shardMax = append(shardMax, c.maxOrdinal)
 		}
 	}
 	if numShards == 1 {
 		u.maxOrdinal = shardMax[0]
 	}
 
+	// Only the previous records and the additions can need storage.
+	// A producer may reserve and then drop a record in one cycle, so the
+	// declared maximum can include trailing holes. Preserve that maximum
+	// on the type without materializing holes past the last possible record.
+	from := cur.PopulatedOrdinals()
+	shift := shardShift(int(numShards))
+	ordinals := func(i int) deltaOrdinals {
+		if u.objects != nil {
+			return u.objects[i].deltaOrdinals
+		}
+		return u.colls[i].deltaOrdinals
+	}
+	bound := int64(lastPopulated(from))
+	for i, last := range shardMax {
+		if int64(last)<<shift|int64(i) > int64(u.maxOrdinal) {
+			return typeUpdate{}, corruptf("shard %d exceeds type max ordinal %d", i, u.maxOrdinal)
+		}
+		if added := ordinals(i).additions; len(added) > 0 {
+			bound = max(bound, int64(added[len(added)-1])<<shift|int64(i))
+		}
+	}
+	if int64(u.maxOrdinal) > bound {
+		for i, last := range shardMax {
+			last = min(last, int32((bound-int64(i))>>shift))
+			shardMax[i] = last
+			if u.objects != nil {
+				u.objects[i].data.MaxOrdinal = last
+			} else {
+				u.colls[i].data.maxOrdinal = last
+			}
+		}
+	}
+
 	// The populated ordinals after the delta: removals cleared, then
 	// additions set, as Java's populated-ordinal listener does.
-	from := cur.PopulatedOrdinals()
-	need := int(u.maxOrdinal>>6) + 1
+	need := int(min(int64(u.maxOrdinal), bound)>>6) + 1
 	pop := make([]uint64, max(len(from), need))
 	copy(pop, from)
-	shift := shardShift(int(numShards))
 	for i := range shardMax {
-		var ords deltaOrdinals
-		if u.objects != nil {
-			ords = u.objects[i].deltaOrdinals
-		} else {
-			ords = u.colls[i].deltaOrdinals
-		}
+		ords := ordinals(i)
 		for _, o := range ords.removals {
 			g := int64(o)<<shift | int64(i)
 			if w := g >> 6; w < int64(len(pop)) {
@@ -182,11 +217,11 @@ func readTypeDelta(in *input, idx int, cur *TypeState, s schema.Schema, numShard
 		}
 		for _, o := range ords.additions {
 			g := int64(o)<<shift | int64(i)
-			if g > int64(u.maxOrdinal) {
-				return typeUpdate{}, corruptf("added ordinal %d beyond max ordinal %d", g, u.maxOrdinal)
-			}
 			pop[g>>6] |= 1 << (g & 63)
 		}
+	}
+	if last := lastPopulated(pop); last > u.maxOrdinal {
+		return typeUpdate{}, corruptf("kept ordinal %d exceeds max ordinal %d", last, u.maxOrdinal)
 	}
 	u.populated = trimPopulated(pop, u.maxOrdinal)
 	if err := checkShardBounds(u.populated, shardMax); err != nil {

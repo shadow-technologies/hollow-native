@@ -945,8 +945,8 @@ impl WriteState {
     ///
     /// [`Error::ForeignHandle`] for mutations of another state,
     /// [`Error::PriorState`] for a `prior` that does not hold the previous
-    /// state, [`Error::FilteredState`] for a `prior` read with a filter that
-    /// left something out, [`Error::CycleWritten`].
+    /// state, [`Error::FilteredState`] for a `prior` missing types or fields
+    /// after a snapshot or delta, [`Error::CycleWritten`].
     pub fn apply_mutations(
         &mut self,
         mutations: Mutations,

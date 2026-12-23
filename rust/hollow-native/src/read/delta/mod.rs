@@ -35,7 +35,8 @@
 //! A state keeps the schemas it was loaded with. A delta's object fields are
 //! matched to the state's by name and type: a field only the delta has is
 //! dropped, and a field the delta lacks keeps its value in kept records and
-//! reads null in added ones. Types the state does not hold (left out by a
+//! reads null in added ones, except that floating-point fields read as
+//! a present NaN. Types the state does not hold (left out by a
 //! filter, or new in the data model) are skipped, so a filter given at the
 //! snapshot keeps applying without being consulted again. A delta that
 //! changes a type's kind is corrupt.
@@ -94,7 +95,7 @@ pub(super) fn apply_delta<R: Read>(state: &ReadState, reader: R) -> Result<ReadS
             delta_origin_tag: header.origin_randomized_tag,
         });
     }
-    let mut deltas = read_types(&mut input, state, &header)?;
+    let (mut deltas, filtered) = read_types(&mut input, state, &header)?;
     let changes = DeltaChanges::new(
         deltas
             .iter_mut()
@@ -113,7 +114,7 @@ pub(super) fn apply_delta<R: Read>(state: &ReadState, reader: R) -> Result<ReadS
     super::bind_hash_keys(&mut types);
 
     let lineage = Lineage::record(state.lineage(), header.destination_randomized_tag, changes);
-    Ok(state.next(header, types, lineage))
+    Ok(state.next(header, types, lineage, filtered))
 }
 
 /// Phase one: reads every type of the delta, keeping the deltas of the
@@ -122,7 +123,8 @@ fn read_types<R: Read>(
     input: &mut BlobInput<R>,
     state: &ReadState,
     header: &BlobHeader,
-) -> Result<Vec<TypeDelta>, DecodeError> {
+) -> Result<(Vec<TypeDelta>, bool), DecodeError> {
+    let mut filtered = state.is_filtered();
     let limit = state.options().ordinal_limit(&header.tags);
     let count = input.read_count("negative type count")?;
     let mut deltas = Vec::with_capacity(count.min(state.types().len()));
@@ -139,13 +141,19 @@ fn read_types<R: Read>(
         match index {
             Ok(index) => {
                 let old = &state.types()[index];
-                deltas.push(parse::read_type(input, index, old, &schema, shards, limit)?);
+                let (delta, dropped_fields) =
+                    parse::read_type(input, index, old, &schema, shards, limit)?;
+                filtered |= dropped_fields;
+                deltas.push(delta);
             }
-            Err(_) => parse::skip_type(input, &schema, shards)
-                .map_err(|err| err.in_type(schema.name(), None))?,
+            Err(_) => {
+                filtered = true;
+                parse::skip_type(input, &schema, shards)
+                    .map_err(|err| err.in_type(schema.name(), None))?;
+            }
         }
     }
-    Ok(deltas)
+    Ok((deltas, filtered))
 }
 
 /// The number of bits needed to hold `value` (0 for 0).

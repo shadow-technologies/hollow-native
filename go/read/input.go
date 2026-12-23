@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 
 	hollowenc "github.com/shadow-technologies/hollow-native/go/internal/encoding"
 )
@@ -93,7 +94,8 @@ func (in *input) maxOrdinal() (int32, error) {
 	if err != nil {
 		return 0, fmt.Errorf("read max ordinal: %w", err)
 	}
-	if v < -1 {
+	// Delta builders use the exclusive end (max ordinal + 1) as an int32.
+	if v < -1 || v == math.MaxInt32 {
 		return 0, corruptf("max ordinal %d", v)
 	}
 	return v, nil
